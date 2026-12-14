@@ -151,7 +151,7 @@ describe("header engine badge", () => {
     unmount();
     d.mockReturnValue({ mode: "none", base: null, status: null, message: "" });
     render(<EngineBadge />);
-    fireEvent.click(screen.getByRole("button", { name: /Drive offline · fix/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Machines off · fix/ }));
     expect(opened).toHaveBeenCalledWith("setup");
   });
 });

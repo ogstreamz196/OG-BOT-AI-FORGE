@@ -26,6 +26,8 @@ export type DriveHardware = {
   ram_gb?: number | null;
   tier: "ultra" | "handheld";
   max_params_b?: number;
+  /** From kit 1.4.0: which computer this is ("intel" or "pocket"). */
+  machine?: string;
 };
 export type DriveStatus = {
   ok: boolean;
@@ -41,12 +43,73 @@ export type DriveStatus = {
   self_repair?: { git: boolean; bun: boolean; token: boolean; clone: boolean; repo?: string };
 };
 export type DriveMode = "checking" | "local" | "remote" | "direct" | "none";
+/** One of the owner's computers, reported on its own. */
+export type MachineId = "intel" | "pocket";
+export type Machine = {
+  id: MachineId;
+  label: string;
+  /** Its drive server answers (here or remotely). */
+  online: boolean | null;
+  /** The studio is running on this computer. */
+  here: boolean;
+  /** RTX 5080 docked (Pocket 4 only). */
+  gpu: boolean;
+  lastSeen: string | null;
+};
 export type DriveLink = {
   mode: DriveMode;
   base: string | null;
   status: DriveStatus | null;
   message: string;
+  /** Intel PC and Pocket 4, each on its own (the RTX 5080 is the Pocket's dock). */
+  machines?: Machine[];
 };
+
+export const MACHINE_LABEL: Record<MachineId, string> = {
+  intel: "Intel PC",
+  pocket: "Pocket 4",
+};
+
+/** Which computer a hardware report comes from: kit 1.4.0 says so, older kits by CPU. */
+export function machineOf(hw: Partial<DriveHardware> | null | undefined): MachineId {
+  if (hw?.machine === "intel" || hw?.machine === "pocket") return hw.machine;
+  return /intel/i.test(String(hw?.cpu ?? "")) ? "intel" : "pocket";
+}
+
+const hasGpu = (hw: Partial<DriveHardware> | null | undefined) =>
+  Boolean(hw && (hw.rtx5080 || hw.tier === "ultra"));
+
+type Found = { id: MachineId; base: string; status: DriveStatus; here: boolean };
+
+/** Both machines' rows, offline unless found. Pure + tested. */
+export function machinesFrom(
+  found: Found[],
+  seen: { id: MachineId; updated_at?: string; gpu: boolean }[],
+): Machine[] {
+  return (["intel", "pocket"] as const).map((id) => {
+    const f = found.find((x) => x.id === id);
+    const last = seen
+      .filter((x) => x.id === id)
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+    return {
+      id,
+      label: MACHINE_LABEL[id],
+      online: Boolean(f),
+      here: Boolean(f?.here),
+      gpu: id === "pocket" && (f ? hasGpu(f.status.hardware) || f.status.tier === "ultra" : false),
+      lastSeen: f ? null : (last?.updated_at ?? null),
+    };
+  });
+}
+
+/** Where the AI runs when several machines answer: this one, then the GPU, then the Intel PC. */
+export function pickBest(found: Found[]): Found | null {
+  const score = (f: Found) =>
+    (f.here ? 100 : 0) +
+    (hasGpu(f.status.hardware) || f.status.tier === "ultra" ? 10 : 0) +
+    (f.id === "intel" ? 1 : 0);
+  return [...found].sort((a, b) => score(b) - score(a))[0] ?? null;
+}
 
 /** What the server renders (and the first client paint must match). */
 const INITIAL_LINK: DriveLink = {
@@ -124,7 +187,7 @@ function applyRoutes(l: DriveLink) {
     connectors.toggle("ollama", true);
 }
 
-const ago = (iso: string) => {
+export const ago = (iso: string) => {
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   return m < 60
     ? `${m} min ago`
@@ -134,48 +197,61 @@ const ago = (iso: string) => {
 };
 
 export async function resolveDrive(): Promise<DriveLink> {
-  // 1. The drive is plugged into this computer.
+  const found: Found[] = [];
+  const seen: { id: MachineId; updated_at?: string; gpu: boolean }[] = [];
+  // 1. The drive server on this computer.
+  let here: DriveStatus | null = null;
   try {
-    const s = await getJSON<DriveStatus>(`${LOCAL_DRIVE}/og/status`, {}, 2500);
-    return set({
-      mode: "local",
-      base: LOCAL_DRIVE,
-      status: s,
-      message: "Drive connected to this computer",
-    });
+    here = await getJSON<DriveStatus>(`${LOCAL_DRIVE}/og/status`, {}, 2500);
+    found.push({ id: machineOf(here.hardware), base: LOCAL_DRIVE, status: here, here: true });
   } catch {
     /* not here */
   }
-  // 2. The drive is online somewhere else.
-  let lastSeen = "";
+  // 2. Every machine that has registered (Intel PC, Pocket 4), checked side by side.
   const token = await accessToken();
   if (supabase && token) {
     try {
-      const { data } = await supabase
-        .from("drive_endpoints")
-        .select("url,updated_at")
-        .maybeSingle();
-      const row = data as { url?: string; updated_at?: string } | null;
-      if (row?.url) {
-        try {
-          const s = await getJSON<DriveStatus>(
-            `${row.url}/og/status`,
-            { Authorization: `Bearer ${token}` },
-            8000,
-          );
-          return set({
-            mode: "remote",
-            base: row.url,
-            status: s,
-            message: "Connected to your drive remotely",
-          });
-        } catch {
-          lastSeen = row.updated_at ? ` (last online ${ago(row.updated_at)})` : "";
-        }
-      }
+      const { data } = await supabase.from("drive_endpoints").select("url,updated_at,hardware");
+      const rows = (data ?? []) as {
+        url?: string;
+        updated_at?: string;
+        hardware?: DriveHardware;
+      }[];
+      await Promise.all(
+        rows.map(async (row) => {
+          const id = machineOf(row.hardware);
+          if (row.updated_at)
+            seen.push({ id, updated_at: row.updated_at, gpu: hasGpu(row.hardware) });
+          if (!row.url || (here && row.url === here.public_url)) return;
+          try {
+            const s = await getJSON<DriveStatus>(
+              `${row.url}/og/status`,
+              { Authorization: `Bearer ${token}` },
+              8000,
+            );
+            const sid = machineOf(s.hardware);
+            if (!found.some((f) => f.id === sid))
+              found.push({ id: sid, base: row.url, status: s, here: false });
+          } catch {
+            /* that machine is off */
+          }
+        }),
+      );
     } catch {
       /* offline or not allowed */
     }
+  }
+  const machines = machinesFrom(found, seen);
+  const best = pickBest(found);
+  if (best) {
+    const where = best.here ? "this computer" : MACHINE_LABEL[best.id];
+    return set({
+      mode: best.here ? "local" : "remote",
+      base: best.base,
+      status: best.status,
+      message: `AI running on ${where}${best.id === "pocket" && machines[1]!.gpu ? " + RTX 5080" : ""}`,
+      machines,
+    });
   }
   // 3. Plain local Ollama without the drive server.
   try {
@@ -185,6 +261,7 @@ export async function resolveDrive(): Promise<DriveLink> {
       base: null,
       status: null,
       message: "Local Ollama (drive server not running)",
+      machines,
     });
   } catch {
     /* nothing */
@@ -194,8 +271,9 @@ export async function resolveDrive(): Promise<DriveLink> {
     base: null,
     status: null,
     message: token
-      ? `Drive offline${lastSeen}: turn on the laptop with the drive in`
-      : "Drive not found here. Sign in as D.EV to reach it remotely",
+      ? "Intel PC and Pocket 4 both offline: turn one on"
+      : "Not found here. Sign in as D.EV to reach your machines remotely",
+    machines,
   });
 }
 

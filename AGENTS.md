@@ -79,3 +79,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   click) offers it wherever the drive is missed: Create, Dashboard, Settings → Drive. The top bar's
   one status pill (`EngineBadge`) opens the Setup Guide when the drive is missing, Engine Test
   when only the engine is off.
+- Machines (2026-12-14): the owner has the always-on **Intel PC**, the **GPD Pocket 4** (Ryzen 9,
+  32 GB) and the **RTX 5080** eGPU that the Pocket docks into; the drive stays on the dock. Kit 1.4.0
+  registers each computer as its own `drive_endpoints` row (`intel` / `pocket`, `machine_id()` in
+  the server, override with `"machine"` in og-drive.json). `resolveDrive` checks them all and fills
+  `link.machines`; `pickBest` routes the AI to this computer, then the docked GPU, then the Intel PC.
+  UI: `Machines.tsx` (`MachineDots`, `MachineList`). Setup option T installs the kit on a computer
+  with no drive (`%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI`); launch-hub.bat finds its root from its own folder.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Panel, Bar, Stat } from "./ui";
 import { checkModel, detectHardware, type HardwareInfo } from "@/lib/hardware";
-import { useDriveLink } from "@/lib/drive-link";
+import { machineOf, useDriveLink } from "@/lib/drive-link";
 import { MODEL_CATALOG, useModels } from "@/lib/models";
 import { sameTag } from "@/lib/model-manager";
 import { Check } from "lucide-react";
@@ -128,7 +128,13 @@ function DriveScan() {
           />
           <Stat
             label="Tier"
-            value={d.status!.tier === "ultra" ? "Docked Ultra" : "Handheld"}
+            value={
+              machineOf(d.status!.hardware) === "intel"
+                ? "Intel PC"
+                : d.status!.tier === "ultra"
+                  ? "Pocket 4 + RTX 5080"
+                  : "Pocket 4 on its own"
+            }
             sub={`models up to ${hw.max_params_b ?? (d.status!.tier === "ultra" ? 14 : 8)}B`}
           />
           <Stat label="RAM" value={hw.ram_gb ? `${hw.ram_gb} GB` : "?"} sub={hw.cpu || ""} />
@@ -141,7 +147,8 @@ function DriveScan() {
       ) : (
         <p className="text-xs text-muted-foreground">
           Plug in the drive (or start launch-hub.bat). Its server scans the hardware at start-up and
-          picks the tier: RTX 5080 found → Docked Ultra (14B models), otherwise Handheld (7–8B).
+          picks the tier: RTX 5080 found (Pocket 4 docked) → 14B models on the GPU, otherwise 7–8B
+          on the CPU. It re-checks the dock every minute.
         </p>
       )}
     </Panel>

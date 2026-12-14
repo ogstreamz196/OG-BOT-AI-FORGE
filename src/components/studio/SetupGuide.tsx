@@ -457,6 +457,13 @@ export function SetupGuide() {
           <span className="font-mono text-foreground">&lt;drive&gt;:\OFFLINE AI\OG-BOT\</span>,
           turns on plug-in autostart for that laptop and starts OG-BOT. Run it again on each new
           laptop, or whenever the kit is out of date. Your pairing file is never touched.
+          <br />
+          <b className="text-foreground">No drive here?</b> The drive stays on the RTX 5080 dock. On
+          the Pocket 4 out and about, or on the Intel PC, run the same file and press{" "}
+          <b className="text-foreground">T</b>: it installs OG BOT on that computer with desktop
+          icons <span className="font-mono text-foreground">OG BOT AI MODE</span> and{" "}
+          <span className="font-mono text-foreground">OG BOT AI OFF</span> (say Y to start with
+          Windows on the Intel PC).
         </p>
         <DriveSetupButton />
         <details className="mt-3 text-xs">

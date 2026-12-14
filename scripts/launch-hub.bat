@@ -8,8 +8,8 @@ REM  app is installed in Chrome/Edge). Started automatically by
 REM  the drive watcher, or double-click it yourself.
 REM ============================================================
 setlocal
-set DRIVE=%~d0
-set ROOT=%DRIVE%\OFFLINE AI
+REM ROOT = the OFFLINE AI folder this launcher sits in (a drive, or a local install).
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 set APP=https://offline.ogbot.co.uk
 echo OG-BOT Hub starting from %ROOT% ...
 
@@ -19,6 +19,7 @@ set PY=
 if exist "%ROOT%\python\python.exe" set "PY=%ROOT%\python\python.exe"
 if not defined PY if exist "%ROOT%\ComfyUI_windows_portable\python_embeded\python.exe" set "PY=%ROOT%\ComfyUI_windows_portable\python_embeded\python.exe"
 if not defined PY (python -c "import sys" >nul 2>nul && set PY=python)
+if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
 if not defined PY goto no_server
 if not exist "%~dp0og-drive-server.py" goto no_server
 curl.exe -s -o nul http://127.0.0.1:11500/og/status >nul 2>nul
@@ -40,6 +41,7 @@ REM Docked (NVIDIA found): use the RTX 5080 only, keep AMD HIP / Vulkan out of t
 where nvidia-smi >nul 2>nul && set "CUDA_VISIBLE_DEVICES=0" && set "HIP_VISIBLE_DEVICES=-1" && set "GGML_VK_VISIBLE_DEVICES=-1"
 if exist "%ROOT%\ollama\models" set OLLAMA_MODELS=%ROOT%\ollama\models
 set OLLAMA_EXE=%ROOT%\ollama\bin\ollama.exe
+if not exist "%OLLAMA_EXE%" if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA_EXE=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
 if not exist "%OLLAMA_EXE%" set OLLAMA_EXE=ollama
 
 curl.exe -s -o nul http://127.0.0.1:11434 >nul 2>nul

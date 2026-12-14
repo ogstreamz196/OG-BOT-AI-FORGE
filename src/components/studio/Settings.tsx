@@ -28,6 +28,7 @@ import { useDriveLink } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
 import { openTool } from "@/lib/open-tool";
 import { DriveSetupButton } from "./DriveSetupButton";
+import { MachineList } from "./Machines";
 import { overLimit } from "@/lib/orchestrator";
 import {
   pullModel,
@@ -52,7 +53,7 @@ const ROLES: ModelRole[] = [
 const FILE_ROLES = new Set<ModelRole>(["image", "music"]);
 
 const SECTIONS = [
-  ["drive", "Drive"],
+  ["drive", "Machines"],
   ["models", "AI models"],
   ["device", "Account & device"],
   ["workspace", "Workspace & data"],
@@ -105,29 +106,10 @@ export function Settings() {
       </nav>
 
       {section === "drive" && (
-        <Panel title="Drive">
+        <Panel title="Your machines">
           <div className="space-y-3 text-sm">
-            <div className="flex items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2">
-              <span className="flex items-center gap-2 text-foreground">
-                {drive.mode === "local" || drive.mode === "remote" ? (
-                  <Wifi className="h-4 w-4 text-primary" />
-                ) : (
-                  <WifiOff className="h-4 w-4 text-secondary" />
-                )}
-                {drive.mode === "local"
-                  ? "Plugged in"
-                  : drive.mode === "remote"
-                    ? "Remote"
-                    : drive.mode === "checking"
-                      ? "Checking…"
-                      : drive.mode === "direct"
-                        ? "Ollama only"
-                        : "Not found"}
-              </span>
-              <span className="text-right font-mono text-xs text-muted-foreground">
-                {drive.message}
-              </span>
-            </div>
+            <MachineList />
+            <p className="font-mono text-[11px] text-muted-foreground">{drive.message}</p>
             <p className="text-xs text-muted-foreground">
               New laptop, or the kit is out of date? Run the 1-click setup with the drive plugged
               in. It finds the drive, updates the kit, turns on plug-in autostart and starts OG BOT.

@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -50,6 +50,7 @@ DEFAULT_CONFIG = {
     "allowed_emails": ["ogstreamz196@gmail.com", "ogbot196@gmail.com"],
     "remote": True,
     "auto_update_models": True,
+    "machine": "",  # "intel" or "pocket"; empty = worked out from the CPU (Intel -> intel, else pocket)
 }
 
 # The owner's roster. Ultra = RTX 5080 (16 GB): <=14B so every layer stays on CUDA0.
@@ -139,7 +140,7 @@ def choose_tier(gpus: list[dict]) -> str:
     return "ultra" if any(g["vram_gb"] >= 15 for g in gpus) else "handheld"
 
 
-def scan_hardware() -> dict:
+def scan_hardware(quiet: bool = False) -> dict:
     smi = find_exe("nvidia-smi", r"C:\Windows\System32\nvidia-smi.exe")
     gpus: list[dict] = []
     if smi:
@@ -164,8 +165,10 @@ def scan_hardware() -> dict:
         "media_render": tier == "ultra",
         "scanned_at": int(time.time()),
     }
+    hw["machine"] = machine_id(hw)
     label = f"{hw['gpu']} {hw['vram_gb']} GB" if best else "no NVIDIA GPU (eGPU not connected)"
-    log(f"Hardware: {label} · RAM {hw['ram_gb']} GB -> {tier.upper()} tier")
+    if not quiet:
+        log(f"Hardware: {label} · RAM {hw['ram_gb']} GB -> {tier.upper()} tier")
     return hw
 
 
@@ -384,7 +387,8 @@ def start_engines(tier: str) -> None:
     if port_open(OLLAMA_PORT):
         log("Ollama already running (restart it to apply the tier settings)")
     else:
-        exe = find_exe(os.path.join(ROOT, "ollama", "bin", "ollama.exe"), "ollama")
+        exe = find_exe(os.path.join(ROOT, "ollama", "bin", "ollama.exe"), "ollama") or find_exe(
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe"), "ollama")
         if exe:
             spawn([exe, "serve"], None, ollama_env(tier), "ollama.log")
             log(f"Started Ollama ({tier} settings)")
@@ -654,6 +658,15 @@ def model_too_big(name: str) -> bool:
     return bool(m and float(m.group(1)) > MAX_PARAMS_B)
 
 
+def machine_id(hw: dict) -> str:
+    """Which of the owner's computers this is: the always-on Intel PC, or the GPD Pocket 4
+    (Ryzen 9, 32 GB; docked to the RTX 5080 eGPU at home). og-drive.json "machine" overrides."""
+    want = str(load_config().get("machine") or "").strip().lower()
+    if re.fullmatch(r"[a-z0-9-]{1,32}", want):
+        return want
+    return "intel" if re.search(r"intel", str(hw.get("cpu") or ""), re.I) else "pocket"
+
+
 def status_body() -> dict:
     return {"ok": True, "version": VERSION, "hardware": state["hardware"], "tier": state["tier"],
             "roster": ROSTER[state["tier"]],
@@ -679,7 +692,8 @@ def register(cfg: dict) -> None:
         if not cfg.get("drive_key"):
             log("Not paired yet: Setup Guide -> Drive kit -> Pair this drive (remote access stays off)")
         return
-    body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"], "p_hardware": state["hardware"]}).encode()
+    body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"], "p_hardware": state["hardware"],
+                       "p_machine": state["hardware"].get("machine") or "primary"}).encode()
     req = urllib.request.Request(f"{cfg['supabase_url']}/rest/v1/rpc/register_drive", data=body, method="POST",
                                  headers={"apikey": cfg["supabase_key"], "Content-Type": "application/json"})
     try:
@@ -797,6 +811,26 @@ def repair_loop() -> None:
                 log(f"Self-repair error: {e}")
 
 
+def dock_loop(cfg: dict) -> None:
+    """The RTX 5080 comes and goes with the Pocket 4's dock: re-check every minute so the studio
+    shows the GPU live, and start ComfyUI as soon as it's docked."""
+    while True:
+        time.sleep(60)
+        try:
+            hw = scan_hardware(quiet=True)
+        except Exception as e:  # noqa: BLE001
+            log(f"Hardware re-check failed: {e}")
+            continue
+        changed = hw["tier"] != state["tier"]
+        state["hardware"] = hw
+        if changed:
+            state["tier"] = hw["tier"]
+            log("RTX 5080 docked: GPU mode" if hw["tier"] == "ultra" else "RTX 5080 undocked: portable mode")
+            start_engines(state["tier"])
+            if state["public_url"]:
+                register(cfg)
+
+
 def main() -> None:
     global repair
     cfg = load_config()
@@ -809,6 +843,7 @@ def main() -> None:
     start_engines(state["tier"])
     threading.Thread(target=warm_up, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(cfg))
     except OSError:
