@@ -10,7 +10,7 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-_Nothing right now._
+- 2026-12-14 · Claude (fervent-wright-qvd1tp): interface polish (setup button where needed, one status pill, explain disabled Create, GPU tags, grouped Settings, simpler Setup Guide). Don't edit Create/Settings/SetupGuide/Dashboard/top bar until merged.
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
