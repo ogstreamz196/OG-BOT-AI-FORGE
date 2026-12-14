@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const sb = vi.hoisted(() => ({
   token: null as string | null,
   row: null as null | { url: string; updated_at: string },
+  rows: null as null | { url: string; updated_at: string }[],
 }));
 vi.mock("@/lib/supabase", () => ({
   hasSupabase: true,
@@ -11,7 +12,9 @@ vi.mock("@/lib/supabase", () => ({
       getSession: async () => ({ data: { session: sb.token ? { access_token: sb.token } : null } }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
     },
-    from: () => ({ select: () => ({ maybeSingle: async () => ({ data: sb.row, error: null }) }) }),
+    from: () => ({
+      select: async () => ({ data: sb.rows ?? (sb.row ? [sb.row] : []), error: null }),
+    }),
     rpc: async () => ({ data: "k".repeat(64), error: null }),
   },
 }));
@@ -100,7 +103,9 @@ describe("drive link", () => {
     );
     const l = await resolveDrive();
     expect(l.mode).toBe("none");
-    expect(l.message).toMatch(/Drive offline \(last online 3 h ago\)/);
+    expect(l.message).toMatch(/Intel PC and Pocket 4 both offline/);
+    expect(l.machines?.[1]).toMatchObject({ id: "pocket", online: false });
+    expect(l.machines?.[1]?.lastSeen).toBe(sb.row!.updated_at);
   });
   it("adds the D.EV token to every remote call", async () => {
     sb.token = "tok";
@@ -151,5 +156,41 @@ describe("engines switch on when the drive is found", () => {
     await resolveDrive();
     expect(connectors.isEnabled("ollama")).toBe(true);
     expect(connectors.isEnabled("comfyui")).toBe(true);
+  });
+});
+
+describe("three setups, each on its own", () => {
+  it("tells the Intel PC and the Pocket 4 apart and shows the RTX 5080 dock", async () => {
+    const { machinesFrom, pickBest, machineOf } = await import("@/lib/drive-link");
+    expect(machineOf({ cpu: "Intel64 Family 6 Model 154, GenuineIntel" })).toBe("intel");
+    expect(machineOf({ cpu: "AMD64 Family 26, AuthenticAMD" })).toBe("pocket");
+    expect(machineOf({ cpu: "AMD64", machine: "intel" })).toBe("intel");
+    const st = (machine: string, tier: "ultra" | "handheld") =>
+      ({
+        ...STATUS,
+        tier,
+        hardware: { ...STATUS.hardware, machine, tier, rtx5080: tier === "ultra" },
+      }) as unknown as import("@/lib/drive-link").DriveStatus;
+    const intel = {
+      id: "intel" as const,
+      base: "https://i.trycloudflare.com",
+      status: st("intel", "handheld"),
+      here: false,
+    };
+    const pocket = {
+      id: "pocket" as const,
+      base: "https://p.trycloudflare.com",
+      status: st("pocket", "ultra"),
+      here: false,
+    };
+    const m = machinesFrom([intel, pocket], []);
+    expect(m.map((x) => [x.id, x.online, x.gpu])).toEqual([
+      ["intel", true, false],
+      ["pocket", true, true],
+    ]);
+    expect(pickBest([intel, pocket])?.id).toBe("pocket"); // GPU first when docked
+    const undocked = { ...pocket, status: st("pocket", "handheld") };
+    expect(pickBest([intel, undocked])?.id).toBe("intel"); // else the always-on Intel PC
+    expect(machinesFrom([intel], [])[1]).toMatchObject({ online: false, gpu: false });
   });
 });

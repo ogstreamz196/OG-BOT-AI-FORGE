@@ -29,12 +29,34 @@ describe("one-click drive setup", () => {
   });
 });
 
+describe("this computer on its own (no drive)", () => {
+  it("installs locally with AI MODE / AI OFF icons and asks before starting with Windows", () => {
+    const bat = driveSetupBatch(DRIVE_KIT, KIT_VERSION);
+    expect(bat).toContain('set "D=%LOCALAPPDATA%\\OG-BOT"');
+    expect(bat).toContain("winget install -e --id Ollama.Ollama");
+    expect(bat).toContain("OG BOT AI MODE.bat");
+    expect(bat).toContain("OG BOT AI OFF.bat");
+    expect(bat).toContain("og-bot-ai-mode.vbs");
+    // No ")" may end an IF block early: block lines hold no unquoted CreateObject(...).
+    for (const l of bat.split("\r\n").filter((x) => /^if .*\(.*CreateObject/.test(x)))
+      expect(l).toBe("");
+  });
+});
+
 describe("image model downloader", () => {
   it("finds ComfyUI on the drive, skips what's there and fills every missing folder", async () => {
     const fs = await import("node:fs");
     const bat = fs.readFileSync("scripts/get-comfy-models.bat", "utf8");
     expect(bat).toContain("OFFLINE AI\\ComfyUI_windows_portable\\ComfyUI\\models");
-    for (const f of ["z_image_turbo_bf16", "qwen_3_4b", "ae", "sd_xl_base_1.0", "clip_l", "t5xxl_fp8_e4m3fn", "flux1-schnell"])
+    for (const f of [
+      "z_image_turbo_bf16",
+      "qwen_3_4b",
+      "ae",
+      "sd_xl_base_1.0",
+      "clip_l",
+      "t5xxl_fp8_e4m3fn",
+      "flux1-schnell",
+    ])
       expect(bat).toContain(`"${f}.safetensors"`);
     expect(bat).toContain('if exist "%M%\\%~2\\%~3"');
     expect(bat).toContain("-C -");

@@ -4,10 +4,11 @@ import { ctxLabel, engineStatus, useEngineStatus } from "@/lib/engine-status";
 import { useDriveLink } from "@/lib/drive-link";
 import { useOnline } from "@/lib/online";
 import { openTool } from "@/lib/open-tool";
+import { MachineDots } from "./Machines";
 
 /**
  * The one status pill in the top bar: internet, drive and AI engine together.
- * Drive missing → "Drive offline · fix" opens the Setup Guide (1-click setup);
+ * Drive missing → "Machines off · fix" opens the Setup Guide (1-click setup);
  * drive there but engine off → "Engine off · fix" opens Engine Test; on → tap re-checks.
  */
 export function EngineBadge() {
@@ -16,17 +17,13 @@ export function EngineBadge() {
   const online = useOnline();
   const driveHere = drive.mode === "local" || drive.mode === "remote" || drive.mode === "direct";
   const noDrive = s.online === false && !driveHere && drive.mode !== "checking";
-  const color =
-    s.online === null ? "bg-warning animate-pulse" : s.online ? "bg-success" : "bg-destructive";
   const facts = [s.facts.params, ctxLabel(s.facts.context)].filter(Boolean).join(" · ");
-  const where =
-    drive.mode === "remote" ? "Drive remote" : drive.mode === "local" ? "Drive here" : "Engine on";
   const state = s.online
-    ? where
+    ? "Engine on"
     : s.online === null
       ? "Checking…"
       : noDrive
-        ? "Drive offline · fix"
+        ? "Machines off · fix"
         : "Engine off · fix";
   const fixTool = noDrive ? "setup" : "ollama";
   return (
@@ -39,9 +36,9 @@ export function EngineBadge() {
         s.online === false ? "border-destructive/50" : "border-border",
       )}
     >
-      <span className={cn("h-2 w-2 shrink-0 rounded-full", color)} />
       {!online && <WifiOff className="h-3 w-3 shrink-0 text-warning" aria-hidden />}
-      <span className="hidden whitespace-nowrap sm:inline">{state}</span>
+      <MachineDots />
+      {s.online !== true && <span className="hidden whitespace-nowrap sm:inline">{state}</span>}
       {s.online && (
         <span className="hidden min-w-0 items-center gap-1 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono font-normal text-foreground xl:flex">
           <Cpu className="h-3 w-3 text-primary" />

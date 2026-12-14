@@ -41,6 +41,7 @@ import { getSubmissions, type Submission } from "@/lib/submissions-actions";
 import { cn } from "@/lib/utils";
 import { useDriveLink } from "@/lib/drive-link";
 import { DriveSetupButton } from "./DriveSetupButton";
+import { machineRows } from "./Machines";
 import { SelfRepairPanel } from "./SelfRepair";
 import { SelfImprove } from "./SelfImprove";
 import { useEngineStatus } from "@/lib/engine-status";
@@ -499,6 +500,7 @@ function HealthOverview({
   }, [base]);
 
   const driveOk = drive.mode === "local" || drive.mode === "remote";
+  const rows = machineRows(drive.machines);
   const unsent = errors.filter((e) => !e.sent && e.kind !== "healed").length;
   const cards: {
     icon: typeof HardDrive;
@@ -510,16 +512,14 @@ function HealthOverview({
   }[] = [
     {
       icon: HardDrive,
-      label: "Drive",
-      value:
-        drive.mode === "local"
-          ? "Plugged in"
-          : drive.mode === "remote"
-            ? "Remote"
-            : drive.mode === "checking"
-              ? "Checking…"
-              : "Not found",
-      sub: drive.message,
+      label: "Machines",
+      value: drive.mode === "checking" ? "Checking…" : `${rows.filter((r) => r.on).length} of 3 on`,
+      sub: rows
+        .map(
+          (r) =>
+            `${r.label} ${r.on ? (r.key === "gpu" ? "docked" : "on") : r.key === "gpu" ? "not docked" : "off"}`,
+        )
+        .join(" · "),
       ok: drive.mode === "checking" ? null : driveOk,
       go: () => onOpen?.("setup"),
     },
@@ -595,8 +595,9 @@ function HealthOverview({
       {!driveOk && drive.mode !== "checking" && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
           <span className="flex-1 text-foreground/90">
-            <b>Drive not found.</b> Plug it in and run the 1-click setup once on this laptop: it
-            finds the drive, updates the kit and starts OG BOT whenever the drive is plugged in.
+            <b>No machine answering.</b> Turn on the Intel PC or the Pocket 4. New machine? Run the
+            1-click setup on it once: it finds the drive, updates the kit and starts OG BOT whenever
+            the drive is plugged in.
           </span>
           <DriveSetupButton />
         </div>
