@@ -76,6 +76,8 @@ export function driveSetupBatch(files: { name: string; content: string }[], vers
     'set "VBS=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\og-bot-drive-watcher.vbs"',
     'if not exist "%DEST%" mkdir "%DEST%"',
     'copy /y "%KIT%\\drive-watcher.ps1" "%DEST%\\drive-watcher.ps1" >nul',
+    "REM Stop an older watcher first (only one runs at a time), so the new one takes over.",
+    'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains(\'drive-watcher.ps1\') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"',
     '> "%VBS%" echo CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""%DEST%\\drive-watcher.ps1""", 0, False',
     'wscript.exe "%VBS%"',
     "echo   Starting OG-BOT ...",

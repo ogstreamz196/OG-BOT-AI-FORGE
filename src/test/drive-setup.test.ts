@@ -22,6 +22,8 @@ describe("one-click drive setup", () => {
     expect(SETUP_NAME).toMatch(/\.bat$/);
     expect(bat).toContain('if exist "%~d0\\OFFLINE AI\\" set "D=%~d0"');
     expect(bat).toContain("og-bot-drive-watcher.vbs");
+    // An older watcher is stopped first, so the updated one takes over (it allows only one).
+    expect(bat.indexOf("drive-watcher.ps1') } | ForEach-Object")).toBeLessThan(bat.indexOf('wscript.exe "%VBS%"'));
     expect(bat).toContain("launch-hub.bat");
     expect(bat).not.toMatch(/og-drive\.json/);
     expect(bat).not.toMatch(/runas|schtasks/i);
