@@ -14,7 +14,7 @@ _Nothing right now._
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
-- [ ] **[you] Kit 1.4.0 on every machine** — run the 1-click setup: **D** on the Pocket 4 while docked (updates the drive), **T** on the Intel PC (say Y to start with Windows) and **T** on the Pocket 4 undocked (say N; use the desktop icons). Copy `og-drive.json` into each local kit folder for remote access. Press *OG BOT AI OFF* before docking the Pocket 4, so the drive's server can start.
+- [ ] **[you] Kit 1.4.1 on every machine** — run the 1-click setup: **D** on the Pocket 4 while docked (updates the drive), **T** on the Intel PC (say Y to start with Windows) and **T** on the Pocket 4 undocked (say N; use the desktop icons). Copy `og-drive.json` into each local kit folder for remote access. Docking switches the laptop's own AI mode off by itself (kit 1.4.1).
 
 Claude: when the owner says the drive is connected, walk them through this list before anything else.
 
@@ -128,6 +128,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-14 · Auto-switch on dock (kit 1.4.1): when the drive appears, the drive's launch-hub.bat stops the laptop's own AI mode (processes from `%LOCALAPPDATA%\OG-BOT\OFFLINE AI` and any Ollama not on the drive) before starting the drive's engines. Undocking stays manual (*OG BOT AI MODE*). Create's banner now talks about machines, not the drive.
 
 - 2026-12-14 · Three setups, each on its own: the top bar, Dashboard *Machines* card and Settings → Machines show **Intel PC**, **Pocket 4** and **RTX 5080** (the Pocket's dock) separately. Kit 1.4.0 registers each computer under its own name (`register_drive` with `p_machine`, live in the database; SQL in `docs/sql/`) and re-checks the dock every minute. The AI runs on this computer first, then the docked GPU, then the Intel PC. 1-click setup option **T** installs OG BOT on a computer with no drive (Ollama + Python via winget, desktop *OG BOT AI MODE* / *AI OFF*, optional start with Windows).
 

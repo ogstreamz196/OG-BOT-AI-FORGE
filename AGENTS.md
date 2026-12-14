@@ -85,4 +85,6 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   the server, override with `"machine"` in og-drive.json). `resolveDrive` checks them all and fills
   `link.machines`; `pickBest` routes the AI to this computer, then the docked GPU, then the Intel PC.
   UI: `Machines.tsx` (`MachineDots`, `MachineList`). Setup option T installs the kit on a computer
-  with no drive (`%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI`); launch-hub.bat finds its root from its own folder.
+  with no drive (`%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI`); launch-hub.bat finds its root from its own folder;
+  on the drive it first stops the local install's processes (and any Ollama not on the drive), so
+  docking switches over by itself.

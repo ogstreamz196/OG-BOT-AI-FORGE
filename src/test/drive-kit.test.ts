@@ -27,6 +27,15 @@ describe("drive kit (plug in and go)", () => {
     expect(l).toContain('if /i "%~1"=="auto" exit /b 0');
     expect(l).toContain("--app=%APP%");
   });
+  it("on the drive, switches this computer's own AI mode off by itself (never its own engines)", () => {
+    const l = file("launch-hub.bat");
+    expect(l).toContain('set "LOCALKIT=%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI"');
+    expect(l).toContain('if /i not "%ROOT%"=="%LOCALKIT%"');
+    expect(l).toContain("$_.ProcessId -ne $PID");
+    expect(l).toContain("-not $_.ExecutablePath.StartsWith($r)");
+    // The switch runs before anything on the drive starts.
+    expect(l.indexOf("LOCALKIT")).toBeLessThan(l.indexOf("Starting the OG-BOT drive server"));
+  });
   it("installer needs no admin: it uses the per-user Startup folder", () => {
     expect(file("install-autostart.bat")).toContain(
       "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",

@@ -258,8 +258,9 @@ export function Create() {
       {llmCount === 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
           <span className="flex-1 text-foreground/90">
-            <b>Start the drive to create.</b> Enhance and making things need the AI engine on your
-            drive. New laptop or old kit? Run the 1-click setup with the drive plugged in.
+            <b>Turn on a machine to create.</b> Enhance and making things need OG BOT&apos;s AI on
+            the Intel PC, the Pocket 4 or the RTX 5080 dock. New computer or old kit? Run the
+            1-click setup.
           </span>
           <DriveSetupButton />
           <Btn variant="ghost" onClick={() => openTool("setup")}>

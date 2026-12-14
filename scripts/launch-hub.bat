@@ -10,6 +10,14 @@ REM ============================================================
 setlocal
 REM ROOT = the OFFLINE AI folder this launcher sits in (a drive, or a local install).
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+REM Docked with the drive: this computer's own AI mode (a local install) steps aside by itself,
+REM so the drive's engines and the RTX 5080 take over. Nothing to do when this IS the local install.
+set "LOCALKIT=%LOCALAPPDATA%\OG-BOT\OFFLINE AI"
+if /i not "%ROOT%"=="%LOCALKIT%" if exist "%LOCALKIT%\OG-BOT\launch-hub.bat" (
+  echo Drive found: switching this computer's own AI mode off, the drive takes over ...
+  powershell -NoProfile -Command "$r='%ROOT%'; $l='%LOCALKIT%'; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.CommandLine -and $_.CommandLine.Contains($l)) -or ($_.Name -like 'ollama*' -and $_.ExecutablePath -and -not $_.ExecutablePath.StartsWith($r))) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+  timeout /t 3 /nobreak >nul
+)
 set APP=https://offline.ogbot.co.uk
 echo OG-BOT Hub starting from %ROOT% ...
 
