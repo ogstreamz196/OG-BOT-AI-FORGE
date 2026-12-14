@@ -8,6 +8,10 @@ P1 = next, P2 = soon, P3 = polish.
 
 ---
 
+## In progress
+
+- 2026-12-14 · Claude (fervent-wright-qvd1tp): one-click drive setup (one .bat replaces the 7 kit files). Don't edit SetupGuide.tsx until this is merged.
+
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
 Claude: when the owner says the drive is connected, walk them through this list before anything else.
