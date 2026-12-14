@@ -75,7 +75,7 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 
 ## 3. Build next — P1 (dev)
 
-- [ ] **[dev] One-click image model download** (owner hit it 2026-12-14: Image Studio lists SDXL, Flux and Z-Image Turbo files as missing). Add a drive-server endpoint that downloads a chosen set straight into `ComfyUI_windows_portable\ComfyUI\models\...` with progress, and a *Get these files* button in Image Studio's missing-files box. Start with Z-Image Turbo (3 files from Hugging Face `Comfy-Org/z_image_turbo`, `split_files/...`); Flux dev is gated, so use schnell. Needs the kit bump, which the 1-click setup delivers.
+- [ ] **[dev] Image model download with progress in the app** (P2 now): *Get these files (1 click)* in Image Studio already saves `GET-IMAGE-MODELS.bat` (`scripts/get-comfy-models.bat`), which finds ComfyUI on the drive and curls each missing file into the right folder. Next: a drive-server endpoint so it downloads from the app with a progress bar. If the Flux schnell link asks for a Hugging Face login, switch to an ungated mirror.
 
 - [ ] **Auto-stitch:** drive server notices all scenes rendered and runs the FFmpeg stitch itself.
 - [ ] **Suno → drive:** drive server downloads the finished track as `suno_track.mp3` into the
@@ -126,6 +126,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-14 · Image Studio → *Get these files (1 click)*: `GET-IMAGE-MODELS.bat` downloads Z-Image Turbo (or everything: + SDXL + Flux schnell) into `ComfyUI\models\...` on the drive, skipping files already there.
 
 - 2026-12-14 · Interface polish: one status pill in the top bar (internet + drive + engine; *Drive offline · fix* opens the Setup Guide), the 1-click setup button on Create, the Dashboard and Settings when the drive is missing, Create explains why it's faded, *needs GPU dock* tags on image/video ideas, Settings grouped Drive / AI models / Account & device / Workspace with engine addresses under Advanced, Setup Guide opens on Step 1 (1-click setup) then Step 2 (remote access).
 

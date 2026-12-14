@@ -16,6 +16,8 @@ import {
   LayoutTemplate,
 } from "lucide-react";
 import { Panel, Btn, Bar, inputCls } from "./ui";
+import getComfyModels from "../../../scripts/get-comfy-models.bat?raw";
+import { saveText } from "@/lib/drive-setup";
 import { cn } from "@/lib/utils";
 import { usage } from "@/lib/usage";
 import { creationUrl, gallery, useGallery } from "@/lib/gallery";
@@ -465,10 +467,16 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                Put files in those folders inside ComfyUI_windows_portable on the drive, then press
-                Retry below.
-              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Btn onClick={() => saveText("GET-IMAGE-MODELS.bat", getComfyModels)}>
+                  Get these files (1 click)
+                </Btn>
+                <span className="flex-1 text-[11px] text-muted-foreground">
+                  Double-click it on the laptop with the drive in: it finds ComfyUI on the drive and
+                  downloads each missing file into the right folder (skips what you have, resumes if
+                  cut off). Then press Retry below.
+                </span>
+              </div>
             </details>
           )}
 
