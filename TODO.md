@@ -14,7 +14,7 @@ _Nothing right now._
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
-- [ ] **[you] Kit 1.4.1 on every machine** — run the 1-click setup: **D** on the Pocket 4 while docked (updates the drive), **T** on the Intel PC (say Y to start with Windows) and **T** on the Pocket 4 undocked (say N; use the desktop icons). Copy `og-drive.json` into each local kit folder for remote access. Docking switches the laptop's own AI mode off by itself (kit 1.4.1).
+- [ ] **[you] Kit 1.4.2 on every machine** — run the 1-click setup: **D** on the Pocket 4 while docked (updates the drive), **T** on the Intel PC (say Y to start with Windows) and **T** on the Pocket 4 undocked (say N; use the desktop icons). Copy `og-drive.json` into each local kit folder for remote access. Docking switches the laptop's own AI mode off and undocking switches it back on, by themselves (kit 1.4.2).
 
 Claude: when the owner says the drive is connected, walk them through this list before anything else.
 
@@ -128,6 +128,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-14 · Auto-switch back on undock (kit 1.4.2): the drive watcher sees the drive go, stops its leftover processes and starts the laptop's own AI mode (if installed with option T). The setup stops an older watcher first so the new one takes over.
 
 - 2026-12-14 · Auto-switch on dock (kit 1.4.1): when the drive appears, the drive's launch-hub.bat stops the laptop's own AI mode (processes from `%LOCALAPPDATA%\OG-BOT\OFFLINE AI` and any Ollama not on the drive) before starting the drive's engines. Undocking stays manual (*OG BOT AI MODE*). Create's banner now talks about machines, not the drive.
 

@@ -87,4 +87,5 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   UI: `Machines.tsx` (`MachineDots`, `MachineList`). Setup option T installs the kit on a computer
   with no drive (`%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI`); launch-hub.bat finds its root from its own folder;
   on the drive it first stops the local install's processes (and any Ollama not on the drive), so
-  docking switches over by itself.
+  docking switches over by itself. Undocking: drive-watcher.ps1 stops the gone drive's processes and
+  starts `%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI\\OG-BOT\\launch-hub.bat auto` when no drive is left.

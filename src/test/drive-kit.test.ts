@@ -36,6 +36,13 @@ describe("drive kit (plug in and go)", () => {
     // The switch runs before anything on the drive starts.
     expect(l.indexOf("LOCALKIT")).toBeLessThan(l.indexOf("Starting the OG-BOT drive server"));
   });
+  it("undocking stops the drive's leftovers and switches this computer's own AI mode back on", () => {
+    const w = file("drive-watcher.ps1");
+    expect(w).toContain("OG-BOT\\OFFLINE AI\\OG-BOT\\launch-hub.bat");
+    expect(w).toContain("$gone");
+    expect(w).toContain("$_.ProcessId -ne $PID");
+    expect(w).toMatch(/\$present\.Count -eq 0 -and \(Test-Path -LiteralPath \$localLauncher\)/);
+  });
   it("installer needs no admin: it uses the per-user Startup folder", () => {
     expect(file("install-autostart.bat")).toContain(
       "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
