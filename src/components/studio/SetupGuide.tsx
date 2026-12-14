@@ -26,6 +26,7 @@ import { sameTag } from "@/lib/model-manager";
 import { cn } from "@/lib/utils";
 import { driveLink, useDriveLink } from "@/lib/drive-link";
 import { devAuth } from "@/lib/dev-auth";
+import { SETUP_NAME, driveSetupBatch } from "@/lib/drive-setup";
 
 /** The plug-in-and-go kit: copy these into <drive>:\OFFLINE AI\OG-BOT\ */
 export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
@@ -88,7 +89,7 @@ const STEPS: { icon: typeof Cpu; title: string; body: string }[] = [
   {
     icon: Cpu,
     title: "1 · Plug in the drive",
-    body: "With the drive kit below in <drive>:\\OFFLINE AI\\OG-BOT\\ and autostart on, plugging in the drive starts Ollama (and ComfyUI when docked) by itself. No autostart? Double-click launch-hub.bat.",
+    body: "After running the 1-click setup below once on this laptop, plugging in the drive starts Ollama (and ComfyUI when docked) by itself. No autostart? Double-click launch-hub.bat.",
   },
   {
     icon: Plug,
@@ -481,47 +482,36 @@ export function SetupGuide() {
         title={`Drive kit · plug in and go (version ${KIT_VERSION})`}
         icon={<Download className="h-4 w-4 text-primary" />}
       >
-        <ol className="mb-3 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-          <li>
-            Install this app (step 4) and open it once online, so it works offline afterwards.
-          </li>
-          <li>
-            Download all files below into{" "}
-            <span className="font-mono text-foreground">&lt;drive&gt;:\OFFLINE AI\OG-BOT\</span> on
-            your drive (any letter: X:, E:, …).
-          </li>
-          <li>
-            Double-click <span className="font-mono text-foreground">install-autostart.bat</span>{" "}
-            once on each laptop.
-          </li>
-          <li>
-            From then on, plugging the drive in starts Ollama, ComfyUI and the studio by itself
-            (about 5 seconds).
-          </li>
-        </ol>
-        <ul className="space-y-2">
-          {DRIVE_KIT.map((f) => (
-            <li
-              key={f.name}
-              className="flex flex-wrap items-center gap-2 rounded border border-border bg-card px-3 py-2 text-xs"
-            >
-              <span className="font-mono text-foreground">{f.name}</span>
-              <span className="flex-1 text-muted-foreground">{f.what}</span>
-              <Btn variant="ghost" onClick={() => saveFile(f.name, f.content)}>
-                Download
-              </Btn>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-2">
-          <Btn
-            onClick={() =>
-              DRIVE_KIT.forEach((f, i) => setTimeout(() => saveFile(f.name, f.content), i * 400))
-            }
-          >
-            Download all {DRIVE_KIT.length}
-          </Btn>
-        </div>
+        <p className="mb-3 text-xs text-muted-foreground">
+          One file does everything. Download it, then double-click it on the laptop with the drive
+          plugged in (from Downloads or from the drive, any letter: X:, E:, …). It finds the drive,
+          puts the whole kit in{" "}
+          <span className="font-mono text-foreground">&lt;drive&gt;:\OFFLINE AI\OG-BOT\</span>,
+          turns on plug-in autostart for that laptop and starts OG-BOT. Run it again on each new
+          laptop, or whenever the kit is out of date. Your pairing file is never touched.
+        </p>
+        <Btn onClick={() => saveFile(SETUP_NAME, driveSetupBatch(DRIVE_KIT, KIT_VERSION))}>
+          <Download className="h-4 w-4" /> Download 1-click setup
+        </Btn>
+        <details className="mt-3 text-xs">
+          <summary className="cursor-pointer text-muted-foreground">
+            Single files (advanced): what's inside the setup
+          </summary>
+          <ul className="mt-2 space-y-2">
+            {DRIVE_KIT.map((f) => (
+              <li
+                key={f.name}
+                className="flex flex-wrap items-center gap-2 rounded border border-border bg-card px-3 py-2 text-xs"
+              >
+                <span className="font-mono text-foreground">{f.name}</span>
+                <span className="flex-1 text-muted-foreground">{f.what}</span>
+                <Btn variant="ghost" onClick={() => saveFile(f.name, f.content)}>
+                  Download
+                </Btn>
+              </li>
+            ))}
+          </ul>
+        </details>
         <p className="mt-2 text-[11px] text-muted-foreground">
           Windows blocks USB drives from launching programs by themselves (AutoRun), so a small
           watcher on the laptop does it instead. No admin rights needed.

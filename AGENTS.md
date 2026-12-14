@@ -71,3 +71,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   undoes any commit in Tools → Change history (drive endpoints `/og/git/log`, `/og/repair/*`).
 - Don't add the drive kit's Python files to anything that runs in the browser; keep both kit
   files listed in `src/test/drive-kit.test.ts`.
+- The drive kit ships as one file: `SETUP-OG-BOT-DRIVE.bat`, built in the browser by
+  `src/lib/drive-setup.ts` from `DRIVE_KIT`. It finds the drive (the one it's on, then any drive
+  with `OFFLINE AI`, then asks), writes every kit file, installs the autostart watcher and starts
+  the hub. Add new kit files to `DRIVE_KIT` and the setup carries them; never let it write
+  `og-drive.json` (`src/test/drive-setup.test.ts`).

@@ -1,7 +1,7 @@
 # OGSTREAMZ presentz OFFLINE FORGE · to-do list
 
 _Powered by OG BOT._ Live at **https://offline.ogbot.co.uk**. Everything runs from the drive
-(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-11-11.
+(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-14.
 
 Legend: **[you]** = needs you (hardware, accounts, settings) · **[dev]** = code work Claude can do ·
 P1 = next, P2 = soon, P3 = polish.
@@ -10,14 +10,14 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-- 2026-12-14 · Claude (fervent-wright-qvd1tp): one-click drive setup (one .bat replaces the 7 kit files). Don't edit SetupGuide.tsx until this is merged.
+_Nothing right now._
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
 Claude: when the owner says the drive is connected, walk them through this list before anything else.
 
-- [ ] **[you] Update the drive kit** — Setup Guide → *Drive kit* → *Download all* → replace the files in
-      `<drive>:\OFFLINE AI\OG-BOT\` (new: `og_self_repair.py`; updated: `og-drive-server.py` 1.3.0 — Setup Guide shows if your kit is out of date).
+- [ ] **[you] Update the drive kit** — Setup Guide → *Drive kit* → *Download 1-click setup* → double-click it with the drive plugged in.
+      It finds the drive and updates `<drive>:\OFFLINE AI\OG-BOT\` (new: `og_self_repair.py`; updated: `og-drive-server.py` 1.3.0 — Setup Guide shows if your kit is out of date).
       Then restart the drive server (replug the drive, or close and reopen the launcher).
 - [ ] **[you] Give OG BOT its self-repair key** — make a GitHub fine-grained token for
       `ogstreamz196/OG-BOT-AI-FORGE` only, permission *Contents: read and write*. Setup Guide →
@@ -41,11 +41,11 @@ Claude: when the owner says the drive is connected, walk them through this list 
 
 - [ ] **[you] Hide Lovable's badge** — Lovable editor → project → Settings → *Hide 'Lovable' badge*
       (it covers the Preview tab on phones).
-- [ ] **[you] Put the drive kit on the drive** — Setup Guide → *Drive kit* → *Download all*, into
+- [ ] **[you] Put the drive kit on the drive** — Setup Guide → *Drive kit* → *Download 1-click setup*, double-click it (it writes to
       `<drive>:\OFFLINE AI\OG-BOT\` (keep that folder name: the watcher looks for it).
 - [ ] **[you] Python on the drive** for the drive server: ComfyUI portable's `python_embeded`, or the
       Windows "embeddable" Python unzipped to `<drive>:\OFFLINE AI\python\`.
-- [ ] **[you] Turn on plug-in autostart** — double-click `install-autostart.bat` once per laptop.
+- [ ] **[you] Turn on plug-in autostart** — done by the 1-click setup (run it once per laptop).
 - [ ] **[you] Pair the drive for remote access** — sign in with Google (D.EV) → Setup Guide →
       *Pair this drive* → put `og-drive.json` next to `og-drive-server.py` → replug.
 - [ ] **[you] Supabase AI FORGE OFFLINE → Authentication → URL Configuration** — press *Save* on
@@ -124,6 +124,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-14 · One-click drive setup: Setup Guide → Drive kit → *Download 1-click setup* (`SETUP-OG-BOT-DRIVE.bat`, `src/lib/drive-setup.ts`) replaces downloading 7 files. It finds the drive (the one it's on, any drive with `OFFLINE AI`, or asks), writes the kit, turns on autostart and starts OG-BOT. Single files stay under *advanced*.
 
 - [x] Drive server: hardware scan (RTX 5080 → Docked, else Portable), tier-tuned Ollama, ComfyUI only
       docked, local API on `127.0.0.1:11500`, Cloudflare tunnel + D.EV-only remote access, 14B ceiling,
