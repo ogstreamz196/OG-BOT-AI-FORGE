@@ -82,15 +82,26 @@ describe("audit fixes", () => {
 describe("Hardware with the drive", () => {
   it("shows live numbers and hides the browser's own GPU guess", async () => {
     const { driveLink } = await import("@/lib/drive-link");
-    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: "http://127.0.0.1:11500", status: null, message: "" });
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (u) =>
-      new Response(
-        JSON.stringify(
-          String(u).endsWith("/og/live")
-            ? { gpu: { gpu_pct: 40, vram_used_gb: 8, vram_total_gb: 16, temp_c: 60 }, cpu_pct: 10, ram_pct: 30, ram_gb: 32 }
-            : { models: [] },
+    vi.spyOn(driveLink, "get").mockReturnValue({
+      mode: "local",
+      base: "http://127.0.0.1:11500",
+      status: null,
+      message: "",
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async (u) =>
+        new Response(
+          JSON.stringify(
+            String(u).endsWith("/og/live")
+              ? {
+                  gpu: { gpu_pct: 40, vram_used_gb: 8, vram_total_gb: 16, temp_c: 60 },
+                  cpu_pct: 10,
+                  ram_pct: 30,
+                  ram_gb: 32,
+                }
+              : { models: [] },
+          ),
         ),
-      ),
     );
     render(<Hardware />);
     await act(async () => {
@@ -119,13 +130,29 @@ describe("header engine badge", () => {
     const { EngineBadge } = await import("@/components/studio/EngineBadge");
     const { engineStatus } = await import("@/lib/engine-status");
     const { OPEN_TOOL_EVENT } = await import("@/lib/open-tool");
-    vi.spyOn(engineStatus, "get").mockReturnValue({ online: false, host: "x", model: "qwen2.5-coder:14b", facts: {} });
+    const { driveLink } = await import("@/lib/drive-link");
+    vi.spyOn(engineStatus, "get").mockReturnValue({
+      online: false,
+      host: "x",
+      model: "qwen2.5-coder:14b",
+      facts: {},
+    });
     const opened = vi.fn();
     window.addEventListener(OPEN_TOOL_EVENT, (e) => opened((e as CustomEvent).detail));
-    render(<EngineBadge />);
-    const b = screen.getByRole("button", { name: /Engine off · tap to fix/ });
-    fireEvent.click(b);
+    const d = vi.spyOn(driveLink, "get").mockReturnValue({
+      mode: "local",
+      base: "http://127.0.0.1:11500",
+      status: null,
+      message: "",
+    });
+    const { unmount } = render(<EngineBadge />);
+    fireEvent.click(screen.getByRole("button", { name: /Engine off · fix/ }));
     expect(opened).toHaveBeenCalledWith("ollama");
+    unmount();
+    d.mockReturnValue({ mode: "none", base: null, status: null, message: "" });
+    render(<EngineBadge />);
+    fireEvent.click(screen.getByRole("button", { name: /Drive offline · fix/ }));
+    expect(opened).toHaveBeenCalledWith("setup");
   });
 });
 
@@ -134,9 +161,17 @@ describe("Dashboard licence & activity", () => {
     const { driveLink } = await import("@/lib/drive-link");
     const { license } = await import("@/lib/licensing");
     license._reset();
-    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: "http://127.0.0.1:11500", status: null, message: "" });
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (u) =>
-      new Response(JSON.stringify(String(u).endsWith("/og/identity") ? { serial: "1A2B-3C4D" } : {})),
+    vi.spyOn(driveLink, "get").mockReturnValue({
+      mode: "local",
+      base: "http://127.0.0.1:11500",
+      status: null,
+      message: "",
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async (u) =>
+        new Response(
+          JSON.stringify(String(u).endsWith("/og/identity") ? { serial: "1A2B-3C4D" } : {}),
+        ),
     );
     const onOpen = vi.fn();
     render(<Dashboard onOpen={onOpen} />);
@@ -152,6 +187,8 @@ describe("Dashboard licence & activity", () => {
     expect(onOpen).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(screen.getByText("All devices")).toBeInTheDocument();
-    expect(screen.getByText(/Sign in with Google \(D.EV\) to add up every device/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Sign in with Google \(D.EV\) to add up every device/),
+    ).toBeInTheDocument();
   });
 });

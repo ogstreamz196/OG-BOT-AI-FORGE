@@ -1,24 +1,61 @@
 import { useEffect, useState } from "react";
-import { Check, Database, Download, HardDrive, Loader2, RefreshCw, Trash2, Wifi, WifiOff } from "lucide-react";
+import {
+  Check,
+  Database,
+  Download,
+  HardDrive,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
 import { Panel, Btn } from "./ui";
 import { cn } from "@/lib/utils";
-import { MODEL_CATALOG, ROLE_LABEL, models, useModels, type ModelDef, type ModelRole } from "@/lib/models";
+import {
+  MODEL_CATALOG,
+  ROLE_LABEL,
+  models,
+  useModels,
+  type ModelDef,
+  type ModelRole,
+} from "@/lib/models";
 import { useLicense } from "@/lib/licensing";
 import { usage, useUsage } from "@/lib/usage";
 import { workspace } from "@/lib/workspace";
 import { hasSupabase } from "@/lib/supabase";
 import { useDriveLink } from "@/lib/drive-link";
+import { connectors } from "@/lib/connectors";
+import { openTool } from "@/lib/open-tool";
+import { DriveSetupButton } from "./DriveSetupButton";
 import { overLimit } from "@/lib/orchestrator";
-import { pullModel, refreshInstalled, removeModel, sameTag, useModelJobs, modelJobs } from "@/lib/model-manager";
+import {
+  pullModel,
+  refreshInstalled,
+  removeModel,
+  sameTag,
+  useModelJobs,
+  modelJobs,
+} from "@/lib/model-manager";
 
-const ROLES: ModelRole[] = ["coder", "reasoning", "chat", "json", "vision", "embed", "image", "music"];
+const ROLES: ModelRole[] = [
+  "coder",
+  "reasoning",
+  "chat",
+  "json",
+  "vision",
+  "embed",
+  "image",
+  "music",
+];
 /** Image and music models are files for ComfyUI, not Ollama models. */
 const FILE_ROLES = new Set<ModelRole>(["image", "music"]);
 
 const SECTIONS = [
+  ["drive", "Drive"],
   ["models", "AI models"],
+  ["device", "Account & device"],
   ["workspace", "Workspace & data"],
-  ["device", "This device"],
 ] as const;
 
 export function Settings() {
@@ -28,7 +65,7 @@ export function Settings() {
   const jobs = useModelJobs();
   const drive = useDriveLink();
   const [engineOk, setEngineOk] = useState<boolean | null>(null);
-  const [section, setSection] = useState<(typeof SECTIONS)[number][0]>("models");
+  const [section, setSection] = useState<(typeof SECTIONS)[number][0]>("drive");
 
   const check = async () => {
     setEngineOk(null);
@@ -44,7 +81,11 @@ export function Settings() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-3">
-      <nav role="tablist" aria-label="Settings sections" className="flex gap-1 overflow-x-auto pb-1">
+      <nav
+        role="tablist"
+        aria-label="Settings sections"
+        className="flex gap-1 overflow-x-auto pb-1"
+      >
         {SECTIONS.map(([id, label]) => (
           <button
             key={id}
@@ -53,7 +94,9 @@ export function Settings() {
             onClick={() => setSection(id)}
             className={cn(
               "shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              section === id ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:border-primary",
+              section === id
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border text-muted-foreground hover:border-primary",
             )}
           >
             {label}
@@ -61,17 +104,93 @@ export function Settings() {
         ))}
       </nav>
 
+      {section === "drive" && (
+        <Panel title="Drive">
+          <div className="space-y-3 text-sm">
+            <div className="flex items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2">
+              <span className="flex items-center gap-2 text-foreground">
+                {drive.mode === "local" || drive.mode === "remote" ? (
+                  <Wifi className="h-4 w-4 text-primary" />
+                ) : (
+                  <WifiOff className="h-4 w-4 text-secondary" />
+                )}
+                {drive.mode === "local"
+                  ? "Plugged in"
+                  : drive.mode === "remote"
+                    ? "Remote"
+                    : drive.mode === "checking"
+                      ? "Checking…"
+                      : drive.mode === "direct"
+                        ? "Ollama only"
+                        : "Not found"}
+              </span>
+              <span className="text-right font-mono text-xs text-muted-foreground">
+                {drive.message}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              New laptop, or the kit is out of date? Run the 1-click setup with the drive plugged
+              in. It finds the drive, updates the kit, turns on plug-in autostart and starts OG BOT.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <DriveSetupButton />
+              <Btn variant="ghost" onClick={() => openTool("setup")}>
+                Setup Guide
+              </Btn>
+            </div>
+            <details className="rounded border border-border bg-card px-3 py-2 text-xs">
+              <summary className="cursor-pointer text-muted-foreground">
+                Advanced: engine addresses
+              </summary>
+              <p className="mt-2 text-muted-foreground">
+                Set automatically by the drive link. Change them only if you run the engines
+                somewhere else.
+              </p>
+              <ul className="mt-2 space-y-1 font-mono">
+                <li>
+                  Ollama ·{" "}
+                  <span className="text-foreground">
+                    {String(connectors.configOf("ollama")["baseUrl"] ?? "auto")}
+                  </span>
+                </li>
+                <li>
+                  ComfyUI ·{" "}
+                  <span className="text-foreground">
+                    {String(connectors.configOf("comfyui")["baseUrl"] ?? "auto")}
+                  </span>
+                </li>
+              </ul>
+              <Btn variant="ghost" className="mt-2" onClick={() => openTool("connectors")}>
+                Change in Connectors
+              </Btn>
+            </details>
+          </div>
+        </Panel>
+      )}
+
       {section === "models" && (
         <Panel
           title="AI models on your drive"
           right={
-            <button onClick={() => void check()} className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-primary">
+            <button
+              onClick={() => void check()}
+              className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-primary"
+            >
               <RefreshCw className={cn("h-3 w-3", engineOk === null && "animate-spin")} />
-              {engineOk === null ? "checking…" : engineOk ? `${m.live.length} installed` : "engine offline"}
+              {engineOk === null
+                ? "checking…"
+                : engineOk
+                  ? `${m.live.length} installed`
+                  : "engine offline"}
             </button>
           }
         >
-          <p className={cn("mb-3 rounded-lg border px-3 py-2 text-xs", engineOk ? "border-primary/40 bg-primary/5" : "border-warning/50 bg-warning/10")}>
+          <p
+            className={cn(
+              "mb-3 rounded-lg border px-3 py-2 text-xs",
+              engineOk ? "border-primary/40 bg-primary/5" : "border-warning/50 bg-warning/10",
+            )}
+          >
             <HardDrive className="mr-1 inline h-3.5 w-3.5" />
             {engineOk
               ? "Connected to the AI engine on your drive. Install and remove models right here; downloads go straight onto the drive (14B models at most)."
@@ -85,23 +204,48 @@ export function Settings() {
             return (
               <div key={role} className="mb-4">
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">{ROLE_LABEL[role]}</span>
-                  {files && <span className="text-[10px] text-muted-foreground">ComfyUI files · set up in Image Studio</span>}
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    {ROLE_LABEL[role]}
+                  </span>
+                  {files && (
+                    <span className="text-[10px] text-muted-foreground">
+                      ComfyUI files · set up in Image Studio
+                    </span>
+                  )}
                 </div>
                 <ul className="space-y-1.5">
                   {list.map((mod) => {
                     const job = jobs[mod.pull];
-                    const installed = files ? models.statusOf(mod.id) === "installed" : engineOk ? isLive(mod) : models.statusOf(mod.id) === "installed";
+                    const installed = files
+                      ? models.statusOf(mod.id) === "installed"
+                      : engineOk
+                        ? isLive(mod)
+                        : models.statusOf(mod.id) === "installed";
                     const isDefault = activeTag != null && sameTag(activeTag, mod.pull);
                     const canDefault = installed && (role === "coder" || role === "reasoning");
                     return (
-                      <li key={mod.id} className={cn("rounded-lg border bg-card px-3 py-2", installed ? "border-primary/40" : "border-border")}>
+                      <li
+                        key={mod.id}
+                        className={cn(
+                          "rounded-lg border bg-card px-3 py-2",
+                          installed ? "border-primary/40" : "border-border",
+                        )}
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 text-sm text-foreground">
-                              {installed && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="installed" />}
+                              {installed && (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                                  aria-label="installed"
+                                />
+                              )}
                               <span className="min-w-0 break-words">{mod.name}</span>
-                              {isDefault && <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-semibold text-primary">default</span>}
+                              {isDefault && (
+                                <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                  default
+                                </span>
+                              )}
                             </div>
                             <div className="font-mono text-[11px] text-muted-foreground">
                               {mod.size} GB on the drive · needs ~{mod.vram} GB VRAM · {mod.pull}
@@ -109,25 +253,46 @@ export function Settings() {
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             {canDefault && !isDefault && (
-                              <Btn variant="ghost" onClick={() => models.setActive(engineOk ? mod.pull : mod.id)}>Make default</Btn>
+                              <Btn
+                                variant="ghost"
+                                onClick={() => models.setActive(engineOk ? mod.pull : mod.id)}
+                              >
+                                Make default
+                              </Btn>
                             )}
                             {job && job.status !== "failed" ? (
                               <span className="flex items-center gap-1 font-mono text-[11px] text-primary">
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                {job.status === "removing" ? "removing…" : job.pct != null ? `${job.pct}%` : job.status}
+                                {job.status === "removing"
+                                  ? "removing…"
+                                  : job.pct != null
+                                    ? `${job.pct}%`
+                                    : job.status}
                               </span>
                             ) : files || !engineOk ? (
                               installed ? (
-                                <button onClick={() => models.uninstall(mod.id)} className="rounded p-1.5 text-muted-foreground hover:text-destructive" aria-label={`Unmark ${mod.name}`} title="Unmark">
+                                <button
+                                  onClick={() => models.uninstall(mod.id)}
+                                  className="rounded p-1.5 text-muted-foreground hover:text-destructive"
+                                  aria-label={`Unmark ${mod.name}`}
+                                  title="Unmark"
+                                >
                                   <Trash2 className="h-4 w-4" />
                                 </button>
                               ) : (
-                                <Btn variant="ghost" onClick={() => models.install(mod.id)}>Mark installed</Btn>
+                                <Btn variant="ghost" onClick={() => models.install(mod.id)}>
+                                  Mark installed
+                                </Btn>
                               )
                             ) : installed ? (
                               <button
                                 onClick={() => {
-                                  if (window.confirm(`Remove ${mod.pull} from the drive? (${mod.size} GB freed; you can install it again later)`)) void removeModel(mod.pull);
+                                  if (
+                                    window.confirm(
+                                      `Remove ${mod.pull} from the drive? (${mod.size} GB freed; you can install it again later)`,
+                                    )
+                                  )
+                                    void removeModel(mod.pull);
                                 }}
                                 className="rounded p-1.5 text-muted-foreground hover:text-destructive"
                                 aria-label={`Remove ${mod.name}`}
@@ -136,7 +301,11 @@ export function Settings() {
                                 <Trash2 className="h-4 w-4" />
                               </button>
                             ) : (
-                              <Btn variant="ghost" disabled={overLimit(mod.pull)} onClick={() => void pullModel(mod.pull)}>
+                              <Btn
+                                variant="ghost"
+                                disabled={overLimit(mod.pull)}
+                                onClick={() => void pullModel(mod.pull)}
+                              >
                                 <Download className="mr-1 inline h-3 w-3" />
                                 Install
                               </Btn>
@@ -145,13 +314,18 @@ export function Settings() {
                         </div>
                         {job?.pct != null && job.status !== "failed" && (
                           <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
-                            <div className="og-gradient h-full transition-all" style={{ width: `${job.pct}%` }} />
+                            <div
+                              className="og-gradient h-full transition-all"
+                              style={{ width: `${job.pct}%` }}
+                            />
                           </div>
                         )}
                         {job?.status === "failed" && (
                           <p className="mt-1 text-[11px] text-destructive">
                             Couldn't finish: {job.error}.{" "}
-                            <button className="underline" onClick={() => modelJobs.clear(mod.pull)}>Dismiss</button>
+                            <button className="underline" onClick={() => modelJobs.clear(mod.pull)}>
+                              Dismiss
+                            </button>
                           </p>
                         )}
                       </li>
@@ -164,10 +338,15 @@ export function Settings() {
 
           {engineOk && extra.length > 0 && (
             <div>
-              <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Also on your drive</div>
+              <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Also on your drive
+              </div>
               <ul className="flex flex-wrap gap-1.5">
                 {extra.map((tag) => (
-                  <li key={tag} className="flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px]">
+                  <li
+                    key={tag}
+                    className="flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px]"
+                  >
                     {tag}
                     <button
                       onClick={() => {
@@ -190,7 +369,8 @@ export function Settings() {
         <Panel title="Workspace & data">
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground">
-              Your projects, chat and settings are kept in this browser. These reset only what they say.
+              Your projects, chat and settings are kept in this browser. These reset only what they
+              say.
             </p>
             <Btn variant="ghost" className="w-full" onClick={() => workspace.reset()}>
               Reset current project to its template (undo brings it back)
@@ -206,23 +386,24 @@ export function Settings() {
       )}
 
       {section === "device" && (
-        <Panel title="This device">
+        <Panel title="Account & device">
           <div className="space-y-2 text-sm">
-            <div className="flex items-center justify-between rounded border border-border bg-card px-3 py-2">
-              <span className="flex items-center gap-2 text-foreground">
-                {drive.mode === "local" || drive.mode === "remote" ? <Wifi className="h-4 w-4 text-primary" /> : <WifiOff className="h-4 w-4 text-secondary" />}
-                Drive
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">{drive.message}</span>
-            </div>
             <div className="flex items-center justify-between rounded border border-border bg-card px-3 py-2">
               <span className="flex items-center gap-2 text-foreground">
                 <Database className="h-4 w-4 text-muted-foreground" /> Cloud sign-in & sync
               </span>
-              <span className={cn("font-mono text-xs", hasSupabase ? "text-primary" : "text-muted-foreground")}>{hasSupabase ? "connected" : "offline"}</span>
+              <span
+                className={cn(
+                  "font-mono text-xs",
+                  hasSupabase ? "text-primary" : "text-muted-foreground",
+                )}
+              >
+                {hasSupabase ? "connected" : "offline"}
+              </span>
             </div>
             <div className="rounded border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground">
-              Tier <span className="text-foreground">{lic.tier}</span> · offline grace {lic.graceDaysLeft} days · {usage.total()} actions on this device
+              Tier <span className="text-foreground">{lic.tier}</span> · offline grace{" "}
+              {lic.graceDaysLeft} days · {usage.total()} actions on this device
             </div>
           </div>
         </Panel>

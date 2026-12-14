@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { modelJobs, parsePullLine, pullModel, removeModel, sameTag } from "@/lib/model-manager";
 import { models } from "@/lib/models";
@@ -11,12 +11,25 @@ afterEach(() => {
 });
 
 const stream = (lines: string[]) =>
-  new Response(new ReadableStream({ start(c) { lines.forEach((l) => c.enqueue(new TextEncoder().encode(l + "\n"))); c.close(); } }));
+  new Response(
+    new ReadableStream({
+      start(c) {
+        lines.forEach((l) => c.enqueue(new TextEncoder().encode(l + "\n")));
+        c.close();
+      },
+    }),
+  );
 
 describe("model manager", () => {
   it("reads pull progress", () => {
-    expect(parsePullLine('{"status":"pulling","total":200,"completed":50}')).toEqual({ status: "pulling", pct: 25 });
-    expect(parsePullLine('{"error":"no space"}')).toMatchObject({ status: "failed", error: "no space" });
+    expect(parsePullLine('{"status":"pulling","total":200,"completed":50}')).toEqual({
+      status: "pulling",
+      pct: 25,
+    });
+    expect(parsePullLine('{"error":"no space"}')).toMatchObject({
+      status: "failed",
+      error: "no space",
+    });
     expect(parsePullLine("not json")).toBeNull();
     expect(sameTag("phi4", "phi4:latest")).toBe(true);
   });
@@ -51,13 +64,17 @@ describe("Settings", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     render(<Settings />);
     await act(async () => {});
+    fireEvent.click(screen.getByRole("tab", { name: "AI models" }));
     expect(screen.getByText("engine offline")).toBeInTheDocument();
     expect(screen.getAllByText("Mark installed").length).toBeGreaterThan(0);
   });
   it("offers Install and Remove when the drive answers", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ models: [{ name: "qwen2.5-coder:14b" }] })));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: "qwen2.5-coder:14b" }] })),
+    );
     render(<Settings />);
     await act(async () => {});
+    fireEvent.click(screen.getByRole("tab", { name: "AI models" }));
     expect(screen.getByText("1 installed")).toBeInTheDocument();
     expect(screen.getByLabelText(/Remove Qwen 2.5 Coder 14B/)).toBeInTheDocument();
     expect(screen.getAllByText("Install").length).toBeGreaterThan(5);

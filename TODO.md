@@ -10,7 +10,7 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-- 2026-12-14 · Claude (fervent-wright-qvd1tp): interface polish (setup button where needed, one status pill, explain disabled Create, GPU tags, grouped Settings, simpler Setup Guide). Don't edit Create/Settings/SetupGuide/Dashboard/top bar until merged.
+_Nothing right now._
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
@@ -75,6 +75,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 
 ## 3. Build next — P1 (dev)
 
+- [ ] **[dev] One-click image model download** (owner hit it 2026-12-14: Image Studio lists SDXL, Flux and Z-Image Turbo files as missing). Add a drive-server endpoint that downloads a chosen set straight into `ComfyUI_windows_portable\ComfyUI\models\...` with progress, and a *Get these files* button in Image Studio's missing-files box. Start with Z-Image Turbo (3 files from Hugging Face `Comfy-Org/z_image_turbo`, `split_files/...`); Flux dev is gated, so use schnell. Needs the kit bump, which the 1-click setup delivers.
+
 - [ ] **Auto-stitch:** drive server notices all scenes rendered and runs the FFmpeg stitch itself.
 - [ ] **Suno → drive:** drive server downloads the finished track as `suno_track.mp3` into the
       clips folder, so Stage D needs no manual step.
@@ -124,6 +126,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-14 · Interface polish: one status pill in the top bar (internet + drive + engine; *Drive offline · fix* opens the Setup Guide), the 1-click setup button on Create, the Dashboard and Settings when the drive is missing, Create explains why it's faded, *needs GPU dock* tags on image/video ideas, Settings grouped Drive / AI models / Account & device / Workspace with engine addresses under Advanced, Setup Guide opens on Step 1 (1-click setup) then Step 2 (remote access).
 
 - 2026-12-14 · One-click drive setup: Setup Guide → Drive kit → *Download 1-click setup* (`SETUP-OG-BOT-DRIVE.bat`, `src/lib/drive-setup.ts`) replaces downloading 7 files. It finds the drive (the one it's on, any drive with `OFFLINE AI`, or asks), writes the kit, turns on autostart and starts OG-BOT. Single files stay under *advanced*.
 

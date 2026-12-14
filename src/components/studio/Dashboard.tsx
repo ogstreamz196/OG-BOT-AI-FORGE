@@ -40,6 +40,7 @@ import { USAGE_META, usage, useUsage, useUsageAll } from "@/lib/usage";
 import { getSubmissions, type Submission } from "@/lib/submissions-actions";
 import { cn } from "@/lib/utils";
 import { useDriveLink } from "@/lib/drive-link";
+import { DriveSetupButton } from "./DriveSetupButton";
 import { SelfRepairPanel } from "./SelfRepair";
 import { SelfImprove } from "./SelfImprove";
 import { useEngineStatus } from "@/lib/engine-status";
@@ -591,6 +592,15 @@ function HealthOverview({
           </button>
         ))}
       </div>
+      {!driveOk && drive.mode !== "checking" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
+          <span className="flex-1 text-foreground/90">
+            <b>Drive not found.</b> Plug it in and run the 1-click setup once on this laptop: it
+            finds the drive, updates the kit and starts OG BOT whenever the drive is plugged in.
+          </span>
+          <DriveSetupButton />
+        </div>
+      )}
       {onOpen && (
         <div className="flex flex-wrap gap-2">
           {quick.map(([id, label, Icon]) => (
