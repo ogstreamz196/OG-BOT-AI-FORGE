@@ -50,7 +50,7 @@ export function MachineDots() {
         <span key={r.key} className="flex items-center gap-1 whitespace-nowrap">
           <span className={cn("h-2 w-2 shrink-0 rounded-full", dot(r.on))} aria-hidden />
           <span className="hidden md:inline">
-            {r.key === "gpu" ? "5080" : r.key === "intel" ? "Intel" : "Pocket"}
+            {r.key === "gpu" ? (r.on ? "5080 BEAST" : "5080") : r.key === "intel" ? "Intel" : "Pocket"}
           </span>
         </span>
       ))}
@@ -82,7 +82,7 @@ export function MachineList() {
               ? "checking…"
               : r.on
                 ? r.key === "gpu"
-                  ? "docked · images & video on"
+                  ? "docked · BEAST MODE (High performance, 32k context, images & video on)"
                   : "on"
                 : r.key === "gpu"
                   ? "not docked"

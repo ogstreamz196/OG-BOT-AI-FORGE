@@ -16,9 +16,12 @@ class T(unittest.TestCase):
         self.assertEqual(ogds.choose_tier([]), "handheld")
         self.assertEqual(ogds.choose_tier(ogds.parse_nvidia_smi("NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 560\n")), "handheld")
 
+    def test_beast_mode_power_plans(self):
+        self.assertEqual(ogds.POWER_PLANS, {"ultra": "SCHEME_MIN", "handheld": "SCHEME_BALANCED"})
+
     def test_tier_settings(self):
         u, h = ogds.ollama_env("ultra"), ogds.ollama_env("handheld")
-        self.assertEqual(u["OLLAMA_CONTEXT_LENGTH"], "16384"); self.assertEqual(u["OLLAMA_FLASH_ATTENTION"], "1")
+        self.assertEqual(u["OLLAMA_CONTEXT_LENGTH"], "32768"); self.assertEqual(u["OLLAMA_FLASH_ATTENTION"], "1")
         self.assertEqual(u["OLLAMA_MAX_LOADED_MODELS"], "1"); self.assertEqual(u["OLLAMA_HOST"], "127.0.0.1:11434")
         self.assertEqual(u["OLLAMA_KEEP_ALIVE"], "24h"); self.assertEqual(u["OLLAMA_ORIGINS"], "*")
         self.assertEqual((u["CUDA_VISIBLE_DEVICES"], u["HIP_VISIBLE_DEVICES"], u["GGML_VK_VISIBLE_DEVICES"]), ("0", "-1", "-1"))

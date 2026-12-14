@@ -132,7 +132,7 @@ function DriveScan() {
               machineOf(d.status!.hardware) === "intel"
                 ? "Intel PC"
                 : d.status!.tier === "ultra"
-                  ? "Pocket 4 + RTX 5080"
+                  ? "Pocket 4 + RTX 5080 · BEAST"
                   : "Pocket 4 on its own"
             }
             sub={`models up to ${hw.max_params_b ?? (d.status!.tier === "ultra" ? 14 : 8)}B`}
