@@ -25,6 +25,8 @@ import {
 } from "@/lib/creation";
 import { Suspense } from "react";
 import { screens } from "./screens";
+import { DriveSetupButton } from "./DriveSetupButton";
+import { openTool } from "@/lib/open-tool";
 
 const { ImageGen, Music, MusicVideo } = screens;
 
@@ -240,6 +242,7 @@ export function Create() {
         <Btn
           onClick={() => void create()}
           disabled={routing || !prompt.trim()}
+          title={prompt.trim() ? "Make it" : "Type an idea first"}
           className="og-gradient ml-auto"
         >
           {routing ? (
@@ -252,6 +255,18 @@ export function Create() {
       </div>
       <p className="mt-2 text-[11px] text-muted-foreground">{MODE_HINT[mode]}</p>
       {note && <div className="mt-1 text-[11px] text-destructive">{note}</div>}
+      {llmCount === 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
+          <span className="flex-1 text-foreground/90">
+            <b>Start the drive to create.</b> Enhance and making things need the AI engine on your
+            drive. New laptop or old kit? Run the 1-click setup with the drive plugged in.
+          </span>
+          <DriveSetupButton />
+          <Btn variant="ghost" onClick={() => openTool("setup")}>
+            Setup Guide
+          </Btn>
+        </div>
+      )}
     </div>
   );
 
@@ -358,8 +373,13 @@ export function Create() {
                     <Icon className="h-4 w-4" />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                    <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
                       {KIND_LABEL[ex.kind]}
+                      {comfyOk === false && (ex.kind === "image" || ex.kind === "video") && (
+                        <span className="rounded border border-warning/50 px-1 text-[9px] text-warning">
+                          needs GPU dock
+                        </span>
+                      )}
                     </span>
                     <span className="text-sm text-foreground/90">{ex.text}</span>
                   </span>

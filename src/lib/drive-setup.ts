@@ -18,10 +18,7 @@ const b64 = (s: string) => {
 
 const safeName = (n: string) => n.replace(/[^A-Za-z0-9._-]/g, "_");
 
-export function driveSetupBatch(
-  files: { name: string; content: string }[],
-  version = "0",
-): string {
+export function driveSetupBatch(files: { name: string; content: string }[], version = "0"): string {
   const letters = "D E F G H I J K L M N O P Q R S T U V W X Y Z C";
   const L = [
     "@echo off",
@@ -85,4 +82,24 @@ export function driveSetupBatch(
     "exit /b 1",
   );
   return L.join("\r\n") + "\r\n";
+}
+
+/** Save text as a file (Windows line endings, as scripts need). */
+export function saveText(name: string, content: string) {
+  const url = URL.createObjectURL(
+    new Blob([content.replace(/\r?\n/g, "\r\n")], { type: "application/octet-stream" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+/** Build and save SETUP-OG-BOT-DRIVE.bat. The kit loads only when asked for. */
+export async function downloadDriveSetup() {
+  const { DRIVE_KIT, KIT_VERSION } = await import("@/components/studio/SetupGuide");
+  saveText(SETUP_NAME, driveSetupBatch(DRIVE_KIT, KIT_VERSION));
 }

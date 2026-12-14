@@ -26,7 +26,8 @@ import { sameTag } from "@/lib/model-manager";
 import { cn } from "@/lib/utils";
 import { driveLink, useDriveLink } from "@/lib/drive-link";
 import { devAuth } from "@/lib/dev-auth";
-import { SETUP_NAME, driveSetupBatch } from "@/lib/drive-setup";
+import { saveText } from "@/lib/drive-setup";
+import { DriveSetupButton } from "./DriveSetupButton";
 
 /** The plug-in-and-go kit: copy these into <drive>:\OFFLINE AI\OG-BOT\ */
 export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
@@ -67,19 +68,7 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
   },
 ];
 
-function saveFile(name: string, content: string) {
-  // Windows scripts need CRLF line endings.
-  const url = URL.createObjectURL(
-    new Blob([content.replace(/\r?\n/g, "\r\n")], { type: "application/octet-stream" }),
-  );
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-}
+const saveFile = saveText;
 
 /**
  * Static, self-contained onboarding panel: how to run OG-BOT offline from the
@@ -233,7 +222,7 @@ function PairDrive() {
   };
   return (
     <Panel
-      title="Remote access · use the drive from anywhere"
+      title="Step 2 · Remote access: use the drive from anywhere"
       right={<span className="font-mono text-[10px] text-muted-foreground">{d.message}</span>}
     >
       <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
@@ -316,19 +305,19 @@ export function SetupChecklist() {
           : "Drive plugged in here"
         : "Drive found",
       ok: checking ? null : found,
-      fix: "Plug in the drive with the kit in <drive>:\\OFFLINE AI\\OG-BOT\\, or turn on the laptop it's in. Kit below.",
+      fix: "Plug in the drive with the kit in <drive>:\\OFFLINE AI\\OG-BOT\\, or turn on the laptop it's in. Then run the 1-click setup below.",
     },
     {
       id: "kit",
       label: st ? `Drive kit up to date (${st.version})` : "Drive kit up to date",
       ok: st ? !older(st.version, KIT_VERSION) : null,
-      fix: `Download the kit below again and replace the files on the drive (newest is ${KIT_VERSION}), then replug.`,
+      fix: `Run the 1-click setup below with the drive plugged in (newest kit is ${KIT_VERSION}), then replug.`,
     },
     {
       id: "engine",
       label: "AI engine running",
       ok: st ? st.services.ollama || !!engine.online : engine.online,
-      fix: "The drive starts it by itself; if not, double-click launch-hub.bat on the drive.",
+      fix: "The drive starts it by itself; if not, run the 1-click setup below (or double-click launch-hub.bat on the drive).",
     },
     {
       id: "coder",
@@ -456,30 +445,9 @@ export function SetupGuide() {
       </div>
       <SetupChecklist />
 
-      <Fold title="How it works" icon={<Cpu className="h-4 w-4 text-primary" />}>
-        <p className="mb-3 text-xs text-muted-foreground">
-          OGSTREAMZ presentz OFFLINE FORGE, powered by OG BOT, is your offline gateway to local AI:
-          chat-build apps, and create images, songs and videos — all on your own GPU. A copy of
-          these steps lives in <span className="font-mono text-foreground">SETUP-DRIVE.md</span> in
-          the project.
-        </p>
-        <ul className="grid gap-2 md:grid-cols-2">
-          {STEPS.map(({ icon: Icon, title, body }) => (
-            <li key={title} className="rounded-xl border border-border bg-card p-3">
-              <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-foreground">
-                <Icon className="h-4 w-4 text-primary" />
-                {title}
-              </div>
-              <p className="text-xs text-muted-foreground">{body}</p>
-            </li>
-          ))}
-        </ul>
-      </Fold>
-
-      <PairDrive />
-
       <Fold
-        title={`Drive kit · plug in and go (version ${KIT_VERSION})`}
+        open
+        title={`Step 1 · 1-click drive setup (kit ${KIT_VERSION})`}
         icon={<Download className="h-4 w-4 text-primary" />}
       >
         <p className="mb-3 text-xs text-muted-foreground">
@@ -490,9 +458,7 @@ export function SetupGuide() {
           turns on plug-in autostart for that laptop and starts OG-BOT. Run it again on each new
           laptop, or whenever the kit is out of date. Your pairing file is never touched.
         </p>
-        <Btn onClick={() => saveFile(SETUP_NAME, driveSetupBatch(DRIVE_KIT, KIT_VERSION))}>
-          <Download className="h-4 w-4" /> Download 1-click setup
-        </Btn>
+        <DriveSetupButton />
         <details className="mt-3 text-xs">
           <summary className="cursor-pointer text-muted-foreground">
             Single files (advanced): what's inside the setup
@@ -516,6 +482,27 @@ export function SetupGuide() {
           Windows blocks USB drives from launching programs by themselves (AutoRun), so a small
           watcher on the laptop does it instead. No admin rights needed.
         </p>
+      </Fold>
+
+      <PairDrive />
+      <Fold title="How it works" icon={<Cpu className="h-4 w-4 text-primary" />}>
+        <p className="mb-3 text-xs text-muted-foreground">
+          OGSTREAMZ presentz OFFLINE FORGE, powered by OG BOT, is your offline gateway to local AI:
+          chat-build apps, and create images, songs and videos — all on your own GPU. A copy of
+          these steps lives in <span className="font-mono text-foreground">SETUP-DRIVE.md</span> in
+          the project.
+        </p>
+        <ul className="grid gap-2 md:grid-cols-2">
+          {STEPS.map(({ icon: Icon, title, body }) => (
+            <li key={title} className="rounded-xl border border-border bg-card p-3">
+              <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-foreground">
+                <Icon className="h-4 w-4 text-primary" />
+                {title}
+              </div>
+              <p className="text-xs text-muted-foreground">{body}</p>
+            </li>
+          ))}
+        </ul>
       </Fold>
 
       <Fold title="Recommended models" icon={<Brain className="h-4 w-4 text-primary" />}>

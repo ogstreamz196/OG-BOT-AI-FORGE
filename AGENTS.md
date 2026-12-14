@@ -75,4 +75,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `src/lib/drive-setup.ts` from `DRIVE_KIT`. It finds the drive (the one it's on, then any drive
   with `OFFLINE AI`, then asks), writes every kit file, installs the autostart watcher and starts
   the hub. Add new kit files to `DRIVE_KIT` and the setup carries them; never let it write
-  `og-drive.json` (`src/test/drive-setup.test.ts`).
+  `og-drive.json` (`src/test/drive-setup.test.ts`). `DriveSetupButton` (loads the kit only on
+  click) offers it wherever the drive is missed: Create, Dashboard, Settings → Drive. The top bar's
+  one status pill (`EngineBadge`) opens the Setup Guide when the drive is missing, Engine Test
+  when only the engine is off.

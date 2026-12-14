@@ -22,9 +22,6 @@ import {
   Brain,
   Download,
   LifeBuoy,
-  WifiOff,
-  Wifi,
-  HardDrive,
   Sparkles,
   Terminal,
 } from "lucide-react";
@@ -62,7 +59,6 @@ const {
 } = screens;
 import { DevSignIn } from "@/components/studio/DevSignIn";
 import { useDevAuth } from "@/lib/dev-auth";
-import { useOnline } from "@/lib/online";
 import { useDriveLink } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
 import { hydrateCloudSections, syncCloudSections } from "@/lib/cloud";
@@ -388,7 +384,6 @@ function Studio() {
               D.EV
             </span>
           )}
-          <NetBadge />
           <EngineBadge />
         </div>
 
@@ -618,31 +613,6 @@ function IconBtn({
       {children}
       {text && <span className="hidden text-xs font-semibold lg:inline">{text}</span>}
     </button>
-  );
-}
-
-/** Online / offline and where the drive is, in one chip. */
-function NetBadge() {
-  const online = useOnline();
-  const drive = useDriveLink();
-  const [label, Icon, tone] = !online
-    ? (["Offline", WifiOff, "border-secondary/60 text-secondary"] as const)
-    : drive.mode === "local"
-      ? (["Drive here", HardDrive, "border-success/60 text-success"] as const)
-      : drive.mode === "remote"
-        ? (["Drive remote", HardDrive, "border-success/60 text-success"] as const)
-        : (["Online", Wifi, "border-border text-muted-foreground"] as const);
-  return (
-    <span
-      title={online ? drive.message : "No internet: everything on the drive still works"}
-      className={cn(
-        "ml-1 hidden shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-widest lg:flex",
-        tone,
-      )}
-    >
-      <Icon className="h-2.5 w-2.5" />
-      {label}
-    </span>
   );
 }
 
