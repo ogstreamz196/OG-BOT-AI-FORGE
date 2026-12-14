@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -357,7 +357,9 @@ def ollama_env(tier: str) -> dict:
         "OLLAMA_MAX_LOADED_MODELS": "1",
     }
     if tier == "ultra":
-        env.update({"OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0", "OLLAMA_CONTEXT_LENGTH": "16384"})
+        # Beast mode: 32k context (14B q4 ~9 GB + q8 KV ~3 GB fits the 16 GB RTX 5080), weights pinned.
+        env.update({"OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0", "OLLAMA_CONTEXT_LENGTH": "32768",
+                    "OLLAMA_GPU_OVERHEAD": "268435456"})
         env.update(CUDA_ONLY)
     else:
         # Portable: the same 14B models in the 32 GB RAM (AVX-512 CPU + Radeon 890M via Vulkan).
@@ -383,6 +385,32 @@ def spawn(args: list[str], cwd: str | None, env: dict | None, logname: str) -> s
                             stderr=subprocess.STDOUT, creationflags=flags)
 
 
+POWER_PLANS = {"ultra": "SCHEME_MIN", "handheld": "SCHEME_BALANCED"}  # High performance / Balanced
+
+
+def set_power(tier: str) -> None:
+    """Beast mode docked (High performance power plan), Balanced on battery. No admin needed."""
+    if not IS_WIN:
+        return
+    try:
+        subprocess.run(["powercfg", "/setactive", POWER_PLANS["ultra" if tier == "ultra" else "handheld"]],
+                       capture_output=True, timeout=10, creationflags=0x08000000)
+        log("Beast mode ON: High performance power" if tier == "ultra" else "Power back to Balanced")
+    except Exception as e:  # noqa: BLE001
+        log(f"Couldn't change the power plan: {e}")
+
+
+def restart_ollama(tier: str) -> None:
+    """The dock changed: restart Ollama so its new settings (beast mode or portable) apply."""
+    if IS_WIN:
+        subprocess.run(["taskkill", "/im", "ollama.exe", "/f"], capture_output=True, timeout=15,
+                       creationflags=0x08000000)
+    for _ in range(20):
+        if not port_open(OLLAMA_PORT):
+            break
+        time.sleep(0.5)
+
+
 def start_engines(tier: str) -> None:
     if port_open(OLLAMA_PORT):
         log("Ollama already running (restart it to apply the tier settings)")
@@ -399,7 +427,8 @@ def start_engines(tier: str) -> None:
     if tier != "ultra":
         log("Portable mode: ComfyUI (heavy video/image rendering) waits for the RTX 5080 dock")
         return
-    args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*"]
+    # Beast mode: keep the models in the RTX 5080's VRAM between renders.
+    args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*", "--highvram"]
     portable = os.path.join(ROOT, "ComfyUI_windows_portable")
     if os.path.exists(os.path.join(portable, "python_embeded", "python.exe")):
         spawn([os.path.join(portable, "python_embeded", "python.exe"), "-s", os.path.join("ComfyUI", "main.py"),
@@ -671,6 +700,7 @@ def status_body() -> dict:
     return {"ok": True, "version": VERSION, "hardware": state["hardware"], "tier": state["tier"],
             "roster": ROSTER[state["tier"]],
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
+            "beast": state["tier"] == "ultra",
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "last_model_update": state["last_update"], "log": state["log"][-15:],
             "self_repair": repair.readiness() if repair else None}
@@ -825,8 +855,11 @@ def dock_loop(cfg: dict) -> None:
         state["hardware"] = hw
         if changed:
             state["tier"] = hw["tier"]
-            log("RTX 5080 docked: GPU mode" if hw["tier"] == "ultra" else "RTX 5080 undocked: portable mode")
+            log("RTX 5080 docked: beast mode" if hw["tier"] == "ultra" else "RTX 5080 undocked: portable mode")
+            set_power(state["tier"])
+            restart_ollama(state["tier"])
             start_engines(state["tier"])
+            threading.Thread(target=warm_up, daemon=True).start()
             if state["public_url"]:
                 register(cfg)
 
@@ -840,6 +873,7 @@ def main() -> None:
     log(f"OG-BOT drive server {VERSION} · {ROOT}")
     state["hardware"] = scan_hardware()
     state["tier"] = state["hardware"]["tier"]
+    set_power(state["tier"])
     start_engines(state["tier"])
     threading.Thread(target=warm_up, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
