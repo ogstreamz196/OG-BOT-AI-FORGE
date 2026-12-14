@@ -148,3 +148,60 @@
   text-transform: uppercase;
   color: var(--muted-foreground);
 }
+
+/* ── BEAST MODE: verified RTX 5080 dock. Molten gold + ember on carbon black. ───────────── */
+html[data-beast="on"] {
+  --background: oklch(0.1 0.012 40);
+  --card: oklch(0.15 0.02 45 / 0.88);
+  --panel: oklch(0.13 0.018 45);
+  --popover: oklch(0.15 0.02 45);
+  --primary: oklch(0.78 0.16 70);           /* molten gold */
+  --primary-foreground: oklch(0.14 0.02 50);
+  --secondary: oklch(0.63 0.22 33);         /* ember */
+  --muted: oklch(0.2 0.02 45);
+  --muted-foreground: oklch(0.7 0.03 70);
+  --accent: oklch(0.22 0.04 50);
+  --border: oklch(0.36 0.06 60 / 0.7);
+  --input: oklch(0.32 0.05 55);
+  --ring: oklch(0.8 0.16 70);
+  --glow: 0 0 22px color-mix(in oklab, var(--primary) 55%, transparent);
+}
+html[data-beast="on"] body {
+  background-image:
+    radial-gradient(ellipse 60% 45% at 0% 100%, color-mix(in oklab, var(--secondary) 22%, transparent), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 100% 0%, color-mix(in oklab, var(--primary) 18%, transparent), transparent 70%),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.015) 0 2px, transparent 2px 6px);
+}
+html[data-beast="on"] .text-chrome {
+  background: linear-gradient(180deg, #fff7e0 0%, #ffd27a 38%, #b8741a 50%, #ffe7a8 58%, #d99a3a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 8px rgba(255, 140, 40, 0.75)) drop-shadow(0 1px 0 rgba(20, 10, 0, 0.9));
+}
+html[data-beast="on"] .text-presentz {
+  color: #ffb547;
+  text-shadow: 0 0 8px rgba(255, 120, 30, 0.85);
+}
+html[data-beast="on"] .og-hairline::before {
+  background: linear-gradient(135deg, #ffcf6e, #ff6a2b 45%, rgba(255, 220, 160, 0.15));
+  background-size: 200% 200%;
+  animation: beast-sheen 6s linear infinite;
+}
+.beast-badge {
+  background: linear-gradient(135deg, #ffd27a, #ff7a2b);
+  box-shadow: 0 0 14px rgba(255, 140, 40, 0.6);
+}
+.beast-intro {
+  background: radial-gradient(circle at 50% 50%, rgba(255, 140, 40, 0.28), rgba(10, 6, 2, 0.85) 70%);
+  animation: beast-intro 2.6s ease-out forwards;
+}
+@keyframes beast-sheen { to { background-position: 200% 0; } }
+@keyframes beast-intro {
+  0% { opacity: 0; transform: scale(1.08); }
+  15% { opacity: 1; transform: scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-beast="on"] .og-hairline::before, .beast-intro { animation: none; }
+}

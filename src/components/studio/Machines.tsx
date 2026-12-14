@@ -50,10 +50,25 @@ export function MachineDots() {
         <span key={r.key} className="flex items-center gap-1 whitespace-nowrap">
           <span className={cn("h-2 w-2 shrink-0 rounded-full", dot(r.on))} aria-hidden />
           <span className="hidden md:inline">
-            {r.key === "gpu" ? (r.on ? "5080 BEAST" : "5080") : r.key === "intel" ? "Intel" : "Pocket"}
+            {r.key === "gpu"
+              ? r.on
+                ? "5080 BEAST"
+                : "5080"
+              : r.key === "intel"
+                ? "Intel"
+                : "Pocket"}
           </span>
         </span>
       ))}
+      {d.mode === "direct" && (
+        <span
+          className="flex items-center gap-1 whitespace-nowrap text-warning"
+          title="Ollama is running on this computer, but not the OG-BOT kit, so it can't say which machine it is. Run the 1-click setup on it."
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden />
+          <span className="hidden md:inline">This PC · update kit</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -63,6 +78,12 @@ export function MachineList() {
   const d = useDriveLink();
   return (
     <ul className="space-y-1.5" aria-label="Your machines">
+      {d.mode === "direct" && (
+        <li className="rounded border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground/90">
+          This computer has Ollama running but not the OG-BOT kit, so it can&apos;t tell which
+          machine it is. Run the 1-click setup on it (D docked, T on its own).
+        </li>
+      )}
       {machineRows(d.machines).map((r) => (
         <li
           key={r.key}

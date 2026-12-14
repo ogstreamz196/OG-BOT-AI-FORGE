@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { SplitView } from "@/components/studio/SplitView";
 import { EngineBadge } from "@/components/studio/EngineBadge";
+import { BeastBadge } from "@/components/studio/BeastMode";
 import { BrandMark } from "@/components/studio/BrandMark";
 import { buildHandoff } from "@/lib/build-handoff";
 import { cn } from "@/lib/utils";
@@ -385,6 +386,7 @@ function Studio() {
             </span>
           )}
           <EngineBadge />
+          <BeastBadge />
         </div>
 
         {/* Primary view switch */}

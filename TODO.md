@@ -129,6 +129,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 
 ## Done
 
+- 2026-12-14 · Beast mode look: once the drive server in use reports the RTX 5080 live (docked tier), the whole app switches to a molten gold + ember theme (`html[data-beast]`, `BeastMode.tsx`), plays a short *BEAST MODE · RTX 5080 docked · verified* intro and shows a *BEAST MODE · 5080 VERIFIED* badge; it switches back when undocked. Also: when only Ollama runs here (no kit), the top bar shows an amber *This PC · update kit* instead of three red dots.
+
 - 2026-12-14 · Beast mode when docked (kit 1.5.0): High performance power plan (Balanced again when undocked), 32k context with q8 KV cache on the RTX 5080, ComfyUI `--highvram`, Ollama restarted in the new settings when the dock changes, and *5080 BEAST* in the top bar.
 
 - 2026-12-14 · Auto-switch back on undock (kit 1.4.2): the drive watcher sees the drive go, stops its leftover processes and starts the laptop's own AI mode (if installed with option T). The setup stops an older watcher first so the new one takes over.

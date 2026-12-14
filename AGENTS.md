@@ -90,4 +90,5 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   docking switches over by itself. Undocking: drive-watcher.ps1 stops the gone drive's processes and
   starts `%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI\\OG-BOT\\launch-hub.bat auto` when no drive is left.
 - Beast mode = the ultra tier (RTX 5080 docked): `set_power` (High performance / Balanced via
-  powercfg), 32k context, ComfyUI `--highvram`; `dock_loop` restarts Ollama when the tier changes.
+  powercfg), 32k context, ComfyUI `--highvram`; `dock_loop` restarts Ollama when the tier changes. The app's beast look turns on only when
+  `beastVerified` (the drive server in use reports tier ultra + rtx5080), via `BeastModeRoot` in __root.

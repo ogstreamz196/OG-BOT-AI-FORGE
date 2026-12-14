@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { startDriveLink } from "@/lib/drive-link";
+import { BeastModeRoot } from "@/components/studio/BeastMode";
 import { installErrorLog, report } from "@/lib/error-log";
 import { startIdeaQueue } from "@/lib/idea-queue";
 
@@ -167,6 +168,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
+      <BeastModeRoot />
     </QueryClientProvider>
   );
 }
