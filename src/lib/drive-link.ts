@@ -40,6 +40,8 @@ export type DriveStatus = {
     state: "running" | "starting" | "stopped" | "crashed" | "needs_dock" | "not_installed";
     error: string;
   };
+  /** Kit 1.8.7+: OG BOT's signal engine and copy bot on this PC (Windows only; null until checked). */
+  apps?: OgBotApps | null;
   online: boolean;
   public_url: string | null;
   registered: boolean;
@@ -51,6 +53,8 @@ export type DriveStatus = {
   /** Present from kit 1.1.0: what OG BOT's self-repair still needs. */
   self_repair?: { git: boolean; bun: boolean; token: boolean; clone: boolean; repo?: string };
 };
+export type OgBotApp = { installed: boolean; running: boolean; keep_on: boolean };
+export type OgBotApps = { supported: boolean; copier: OgBotApp; engine: OgBotApp };
 export type DriveMode = "checking" | "local" | "remote" | "direct" | "none";
 /** One of the owner's computers, reported on its own. */
 export type MachineId = "intel" | "pocket";

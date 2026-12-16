@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.6"
+VERSION = "1.8.7"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -752,6 +752,163 @@ def comfy_keeper_tick() -> None:
         start_engines(state["tier"])
 
 
+# ── OG BOT's trading apps on this PC (the owner, 2026-12-16: "ogbot signals can always be online through
+# the connection to Intel too. If copy bot turns off let it remote turn on through this route") ──
+# The OG SIGNAL ENGINE (Windows task) and the OG SIGNAL BOT copier (og_copier.py from its starter) belong to
+# the OG BOT repo; this kit only checks they run, keeps them on, and lets the D.EV turn them on remotely.
+ENGINE_TASK = "OG SIGNAL ENGINE"
+COPIER_LINK = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs",
+                           "Startup", "OG SIGNAL BOT.lnk")
+APPS_FILE = "apps.json"
+apps_keep: dict = {"misses": {"copier": 0, "engine": 0}, "starts": {"copier": [], "engine": []}}
+
+
+def apps_settings() -> dict:
+    try:
+        with open(os.path.join(HERE, APPS_FILE), encoding="utf-8") as f:
+            s = json.load(f)
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_apps_settings(s: dict) -> None:
+    try:
+        with open(os.path.join(HERE, APPS_FILE), "w", encoding="utf-8") as f:
+            json.dump(s, f)
+    except OSError:
+        pass
+
+
+def starter_from_cmdline(cmd: str) -> str | None:
+    """The copier's starter .bat from its window's command line (cmd /c "...\\START OG SIGNAL BOT.bat"). Pure + tested."""
+    m = re.search(r'([A-Za-z]:\\[^"]*?\.bat)', cmd or "", re.I)
+    return m.group(1) if m else None
+
+
+def ps_json(script: str):
+    if not IS_WIN:
+        return None
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True,
+                             timeout=30, creationflags=0x08000000).stdout.strip()
+        return json.loads(out) if out else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def copier_processes() -> list[dict]:
+    rows = ps_json("$p = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'py*' -and $_.CommandLine "
+                   "-and $_.CommandLine.Contains('og_copier') }); $p | ForEach-Object { $par = Get-CimInstance "
+                   "Win32_Process -Filter \"ProcessId=$($_.ParentProcessId)\"; [pscustomobject]@{ pid = $_.ProcessId; "
+                   "parent = $_.ParentProcessId; parentCmd = $par.CommandLine } } | ConvertTo-Json -Compress")
+    return rows if isinstance(rows, list) else [rows] if isinstance(rows, dict) else []
+
+
+def engine_task_state() -> str:
+    """'running', 'ready' (installed, not running), 'missing', or 'unknown' (not Windows)."""
+    if not IS_WIN:
+        return "unknown"
+    try:
+        out = subprocess.run(["schtasks", "/query", "/tn", ENGINE_TASK, "/fo", "csv", "/nh"], capture_output=True,
+                             text=True, timeout=15, creationflags=0x08000000)
+    except Exception:  # noqa: BLE001
+        return "unknown"
+    if out.returncode != 0:
+        return "missing"
+    return "running" if "running" in out.stdout.lower() else "ready"
+
+
+def apps_status() -> dict:
+    s = apps_settings()
+    procs = copier_processes() if IS_WIN else []
+    for p in procs:  # remember how it was started, so it can be started again the same way
+        bat = starter_from_cmdline(p.get("parentCmd") or "")
+        if bat and bat != s.get("copier_starter"):
+            s["copier_starter"] = bat
+            save_apps_settings(s)
+    starter = s.get("copier_starter") if s.get("copier_starter") and os.path.exists(s["copier_starter"]) else None
+    copier_ok = bool(procs)
+    engine = engine_task_state()
+    return {
+        "supported": IS_WIN,
+        "copier": {"installed": bool(copier_ok or starter or os.path.exists(COPIER_LINK)), "running": copier_ok,
+                   "keep_on": s.get("copier_keep", True)},
+        "engine": {"installed": engine in ("running", "ready"), "running": engine == "running",
+                   "keep_on": s.get("engine_keep", True)},
+    }
+
+
+def start_app(app: str) -> dict:
+    """Turn the copier or the signal engine on (in this signed-in session, where MetaTrader 5 runs)."""
+    if not IS_WIN:
+        return {"ok": False, "error": "only on Windows"}
+    if app == "engine":
+        r = subprocess.run(["schtasks", "/run", "/tn", ENGINE_TASK], capture_output=True, text=True, timeout=30,
+                           creationflags=0x08000000)
+        ok = r.returncode == 0
+        log("Started the OG SIGNAL ENGINE" if ok else f"Couldn't start the OG SIGNAL ENGINE: {(r.stderr or r.stdout).strip()[:160]}")
+        return {"ok": ok, **({} if ok else {"error": (r.stderr or r.stdout).strip()[:200] or "Windows refused"})}
+    if app == "copier":
+        if copier_processes():
+            return {"ok": True, "already": True}
+        s = apps_settings()
+        target = s.get("copier_starter") if s.get("copier_starter") and os.path.exists(s["copier_starter"]) else None
+        target = target or (COPIER_LINK if os.path.exists(COPIER_LINK) else None)
+        if not target:
+            return {"ok": False, "error": "the copy bot's starter wasn't found on this PC"}
+        subprocess.Popen(["cmd", "/c", "start", "OG SIGNAL BOT", "/min", target], cwd=os.path.dirname(target))
+        log("Started the OG SIGNAL BOT copier")
+        return {"ok": True}
+    return {"ok": False, "error": "unknown app"}
+
+
+def stop_copier() -> dict:
+    """Stop the copier (and its starter window, so it doesn't start itself again). Keep-on is switched off."""
+    s = apps_settings()
+    s["copier_keep"] = False
+    save_apps_settings(s)
+    for p in copier_processes():
+        for pid in (p.get("parent"), p.get("pid")):
+            if pid:
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15,
+                               creationflags=0x08000000)
+    log("Stopped the OG SIGNAL BOT copier (keep-on off)")
+    return {"ok": True}
+
+
+def apps_keeper_step(app: str, running: bool, installed: bool, keep_on: bool, now: float, keep: dict) -> bool:
+    """True when the keeper should start this app now: off for two checks, at most 3 starts in 30 minutes. Pure + tested."""
+    if running or not installed or not keep_on:
+        keep["misses"][app] = 0
+        return False
+    keep["misses"][app] += 1
+    recent = [t for t in keep["starts"][app] if now - t < 1800]
+    keep["starts"][app] = recent
+    if keep["misses"][app] < 2 or len(recent) >= 3:
+        return False
+    keep["misses"][app] = 0
+    keep["starts"][app] = recent + [now]
+    return True
+
+
+def apps_keeper_loop() -> None:
+    if not IS_WIN:
+        return
+    while True:
+        time.sleep(60)
+        try:
+            st = apps_status()
+            state["apps"] = st
+            for app in ("engine", "copier"):
+                a = st[app]
+                if apps_keeper_step(app, a["running"], a["installed"], a["keep_on"], time.time(), apps_keep):
+                    log(f"{'OG SIGNAL ENGINE' if app == 'engine' else 'Copy bot'} was off: turning it back on")
+                    start_app(app)
+        except Exception as e:  # noqa: BLE001
+            log(f"Apps keeper: {e}")
+
+
 def comfy_keeper_loop() -> None:
     while True:
         time.sleep(15)
@@ -978,6 +1135,35 @@ def make_handler(cfg: dict):
                 if self.command == "GET" and self.allowed():
                     self.reply(200, status_body())
                 return
+            if path == "/og/apps":
+                # OG BOT's signal engine and copy bot on this PC: status (GET) or {action, app} (POST).
+                if not self.allowed():
+                    return
+                if self.command == "GET":
+                    st = apps_status()
+                    state["apps"] = st
+                    self.reply(200, st)
+                    return
+                b = self.body_json()
+                app, action = b.get("app"), b.get("action")
+                if app not in ("copier", "engine") or action not in ("start", "stop", "keep"):
+                    self.reply(400, {"error": "app must be copier or engine; action start, stop or keep"})
+                    return
+                if action == "start":
+                    s = apps_settings()
+                    s[f"{app}_keep"] = True  # turning it on remotely also keeps it on
+                    save_apps_settings(s)
+                    res = start_app(app)
+                elif action == "stop":
+                    res = stop_copier() if app == "copier" else {"ok": False, "error": "use the signals control room to stop the engine"}
+                else:
+                    s = apps_settings()
+                    s[f"{app}_keep"] = bool(b.get("on"))
+                    save_apps_settings(s)
+                    res = {"ok": True}
+                state["apps"] = apps_status()
+                self.reply(200, {**res, "apps": state["apps"]})
+                return
             for prefix, port in (("/ollama", OLLAMA_PORT), ("/comfy", COMFY_PORT)):
                 if path == prefix or path.startswith(prefix + "/"):
                     if self.allowed():
@@ -1075,6 +1261,7 @@ def status_body() -> dict:
             "roster": ROSTER[state["tier"]],
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
             "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
+            "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
             "beast": state["tier"] == "ultra",
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
@@ -1529,6 +1716,7 @@ def main() -> None:
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
+    threading.Thread(target=apps_keeper_loop, daemon=True).start()
     log(f"Studio link: http://127.0.0.1:{PORT}/og/status")
     server.serve_forever()
 

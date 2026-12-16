@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Btn } from "./ui";
 import {
   ago,
@@ -12,6 +12,8 @@ import {
   useGpuBusy,
   visibilityProblem,
   type Machine,
+  type OgBotApps,
+  type Peer,
 } from "@/lib/drive-link";
 
 const OFF: Machine[] = (["intel", "pocket"] as const).map((id) => ({
@@ -229,5 +231,107 @@ export function KitUpdates() {
         );
       })}
     </ul>
+  );
+}
+
+const APP_LABEL = { engine: "OG SIGNAL ENGINE", copier: "Copy bot (OG SIGNAL BOT)" } as const;
+
+/**
+ * OG BOT's trading apps on your PCs (kit 1.8.7+): live status, turn on remotely, keep them on.
+ * The drive kit restarts either one within 2 minutes when it stops, unless you stopped it here.
+ */
+export function OgBotAppsPanel() {
+  const d = useDriveLink();
+  const [apps, setApps] = useState<Record<string, OgBotApps>>({});
+  const [msg, setMsg] = useState<Record<string, string>>({});
+  const peers = (d.peers ?? []).filter((p) => p.status.apps?.supported || apps[p.id]?.supported);
+  const send = async (p: Peer, app: "engine" | "copier", action: "start" | "stop" | "keep", on?: boolean) => {
+    const k = `${p.id}:${app}`;
+    setMsg((m) => ({ ...m, [k]: action === "start" ? "Turning on…" : action === "stop" ? "Stopping…" : "Saving…" }));
+    try {
+      const r = (await (
+        await peerFetch(p, "/og/apps", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ app, action, ...(on === undefined ? {} : { on }) }),
+        })
+      ).json()) as { ok?: boolean; error?: string; apps?: OgBotApps };
+      if (r.apps) setApps((a) => ({ ...a, [p.id]: r.apps! }));
+      setMsg((m) => ({ ...m, [k]: r.ok ? (action === "start" ? "On its way: it shows as running within a minute" : "Done") : `Couldn't: ${r.error ?? "no answer"}` }));
+    } catch {
+      setMsg((m) => ({ ...m, [k]: "That machine didn't answer" }));
+    }
+  };
+  useEffect(() => {
+    if (!peers.length) return;
+    let stop = false;
+    const tick = async () => {
+      for (const p of peers) {
+        try {
+          const r = await peerFetch(p, "/og/apps");
+          if (r.ok && !stop) {
+            const a = (await r.json()) as OgBotApps;
+            setApps((x) => ({ ...x, [p.id]: a }));
+          }
+        } catch {
+          /* off */
+        }
+      }
+    };
+    void tick();
+    const t = window.setInterval(() => void tick(), 20_000);
+    return () => {
+      stop = true;
+      window.clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peers.map((p) => p.id + p.base).join("|")]);
+
+  const rows = peers.flatMap((p) => {
+    const a = apps[p.id] ?? p.status.apps;
+    if (!a?.supported) return [];
+    return (["engine", "copier"] as const)
+      .filter((app) => a[app].installed)
+      .map((app) => ({ p, app, s: a[app] }));
+  });
+  if (!rows.length) return null;
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">OG BOT on your PCs</p>
+      <ul className="space-y-1.5" aria-label="OG BOT apps">
+        {rows.map(({ p, app, s }) => {
+          const k = `${p.id}:${app}`;
+          return (
+            <li key={k} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2 text-xs">
+              <span className="flex items-center gap-2 text-foreground">
+                <span className={cn("h-2 w-2 rounded-full", s.running ? "bg-emerald-400" : "bg-red-500")} />
+                {APP_LABEL[app]} · {MACHINE_LABEL[p.id]}
+              </span>
+              <span className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                {msg[k] ?? (s.running ? (s.keep_on ? "running · kept on" : "running") : s.keep_on ? "off · turning back on by itself" : "off")}
+                {!s.running && (
+                  <Btn variant="ghost" onClick={() => void send(p, app, "start")}>
+                    Turn on
+                  </Btn>
+                )}
+                {app === "copier" && s.running && (
+                  <Btn variant="ghost" onClick={() => void send(p, app, "stop")}>
+                    Stop
+                  </Btn>
+                )}
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={s.keep_on}
+                    onChange={(e) => void send(p, app, "keep", e.target.checked)}
+                  />
+                  Keep on
+                </label>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

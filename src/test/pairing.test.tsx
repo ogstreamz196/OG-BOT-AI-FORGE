@@ -88,3 +88,30 @@ describe("kit updates itself", () => {
     expect(await screen.findByText(/Updating to 1.9.0/)).toBeInTheDocument();
   });
 });
+
+describe("OG BOT on your PCs", () => {
+  it("shows the signal engine and copy bot on the Intel and turns the copy bot on remotely", async () => {
+    const off = { supported: true, engine: { installed: true, running: true, keep_on: true }, copier: { installed: true, running: false, keep_on: false } };
+    const p: Peer = { id: "intel", base: "https://i.trycloudflare.com", remote: true, status: st({ version: "1.8.7", apps: off }) };
+    const pocket: Peer = { id: "pocket", base: "http://127.0.0.1:11500", remote: false, status: st({ version: "1.8.7", apps: { ...off, engine: { installed: false, running: false, keep_on: true }, copier: { installed: false, running: false, keep_on: true } } }) };
+    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: pocket.base, status: pocket.status, message: "", peers: [pocket, p] });
+    const posts: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (u, init) => {
+      if (init?.method === "POST") {
+        posts.push(`${String(u)} ${String(init.body)}`);
+        return new Response(JSON.stringify({ ok: true, apps: { ...off, copier: { installed: true, running: false, keep_on: true } } }));
+      }
+      return new Response(JSON.stringify(String(u).includes("i.trycloudflare") ? off : pocket.status.apps));
+    });
+    const { OgBotAppsPanel } = await import("@/components/studio/Machines");
+    render(<OgBotAppsPanel />);
+    expect(screen.getByText(/OG SIGNAL ENGINE · Intel PC/)).toBeInTheDocument();
+    expect(screen.getByText(/Copy bot \(OG SIGNAL BOT\) · Intel PC/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pocket 4/)).not.toBeInTheDocument(); // nothing installed there
+    await act(async () => {
+      screen.getByRole("button", { name: "Turn on" }).click();
+    });
+    expect(posts[0]).toBe('https://i.trycloudflare.com/og/apps {"app":"copier","action":"start"}');
+    expect(await screen.findByText(/On its way/)).toBeInTheDocument();
+  });
+});

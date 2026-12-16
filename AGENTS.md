@@ -119,6 +119,15 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   to drop its models (`/free`). `comfy_keeper_loop` restarts ComfyUI when it stops (3 tries per
   10 minutes, then it reports `comfy.state` "crashed" with the last log error); Image Studio shows that
   state (`comfyOffNote`) and reconnects by itself every 10 s.
+- OG BOT's trading apps on the owner's PCs (kit 1.8.7; the owner, 2026-12-16: "ogbot signals can always be
+  online through the connection to Intel too. If copy bot turns off let it remote turn on through this route").
+  The drive server watches the **OG SIGNAL ENGINE** (Windows task, `schtasks /run`) and the **OG SIGNAL BOT
+  copier** (`og_copier.py`; started again from its own starter .bat, learnt from the running window, or the
+  Startup shortcut "OG SIGNAL BOT.lnk"). `apps_keeper_loop` turns either back on after two minute-checks off
+  (at most 3 starts in 30 minutes, `apps_keeper_step`), unless keep-on is off (`apps.json`). Remote control:
+  `GET/POST /og/apps` (D.EV only, `{app, action: start|stop|keep}`; starting also sets keep-on, stopping the
+  copier turns keep-on off). UI: Settings → Machines → "OG BOT on your PCs" (`OgBotAppsPanel`). Both apps
+  belong to the OG BOT repo; this kit only checks, starts and stops them. Members' bots never use this route.
 - Nothing relies on one machine: Ollama calls fail over to the other machine (`failoverUrl`).
   There is no model split across machines (the owner removed it: too slow).
 

@@ -28,7 +28,7 @@ import { useDriveLink } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
 import { openTool } from "@/lib/open-tool";
 import { DriveSetupButton } from "./DriveSetupButton";
-import { KitUpdates, MachineList, PairThisComputer } from "./Machines";
+import { KitUpdates, MachineList, OgBotAppsPanel, PairThisComputer } from "./Machines";
 import { overLimit } from "@/lib/orchestrator";
 import {
   pullModel,
@@ -111,6 +111,7 @@ export function Settings() {
             <MachineList />
             <PairThisComputer />
             <KitUpdates />
+            <OgBotAppsPanel />
             <p className="font-mono text-[11px] text-muted-foreground">{drive.message}</p>
             <p className="text-xs text-muted-foreground">
               New laptop, or the kit is out of date? Run the 1-click setup with the drive plugged

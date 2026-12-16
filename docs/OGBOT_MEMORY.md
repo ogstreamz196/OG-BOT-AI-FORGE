@@ -97,6 +97,7 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 
 ## Sharing the work across machines
 - While the RTX 5080 is docked, `pickBest` always picks the Pocket 4 + 5080, even on the Intel PC where the studio runs locally. Every machine and the phone then use the same beast-mode model, ComfyUI and beast theme (`beastVerified` reads the picked machine's live report). Undocked: this computer first, then the Intel PC.
+- Kit 1.8.7: the drive kit keeps OG BOT's signal engine and copy bot running on the PC and lets the D.EV turn them on remotely (Settings → Machines → OG BOT on your PCs, `/og/apps`).
 - Kit 1.8.6: the tunnel (and so the machine's internet address) survives restarts and kit updates; new addresses take minutes to reach DNS, so it only changes when cloudflared exits. A health report (`hardware.diag`) is saved with each registration. Settings says "connecting" for a machine that checked in within 7 minutes.
 - Kit 1.8.4: a second copy of the drive server quits before opening a tunnel, and each machine re-saves its address every 5 minutes.
 - Kit 1.8.3: updates restart without waiting (1.8.1/1.8.2 hung after updating), and the drive watcher restarts a drive server that's down for two minutes.

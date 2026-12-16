@@ -579,6 +579,28 @@ class TunnelSelfCheckTests(unittest.TestCase):
         self.assertNotIn("terminate", inspect.getsource(ogds.restart_self))  # updates keep the tunnel
 
 
+class OgBotAppsTests(unittest.TestCase):
+    """The OG SIGNAL ENGINE and the copy bot stay on, and the D.EV can turn them on remotely."""
+
+    def test_finds_the_copiers_starter(self):
+        cmd = 'C:\\WINDOWS\\system32\\cmd.exe /c ""C:\\Users\\boss\\Desktop\\OG SIGNAL BOT\\START OG SIGNAL BOT.bat" "'
+        self.assertEqual(ogds.starter_from_cmdline(cmd), "C:\\Users\\boss\\Desktop\\OG SIGNAL BOT\\START OG SIGNAL BOT.bat")
+        self.assertIsNone(ogds.starter_from_cmdline("py -3.14 og_copier.py"))
+
+    def test_keeper_turns_it_back_on_but_never_loops(self):
+        keep = {"misses": {"copier": 0, "engine": 0}, "starts": {"copier": [], "engine": []}}
+        step = lambda now, running=False, keep_on=True: ogds.apps_keeper_step("copier", running, True, keep_on, now, keep)
+        self.assertFalse(step(0))  # one miss: could be restarting itself
+        self.assertTrue(step(60))  # off for two checks: turn it on
+        self.assertFalse(step(120, running=True))
+        self.assertFalse(step(180, keep_on=False)); self.assertFalse(step(240, keep_on=False))  # the D.EV stopped it
+        for t in (300, 360, 420, 480):
+            step(t)
+        self.assertEqual(len(keep["starts"]["copier"]), 3)  # at most 3 starts in 30 minutes
+        self.assertFalse(step(540)); self.assertFalse(step(600))
+        self.assertFalse(ogds.apps_keeper_step("engine", False, False, True, 0, keep))  # not installed here
+
+
 class WatcherRefreshTests(unittest.TestCase):
     def test_updates_the_installed_watcher_only_when_it_changed(self):
         import tempfile
