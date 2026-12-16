@@ -678,5 +678,39 @@ class PocketHomeTests(unittest.TestCase):
         self.assertTrue(ogds.home_dir({}).endswith(os.path.join("OFFLINE FORGE", "OG BOT")))
 
 
+class CustomNodeTests(unittest.TestCase):
+    def test_github_urls(self):
+        self.assertEqual(ogds.github_zip("https://github.com/Comfy-Org/ComfyUI-Manager.git"),
+                         "https://github.com/Comfy-Org/ComfyUI-Manager/archive/HEAD.zip")
+        self.assertEqual(ogds.github_zip("git@github.com:a/b-c"), "https://github.com/a/b-c/archive/HEAD.zip")
+        self.assertIsNone(ogds.github_zip("https://example.com/x/y"))
+
+    def test_fresh_from_github_copy_otherwise_and_manager_added(self):
+        import io, tempfile, zipfile
+        src, dst = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        self.addCleanup(shutil.rmtree, dst, True)
+        cn = os.path.join(src, *ogds.COMFY_NODES)
+        os.makedirs(os.path.join(cn, "gitnode", ".git"))
+        open(os.path.join(cn, "gitnode", ".git", "config"), "w").write('[remote "origin"]\n\turl = https://github.com/o/gitnode.git\n')
+        open(os.path.join(cn, "gitnode", "old.py"), "w").write("old")
+        os.makedirs(os.path.join(cn, "localnode"))
+        open(os.path.join(cn, "localnode", "n.py"), "w").write("local")
+        os.makedirs(os.path.join(cn, "__pycache__"))
+        def fake(url):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                z.writestr("repo-HEAD/new.py", "new " + url)
+            return b.getvalue()
+        done = ogds.install_custom_nodes(src, dst, fetch=fake, pip=False)
+        self.assertEqual(sorted(done), ["ComfyUI-Manager", "gitnode", "localnode"])
+        out = os.path.join(dst, *ogds.COMFY_NODES)
+        self.assertTrue(os.path.exists(os.path.join(out, "gitnode", "new.py")))
+        self.assertFalse(os.path.exists(os.path.join(out, "gitnode", "old.py")))  # fresh, not the old copy
+        self.assertIn("ComfyUI-Manager", open(os.path.join(out, "ComfyUI-Manager", "new.py")).read())
+        self.assertTrue(os.path.exists(os.path.join(out, "localnode", "n.py")))
+        self.assertEqual(ogds.install_custom_nodes(src, dst, fetch=fake, pip=False), [])  # nothing twice
+
+
 if __name__ == "__main__":
     unittest.main()
