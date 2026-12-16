@@ -83,9 +83,8 @@ describe("1-click pair in Setup", () => {
     render(<OneClickPair />);
     expect(screen.getByText("Intel PC")).toBeInTheDocument();
     expect(screen.getByText(/replaced/)).toBeInTheDocument();
-    await act(async () => {
-      screen.getByRole("button", { name: /Pair Intel PC \(1 click\)/ }).click();
-    });
+    // Detected and not paired: it pairs by itself, no click needed.
+    await act(async () => {});
     expect(driveLink.pair).toHaveBeenCalledWith("intel");
     expect(calls).toContain("POST http://127.0.0.1:11500/og/pair");
     expect(await screen.findByText(/Intel PC paired/)).toBeInTheDocument();
@@ -95,6 +94,8 @@ describe("1-click pair in Setup", () => {
     vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: here.base, status: here.status, message: "", peers: [here] });
     const { OneClickPair } = await import("@/components/studio/SetupGuide");
     render(<OneClickPair />);
-    expect(screen.getByText(/too old for 1-click pairing/)).toBeInTheDocument();
+    expect(screen.getByText(/Do Step 1 on this computer/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Go to Step 1/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Download 1-click setup/i)).not.toBeInTheDocument();
   });
 });

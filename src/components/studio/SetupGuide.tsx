@@ -207,6 +207,23 @@ export function OneClickPair() {
   const hw = here?.status.hardware;
   const canOneClick = Boolean(here && here.status.remote_note !== undefined);
   const paired = Boolean(here?.status.registered);
+  const oldKit = Boolean(here && !canOneClick);
+  const wantsPair =
+    !!here && canOneClick && (here.status.remote_note === "not_paired" || here.status.remote_note === "key_rejected");
+  // Waiting for Step 1 to finish: look again every few seconds so the update shows up by itself.
+  useEffect(() => {
+    if (!oldKit) return;
+    const t = setInterval(() => void resolveDrive(), 5000);
+    return () => clearInterval(t);
+  }, [oldKit]);
+  // Once the kit is new enough and this computer isn't paired, pair it straight away (once per visit).
+  const [autoTried, setAutoTried] = useState(false);
+  useEffect(() => {
+    if (!wantsPair || autoTried || busy) return;
+    setAutoTried(true);
+    void pair();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsPair, autoTried]);
   const pair = async () => {
     if (!here) return;
     setBusy(true);
@@ -273,8 +290,21 @@ export function OneClickPair() {
             </div>
           ) : (
             <div className="space-y-2">
-              <p className="text-warning">This computer&apos;s kit is too old for 1-click pairing. Update it first:</p>
-              <DriveSetupButton />
+              <p className="text-warning">
+                This computer has kit {here.status.version}; pairing needs {KIT_VERSION}. Do Step 1 on this computer
+                (the same download), run it, and this pairs by itself once it&apos;s updated.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Btn
+                  variant="ghost"
+                  onClick={() => document.getElementById("setup-step-1")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  ↑ Go to Step 1
+                </Btn>
+                <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Watching for the update…
+                </span>
+              </div>
             </div>
           )}
           {msg && <p className="font-mono text-[11px] text-muted-foreground">{msg}</p>}
@@ -547,6 +577,7 @@ export function SetupGuide() {
       </div>
       <SetupChecklist />
 
+      <span id="setup-step-1" className="sr-only" aria-hidden />
       <Fold
         open
         title={`Step 1 · 1-click drive setup (kit ${KIT_VERSION})`}
