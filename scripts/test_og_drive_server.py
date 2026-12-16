@@ -555,7 +555,28 @@ class TunnelSelfCheckTests(unittest.TestCase):
         self.assertTrue(ogds.tunnel_alive(u, raising(urllib.error.HTTPError(u, 401, "sign in", {}, None))))
         self.assertFalse(ogds.tunnel_alive(u, raising(urllib.error.HTTPError(u, 530, "origin gone", {}, None))))
         self.assertFalse(ogds.tunnel_alive(u, raising(urllib.error.URLError("getaddrinfo failed"))))
-        self.assertEqual(ogds.TUNNEL_BACKOFF_S[0], 120)  # never floods Cloudflare with new tunnels
+        self.assertFalse(hasattr(ogds, "TUNNEL_BACKOFF_S"))  # the self-check never replaces a tunnel
+        self.assertGreaterEqual(ogds.TUNNEL_GRACE_S, 300)  # new addresses take minutes to reach DNS
+
+    def test_tunnel_is_kept_across_restarts(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        old = ogds.HERE
+        ogds.HERE = d
+        try:
+            self.assertIsNone(ogds.load_tunnel_record())
+            ogds.save_tunnel_record(4242, "https://keep-me-here.trycloudflare.com")
+            rec = ogds.load_tunnel_record()
+            self.assertEqual((rec["pid"], rec["url"]), (4242, "https://keep-me-here.trycloudflare.com"))
+            with open(os.path.join(d, "tunnel.json"), "w") as f:
+                f.write('{"pid": 1, "url": "https://evil.example.com"}')
+            self.assertIsNone(ogds.load_tunnel_record())  # only real tunnel addresses
+        finally:
+            ogds.HERE = old
+            shutil.rmtree(d)
+        self.assertFalse(ogds.pid_is_cloudflared(99999999))
+        import inspect
+        self.assertNotIn("terminate", inspect.getsource(ogds.restart_self))  # updates keep the tunnel
 
 
 class WatcherRefreshTests(unittest.TestCase):

@@ -127,7 +127,10 @@ export function MachineList() {
                 : r.key === "gpu"
                   ? "not docked"
                   : r.lastSeen
-                    ? `off · last on ${ago(r.lastSeen)}`
+                    ? Date.now() - new Date(r.lastSeen).getTime() < 7 * 60_000
+                      ? // It checks in every 5 minutes (kit 1.8.4+), so it's on: its address is still reaching DNS.
+                        "connecting · on, but its new address takes a few minutes to reach this device"
+                      : `off · last on ${ago(r.lastSeen)}`
                     : r.key === "gpu"
                       ? "off"
                       : "not seen yet · open Settings on it and press Pair this computer"}

@@ -106,10 +106,14 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   port before anything else, so a second copy quits before opening a tunnel (a dying copy's address
   used to overwrite the live one), and `register` re-saves the live address every 5 minutes
   (`HEARTBEAT_S`). launch-hub only stops a drive server that started over 3 minutes ago.
-  Kit 1.8.5: each machine checks its own tunnel from the internet side every 2 minutes
-  (`tunnel_alive`: 401 = alive) and replaces a dead one (backoff `TUNNEL_BACKOFF_S`); leftover
-  cloudflared processes are stopped first. Every registration carries `hardware.diag` (kit, tunnel_ok,
-  restarts, cloudflared error lines): read it in `drive_endpoints` when a machine is unreachable.
+  Kit 1.8.6: the tunnel survives drive-server restarts and kit updates. cloudflared writes to
+  `logs/cloudflared.log` (a file, not a pipe), its pid and address are saved in `tunnel.json`, and the
+  next server reuses it (`AdoptedTunnel`); `restart_self` never stops it. A new quick-tunnel address
+  takes several minutes to reach public DNS, and devices that look it up early cache "not found", so
+  never change the address unless cloudflared has exited. The self-check (`tunnel_alive`, 401 = alive)
+  only reports. Every registration carries `hardware.diag` (kit, tunnel_ok, cloudflared error lines):
+  read it in `drive_endpoints` when a machine is unreachable. The machine list says "connecting"
+  for a machine that checked in within 7 minutes but can't be reached yet.
 - The 16 GB RTX 5080 holds one big job at a time (kit 1.8.2): before a render the drive server
   unloads Ollama's models (`gpu_handoff` / `free_ollama_vram`), and the next chat asks an idle ComfyUI
   to drop its models (`/free`). `comfy_keeper_loop` restarts ComfyUI when it stops (3 tries per
