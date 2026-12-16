@@ -92,3 +92,12 @@ Dev Workbench `previewDoc`), and add it to any new export path.
 - Beast mode = the ultra tier (RTX 5080 docked): `set_power` (High performance / Balanced via
   powercfg), 32k context, ComfyUI `--highvram`; `dock_loop` restarts Ollama when the tier changes. The app's beast look turns on only when
   `beastVerified` (the drive server in use reports tier ultra + rtx5080), via `BeastModeRoot` in __root.
+- The kit updates itself (kit 1.8.0+): each computer's drive server checks this repo's
+  `scripts/` on GitHub every 30 minutes and installs a newer `VERSION` by itself (checked,
+  backed up, restarted; engines keep running). So whenever you change any kit file, raise
+  `VERSION` in `og-drive-server.py` and update `scripts/kit-version.json`
+  (`src/test/kit-version.test.ts` fails until you do). The owner should never have to run the
+  setup again.
+- Nothing relies on one machine: Ollama calls fail over to the other machine (`failoverUrl`).
+  There is no model split across machines (the owner removed it: too slow).
+

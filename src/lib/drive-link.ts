@@ -28,20 +28,6 @@ export type DriveHardware = {
   max_params_b?: number;
   /** From kit 1.4.0: which computer this is ("intel" or "pocket"). */
   machine?: string;
-  /** From kit 1.7.0: its address on the home network (for the model split). */
-  lan_ip?: string | null;
-};
-/** Kit 1.7.0: one model split across machines with llama.cpp. */
-export type SplitState = {
-  role: "main" | "helper" | null;
-  phase: "off" | "loading" | "running" | "error";
-  model: string | null;
-  error: string | null;
-  helpers: string[];
-  lan_ip?: string | null;
-  rpc_port?: number;
-  helper_on?: boolean;
-  tag?: string;
 };
 export type DriveStatus = {
   ok: boolean;
@@ -54,7 +40,8 @@ export type DriveStatus = {
   registered: boolean;
   /** Kit 1.7.0: why other machines can't see this one ("not_paired", "key_rejected", ...). */
   remote_note?: string;
-  split?: SplitState;
+  /** Kit 1.8.0+: it updates itself from the app's repo (latest = newest it found). */
+  kit?: { auto_update: boolean; latest: string | null; checked_at: number | null };
   log?: string[];
   /** Present from kit 1.1.0: what OG BOT's self-repair still needs. */
   self_repair?: { git: boolean; bun: boolean; token: boolean; clone: boolean; repo?: string };
@@ -354,9 +341,6 @@ export function installDriveFetch() {
   original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    // One big model split across both machines: chat and code go to it when switched on.
-    const split = typeof input === "string" || input instanceof URL ? splitUrl(url, link, splitInUse()) : null;
-    if (split) return fetchWithAuth(split.url, init, split.remote);
     // The RTX 5080 is rendering: chat and code run on the Intel PC at the same time.
     const shared = typeof input === "string" || input instanceof URL ? shareUrl(url, link, isGpuBusy()) : null;
     if (shared && link.helper) {
@@ -373,18 +357,45 @@ export function installDriveFetch() {
         if (e instanceof DOMException && e.name === "AbortError") throw e;
       }
     }
-    if (link.mode === "remote" && link.base && url.startsWith(link.base)) {
-      const token = await accessToken();
-      if (token) {
-        const headers = new Headers(
-          init?.headers ?? (input instanceof Request ? input.headers : undefined),
-        );
-        headers.set("Authorization", `Bearer ${token}`);
-        return original!(input, { ...init, headers });
-      }
+    // Nothing relies on one machine: if the one in use stops answering, the same AI call
+    // goes to the other machine and the studio re-checks which machines are on.
+    const backup = typeof input === "string" || input instanceof URL ? failoverUrl(url, link) : null;
+    try {
+      const res = await sendMain(input, init);
+      if (!backup || ![502, 503, 504].includes(res.status)) return res;
+    } catch (e) {
+      if (!backup || (e instanceof DOMException && e.name === "AbortError")) throw e;
     }
-    return original!(input, init);
+    void resolveDrive();
+    return fetchWithAuth(backup.url, init, backup.remote);
   };
+}
+
+async function sendMain(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (link.mode === "remote" && link.base && url.startsWith(link.base)) {
+    const token = await accessToken();
+    if (token) {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      headers.set("Authorization", `Bearer ${token}`);
+      return original!(input, { ...init, headers });
+    }
+  }
+  return original!(input, init);
+}
+
+/**
+ * The other machine to retry an AI call on when the one in use is off or not answering.
+ * Only Ollama calls move (images need the RTX 5080). Pure + tested.
+ */
+export function failoverUrl(
+  url: string,
+  l: Pick<DriveLink, "mode" | "base" | "helper">,
+): { url: string; remote: boolean } | null {
+  if (!(l.mode === "local" || l.mode === "remote") || !l.base || !l.helper) return null;
+  const from = `${l.base}/ollama/`;
+  if (!url.startsWith(from)) return null;
+  return { url: `${l.helper.base}/ollama/${url.slice(from.length)}`, remote: l.helper.remote };
 }
 
 async function fetchWithAuth(url: string, init: RequestInit | undefined, remote: boolean) {
@@ -399,50 +410,6 @@ async function fetchWithAuth(url: string, init: RequestInit | undefined, remote:
 /** Call one machine's drive server (signed in when it's reached over the internet). */
 export function peerFetch(peer: Pick<Peer, "base" | "remote">, path: string, init?: RequestInit) {
   return fetchWithAuth(`${peer.base}${path}`, init, peer.remote);
-}
-
-// ── the split model: on/off for chat and code (kept on this device) ──
-const SPLIT_KEY = "og.split.use";
-const splitListeners = new Set<() => void>();
-export function splitInUse(): boolean {
-  try {
-    return localStorage.getItem(SPLIT_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-export function setSplitInUse(on: boolean) {
-  try {
-    localStorage.setItem(SPLIT_KEY, on ? "1" : "0");
-  } catch {
-    /* private mode */
-  }
-  splitListeners.forEach((l) => l());
-}
-export function useSplitInUse() {
-  return useSyncExternalStore(
-    (l) => (splitListeners.add(l), () => splitListeners.delete(l)),
-    splitInUse,
-    () => false,
-  );
-}
-
-/** The machine running the split model, if any. */
-export function splitHost(l: Pick<DriveLink, "peers">): Peer | null {
-  return l.peers?.find((p) => p.status.split?.role === "main" && p.status.split.phase === "running") ?? null;
-}
-
-/** Chat/generate calls go to the split model while it runs and is switched on. Pure + tested. */
-export function splitUrl(
-  url: string,
-  l: Pick<DriveLink, "mode" | "base" | "peers">,
-  use: boolean,
-): { url: string; remote: boolean } | null {
-  if (!use || !(l.mode === "local" || l.mode === "remote") || !l.base) return null;
-  const host = splitHost(l);
-  const from = `${l.base}/ollama/`;
-  if (!host || !url.startsWith(from) || !/\/api\/(chat|generate)(\?|$)/.test(url)) return null;
-  return { url: `${host.base}/split/${url.slice(from.length)}`, remote: host.remote };
 }
 
 /** What other machines need to see this one, in plain words (null when it's fine). */

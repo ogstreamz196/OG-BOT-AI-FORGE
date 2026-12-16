@@ -25,3 +25,13 @@ describe("sharing the work across machines", () => {
     expect(isGpuBusy()).toBe(false);
   });
 });
+
+describe("no machine is relied on", () => {
+  it("retries AI calls on the other machine when the one in use is off", async () => {
+    const { failoverUrl } = await import("@/lib/drive-link");
+    const l = { mode: "remote" as const, base: "https://pocket.trycloudflare.com", helper: { id: "intel" as const, base: "http://127.0.0.1:11500", remote: false } };
+    expect(failoverUrl("https://pocket.trycloudflare.com/ollama/api/chat", l)).toEqual({ url: "http://127.0.0.1:11500/ollama/api/chat", remote: false });
+    expect(failoverUrl("https://pocket.trycloudflare.com/comfy/prompt", l)).toBeNull();
+    expect(failoverUrl("https://pocket.trycloudflare.com/ollama/api/chat", { ...l, helper: null })).toBeNull();
+  });
+});

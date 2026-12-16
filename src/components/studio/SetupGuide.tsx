@@ -292,7 +292,8 @@ export function OneClickPair() {
             <div className="space-y-2">
               <p className="text-warning">
                 This computer has kit {here.status.version}; pairing needs {KIT_VERSION}. Do Step 1 on this computer
-                (the same download), run it, and this pairs by itself once it&apos;s updated.
+                (the same download) one last time: from then on it updates itself. This pairs by itself once
+                it&apos;s updated.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Btn
@@ -588,8 +589,9 @@ export function SetupGuide() {
           plugged in (from Downloads or from the drive, any letter: X:, E:, …). It finds the drive,
           puts the whole kit in{" "}
           <span className="font-mono text-foreground">&lt;drive&gt;:\OFFLINE AI\OG-BOT\</span>,
-          turns on plug-in autostart for that laptop and starts OG-BOT. Run it again on each new
-          laptop, or whenever the kit is out of date. Your pairing file is never touched.
+          turns on plug-in autostart for that laptop and starts OG-BOT. Run it once on each
+          computer: from kit 1.8.0 every computer updates itself within 30 minutes of a new
+          kit, so you never need to run it again. Your pairing file is never touched.
           <br />
           <b className="text-foreground">No drive here?</b> The drive stays on the RTX 5080 dock. On
           the Pocket 4 out and about, or on the Intel PC, run the same file and press{" "}
