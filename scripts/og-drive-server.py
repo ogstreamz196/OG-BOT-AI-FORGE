@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1350,7 +1350,7 @@ def register(cfg: dict) -> None:
             log("Not paired yet: Setup Guide -> Drive kit -> Pair this drive (remote access stays off)")
         return
     # A small health report rides along (read by a Claude with database access when a machine is unreachable).
-    diag = {"kit": VERSION, "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
+    diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "at": int(time.time())}
     body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"],
@@ -1753,9 +1753,294 @@ def dock_loop(cfg: dict) -> None:
                 register(cfg)
 
 
+
+# ── 6. Pocket 4 home (kit 1.9.1): everything off the drive, by itself ─────────────
+# On the Pocket 4, running from the drive, the server moves OG BOT to <home drive>:\OFFLINE FORGE\OG BOT
+# in the background: fresh engines (newest ComfyUI portable and Ollama, downloaded), and from the drive
+# ONLY the models OG BOT uses that fit this hardware (the roster, <=14B, and the image workflows' files).
+# Required ones the drive lacks download on the new home's first start. The drive keeps running until
+# everything is in place; then home.txt is written and a helper swaps the drive's processes for the home's.
+# Opt out with "move_home": false in og-drive.json. Setup option P runs the same thing in a window.
+HOME_SUB = ("OFFLINE FORGE", "OG BOT")
+COMFY_7Z_URL = "https://github.com/comfyanonymous/ComfyUI/releases/latest/download/ComfyUI_windows_portable_nvidia.7z"
+OLLAMA_ZIP_URL = "https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip"
+HOME_KEEP_FREE = 20 * 1024**3
+# (ComfyUI models subfolder, file): what the Forge's image workflows load (get-comfy-models.bat).
+IMAGE_FILES = [
+    ("diffusion_models", "z_image_turbo_bf16.safetensors"),
+    ("text_encoders", "qwen_3_4b.safetensors"),
+    ("vae", "ae.safetensors"),
+    ("checkpoints", "sd_xl_base_1.0.safetensors"),
+    ("text_encoders", "clip_l.safetensors"),
+    ("text_encoders", "t5xxl_fp8_e4m3fn.safetensors"),
+    ("diffusion_models", "flux1-schnell.safetensors"),
+    ("unet", "flux1-schnell.safetensors"),
+    ("checkpoints", "flux1-schnell-fp8.safetensors"),
+]
+REQUIRED_IMAGES = IMAGE_FILES[:3]  # Z-Image Turbo
+
+
+def home_dir(cfg: dict) -> str:
+    letter = (str(cfg.get("home_drive") or "E").strip()[:1] or "E").upper()
+    return os.path.join(letter + ":" + os.sep, *HOME_SUB)
+
+
+def home_file() -> str:
+    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "OG-BOT", "home.txt")
+
+
+def move_home_due(cfg: dict, machine: str, root: str = ROOT) -> str | None:
+    """The home folder to move to, or None (not the Pocket, already there, opted out, done before)."""
+    if not IS_WIN or cfg.get("move_home") is False or machine != "pocket":
+        return None
+    home = home_dir(cfg)
+    if os.path.splitdrive(root)[0].upper() == os.path.splitdrive(home)[0].upper():
+        return None  # already running from the home drive
+    if not os.path.isdir(os.path.splitdrive(home)[0] + os.sep) or os.path.exists(home_file()):
+        return None
+    if os.path.exists(os.path.join(HERE, "logs", "home-moved")):
+        return None
+    return home
+
+
+def model_manifest(models: str, name: str) -> str:
+    base, _, tag = name.partition(":")
+    parts = base.split("/")
+    if len(parts) == 1:
+        parts = ["library"] + parts
+    return os.path.join(models, "manifests", "registry.ollama.ai", *parts, tag or "latest")
+
+
+def manifest_blobs(path: str) -> list[str]:
+    with open(path, encoding="utf-8") as f:
+        m = json.load(f)
+    digests = [m.get("config", {}).get("digest")] + [x.get("digest") for x in m.get("layers", [])]
+    return [d.replace(":", "-") for d in digests if d]
+
+
+def plan_model_copy(src: str, dst: str) -> tuple[list[tuple[str, str]], list[str], list[str]]:
+    """(files to copy, roster models found complete on the drive, image files found). Only what OG BOT
+    uses and what fits: the roster (both tiers, <=14B) and IMAGE_FILES. Each manifest comes after its
+    blobs, so a model only shows up once all of it is there."""
+    pairs: list[tuple[str, str]] = []
+    found: list[str] = []
+    s_m, d_m = os.path.join(src, "ollama", "models"), os.path.join(dst, "ollama", "models")
+    for name in dict.fromkeys(ROSTER["ultra"] + ROSTER["handheld"]):
+        if model_too_big(name):
+            continue
+        mf = model_manifest(s_m, name)
+        try:
+            blobs = [os.path.join(s_m, "blobs", b) for b in manifest_blobs(mf)]
+        except (OSError, ValueError):
+            continue
+        if not all(os.path.isfile(b) for b in blobs):
+            continue  # half a model: it downloads fresh instead
+        pairs += [(b, os.path.join(d_m, "blobs", os.path.basename(b))) for b in blobs]
+        pairs.append((mf, model_manifest(d_m, name)))
+        found.append(name)
+    images: list[str] = []
+    s_c = os.path.join(src, "ComfyUI_windows_portable", "ComfyUI", "models")
+    d_c = os.path.join(dst, "ComfyUI_windows_portable", "ComfyUI", "models")
+    for sub, fname in IMAGE_FILES:
+        p = os.path.join(s_c, sub, fname)
+        if os.path.isfile(p):
+            pairs.append((p, os.path.join(d_c, sub, fname)))
+            images.append(f"{sub}/{fname}")
+    seen: set[str] = set()
+    pairs = [(a, b) for a, b in pairs if not (b.lower() in seen or seen.add(b.lower()))]
+    return pairs, found, images
+
+
+def copy_whole(src: str, dst: str) -> None:
+    """Copy to <dst>.part and rename when complete; skip a file already there with the same size."""
+    if os.path.exists(dst) and os.path.getsize(dst) == os.path.getsize(src):
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(src, "rb") as a, open(dst + ".part", "wb") as b:
+        shutil.copyfileobj(a, b, 16 * 1024 * 1024)
+    os.replace(dst + ".part", dst)
+
+
+def download_to(url: str, dst: str) -> None:
+    """Download with resume (Range) into <dst>.part, then rename."""
+    part = dst + ".part"
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    req = urllib.request.Request(url, headers={"User-Agent": "og-drive", **({"Range": f"bytes={have}-"} if have else {})})
+    with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if have and r.status == 206 else "wb") as f:
+        shutil.copyfileobj(r, f, 8 * 1024 * 1024)
+    os.replace(part, dst)
+
+
+def extract_7z(archive: str, dest: str) -> bool:
+    """Windows 11's tar reads .7z; else 7-Zip (installed with winget if missing)."""
+    tries = [["tar", "-xf", archive, "-C", dest]]
+    sz = os.path.join(os.environ.get("ProgramFiles", ""), "7-Zip", "7z.exe")
+    tries.append([sz, "x", archive, f"-o{dest}", "-y"])
+    probe = os.path.join(dest, "ComfyUI_windows_portable", "python_embeded", "python.exe")
+    for i, cmd in enumerate(tries):
+        if i == 1 and not os.path.exists(sz):
+            subprocess.run(["winget", "install", "-e", "--id", "7zip.7zip", "--silent", "--accept-package-agreements",
+                            "--accept-source-agreements"], capture_output=True, timeout=900, creationflags=0x08000000)
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=3600, creationflags=0x08000000 if IS_WIN else 0)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if os.path.exists(probe):
+            return True
+    return False
+
+
+def move_stage(stage: str, **extra) -> None:
+    state["move_home"] = {"stage": stage, "at": int(time.time()), **extra}
+    log(f"Pocket 4 home: {stage}")
+
+
+def move_home(cfg: dict, home: str, say=None) -> bool:
+    """Fresh engines + only the models that are used and fit, then switch over. True when switched."""
+    say = say or (lambda m: None)
+    try:
+        pairs, found, images = plan_model_copy(ROOT, home)
+        todo = [(s, d) for s, d in pairs if not (os.path.exists(d) and os.path.getsize(d) == os.path.getsize(s))]
+        need = sum(os.path.getsize(s) for s, _ in todo) + 8 * 1024**3  # + the fresh engines
+        os.makedirs(home, exist_ok=True)
+        free = shutil.disk_usage(home).free
+        say(f"AI models to bring: {', '.join(found) or 'none'}; image models: {len(images)}; "
+            f"about {need / 1024**3:.0f} GB, {free / 1024**3:.0f} GB free")
+        if need > free - HOME_KEEP_FREE:
+            move_stage("waiting", error=f"needs {need / 1024**3:.0f} GB + 20 GB spare on {home[:2]}")
+            return False
+        dl = os.path.join(home, "_downloads")
+        comfy_py = os.path.join(home, "ComfyUI_windows_portable", "python_embeded", "python.exe")
+        if not os.path.exists(comfy_py):
+            move_stage("downloading ComfyUI (newest)")
+            say("Downloading the newest ComfyUI (about 2 GB) ...")
+            download_to(COMFY_7Z_URL, os.path.join(dl, "comfy.7z"))
+            move_stage("unpacking ComfyUI")
+            if not extract_7z(os.path.join(dl, "comfy.7z"), home):
+                move_stage("failed", error="couldn't unpack ComfyUI")
+                return False
+        oll = os.path.join(home, "ollama", "bin", "ollama.exe")
+        if not os.path.exists(oll):
+            move_stage("downloading Ollama (newest)")
+            say("Downloading the newest Ollama ...")
+            download_to(OLLAMA_ZIP_URL, os.path.join(dl, "ollama.zip"))
+            import zipfile
+            with zipfile.ZipFile(os.path.join(dl, "ollama.zip")) as z:
+                z.extractall(os.path.join(home, "ollama", "bin"))
+        for i, (s, d) in enumerate(todo, 1):
+            move_stage("copying models", done=i - 1, of=len(todo), file=os.path.basename(d))
+            say(f"[{i}/{len(todo)}] {os.path.basename(d)} ({os.path.getsize(s) / 1024**3:.1f} GB)")
+            copy_whole(s, d)
+        move_stage("installing the kit")
+        kit = os.path.join(home, "OG-BOT")
+        os.makedirs(os.path.join(kit, "logs"), exist_ok=True)
+        for name in KIT_FILES + ["og-drive.json"]:
+            if os.path.exists(os.path.join(HERE, name)):
+                shutil.copyfile(os.path.join(HERE, name), os.path.join(kit, name))
+        missing = [m for m in CORE if m not in found
+                   and not os.path.isfile(model_manifest(os.path.join(home, "ollama", "models"), m))]
+        with open(os.path.join(kit, "logs", "pull-these.txt"), "w", encoding="utf-8") as f:
+            f.write("".join(m + "\n" for m in missing))
+        os.makedirs(os.path.join(home, "ollama", "models"), exist_ok=True)
+        shutil.rmtree(dl, ignore_errors=True)
+        move_stage("switching over")
+        switch_to_home(home)
+        return True
+    except Exception as e:  # noqa: BLE001
+        move_stage("failed", error=str(e)[:300])
+        return False
+
+
+def switch_to_home(home: str) -> None:
+    """home.txt + watcher + desktop icons, then a detached helper stops everything running from the
+    drive (this server too) and starts the watcher, which starts the home."""
+    app = os.path.join(os.environ.get("LOCALAPPDATA", ""), "OG-BOT")
+    os.makedirs(app, exist_ok=True)
+    with open(home_file(), "w", encoding="utf-8") as f:
+        f.write(home + "\n")
+    shutil.copyfile(os.path.join(HERE, "drive-watcher.ps1"), os.path.join(app, "drive-watcher.ps1"))
+    os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
+    with open(os.path.join(HERE, "logs", "home-moved"), "w", encoding="utf-8") as f:
+        f.write(home + "\n")
+    startup = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+    vbs = os.path.join(startup, "og-bot-drive-watcher.vbs")
+    try:
+        os.remove(os.path.join(startup, "og-bot-ai-mode.vbs"))
+    except OSError:
+        pass
+    launcher = os.path.join(home, "OG-BOT", "launch-hub.bat")
+    with open(vbs, "w", encoding="utf-8") as f:
+        f.write('CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy '
+                f'Bypass -File ""{os.path.join(app, "drive-watcher.ps1")}""", 0, False\r\n')
+    desk = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
+    if os.path.isdir(desk):
+        with open(os.path.join(desk, "OG BOT AI MODE.bat"), "w", encoding="utf-8") as f:
+            f.write(f'@start "OG-BOT" /min "{launcher}" auto\r\n')
+    if not IS_WIN:
+        return
+    q = lambda s: s.replace("'", "''")  # noqa: E731
+    ps = (f"Start-Sleep 3; $r='{q(ROOT)}'; Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne $PID -and "
+          "(($_.ExecutablePath -and $_.ExecutablePath.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) -or "
+          "($_.CommandLine -and ($_.CommandLine.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or "
+          "$_.CommandLine.Contains('drive-watcher.ps1')))) }} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+          f"-ErrorAction SilentlyContinue }}; Start-Sleep 3; Start-Process wscript.exe -ArgumentList ('\"' + '{q(vbs)}' + '\"')")
+    log("Pocket 4 home ready: switching from the drive now")
+    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                     creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window, detached
+
+
+def home_loop(cfg: dict) -> None:
+    """Once per start: wait for the hardware scan to settle, then move if this is the Pocket on the drive."""
+    time.sleep(120)
+    home = move_home_due(cfg, machine_id(state["hardware"]))
+    if home:
+        log(f"Pocket 4 home: moving OG BOT to {home} in the background (the drive keeps working until it's ready)")
+        move_home(cfg, home)
+
+
+def pull_pending() -> None:
+    """New home's first start: download the required models the drive didn't have, then the image set."""
+    todo_file = os.path.join(HERE, "logs", "pull-these.txt")
+    if not os.path.exists(todo_file):
+        return
+    time.sleep(60)
+    try:
+        with open(todo_file, encoding="utf-8") as f:
+            todo = [ln.strip() for ln in f if ln.strip()]
+    except OSError:
+        return
+    for m in todo:
+        log(f"Downloading required model {m}")
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/pull", method="POST",
+                                         data=json.dumps({"model": m, "stream": False}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=6 * 3600).read()
+        except Exception as e:  # noqa: BLE001
+            log(f"Download of {m} failed (tries again next start): {e}")
+            return
+    models = os.path.join(ROOT, "ComfyUI_windows_portable", "ComfyUI", "models")
+    if IS_WIN and not all(os.path.exists(os.path.join(models, s, n)) for s, n in REQUIRED_IMAGES):
+        log("Downloading the Z-Image Turbo image models")
+        subprocess.run(["cmd", "/c", os.path.join(HERE, "get-comfy-models.bat"), models],
+                       capture_output=True, timeout=6 * 3600, creationflags=0x08000000)
+    try:
+        os.remove(todo_file)
+    except OSError:
+        pass
+
+
 def main() -> None:
     global repair
     cfg = load_config()
+    if "--move-home" in sys.argv:  # setup option P: the same move, in a window, without the machine check
+        state["hardware"] = scan_hardware()
+        home = home_dir(cfg)
+        print(f"  Moving OG BOT to {home} (only the models it uses; fresh engines) ...")
+        ok = move_home(cfg, home, say=lambda m: print("  " + m, flush=True))
+        print("  Done: the Pocket 4 runs from there now." if ok else f"  Stopped: {state.get('move_home')}. Run it again.")
+        sys.exit(0 if ok else 1)
     # Take the port first: a second copy (setup and the watcher both starting the hub) must quit
     # here, before it opens a tunnel and saves an address that dies with it (kit 1.8.3 did that).
     try:
@@ -1780,6 +2065,8 @@ def main() -> None:
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
     threading.Thread(target=apps_keeper_loop, daemon=True).start()
+    threading.Thread(target=home_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=pull_pending, daemon=True).start()
     log(f"Studio link: http://127.0.0.1:{PORT}/og/status")
     server.serve_forever()
 

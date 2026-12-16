@@ -14,7 +14,8 @@ _Nothing right now._
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
-- [ ] **[you] Move to the Pocket 4 for good (kit 1.9.0)** — on the Pocket 4 with the drive in: Setup Guide → *Download 1-click setup* → run it → press **P**. It copies everything to `E:\OFFLINE FORGE\OG BOT` (run again if it stops) and from then on the drive isn't needed. Wipe the drive's copy only once the Forge shows the Pocket working without it.
+- [ ] **[check] Pocket 4 moves itself to E: (kit 1.9.1)** — no action needed: with the drive plugged in, the Pocket updates to 1.9.1 within 30 min and moves to `E:\OFFLINE FORGE\OG BOT` by itself (fresh engines, only the models it uses). Claude can follow it in `drive_endpoints.hardware->diag->move_home`. When it's done, check the Forge with the drive unplugged, then wipe the drive's copy if you like.
+- [ ] **[you] Intel PC is stuck on kit 1.8.7** — it isn't updating itself; run the 1-click setup (T) on it next time you're home.
 
 - [ ] **[you] Kit 1.5.0 on every machine** — run the 1-click setup: **D** on the Pocket 4 while docked (updates the drive), **T** on the Intel PC (say Y to start with Windows) and **T** on the Pocket 4 undocked (say N; use the desktop icons). Copy `og-drive.json` into each local kit folder for remote access. Docking switches the laptop's own AI mode off and undocking switches it back on, by themselves (kit 1.4.2).
 
@@ -130,6 +131,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-16 · Pocket 4 moves itself (kit 1.9.1): fresh ComfyUI + Ollama on E:, only roster/image models copied, required missing ones downloaded, then it switches off the drive by itself.
 
 - 2026-12-16 · Pocket 4 home (kit 1.9.0): 1-click setup option P moves the whole drive to `E:\OFFLINE FORGE\OG BOT` and runs it from there at every sign-in, docked or not; the watcher ignores the drive after that (`home.txt`).
 

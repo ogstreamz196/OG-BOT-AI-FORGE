@@ -89,11 +89,16 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   on the drive it first stops the local install's processes (and any Ollama not on the drive), so
   docking switches over by itself. Undocking: drive-watcher.ps1 stops the gone drive's processes and
   starts `%LOCALAPPDATA%\\OG-BOT\\OFFLINE AI\\OG-BOT\\launch-hub.bat auto` when no drive is left.
-  Option P (kit 1.9.0) is the Pocket 4's permanent home: it robocopies the whole `<drive>:\\OFFLINE AI` to
-  `E:\\OFFLINE FORGE\\OG BOT` (resumable, size-checked, stops drive processes first), writes the kit there
-  and `%LOCALAPPDATA%\\OG-BOT\\home.txt` (the folder). With home.txt, drive-watcher.ps1 ignores drives, starts
-  the home at sign-in and restarts it when it stops answering; option D deletes home.txt again. The 5080 is
-  still found by the server's dock check, so beast mode works without the drive.
+  Pocket 4 home (kit 1.9.1): on the Pocket, running from the drive, `home_loop` (2 min after start) runs
+  `move_home`: newest ComfyUI portable (7z via tar, else 7-Zip) and Ollama zip downloaded fresh to
+  `E:\\OFFLINE FORGE\\OG BOT` (`home_drive` in og-drive.json), then only the roster models (<=14B) and
+  `IMAGE_FILES` copied from the drive (`plan_model_copy`, `.part` then rename), kit + og-drive.json copied,
+  missing CORE models listed in `logs/pull-these.txt` (the home's first start pulls them, then Z-Image via
+  `get-comfy-models.bat <models dir>`). `switch_to_home` writes `%LOCALAPPDATA%\\OG-BOT\\home.txt`, the
+  drive's `logs/home-moved`, the watcher vbs and desktop icon, then a detached PowerShell stops everything
+  running from the drive and starts the watcher (home mode). Progress rides in `diag.move_home` of the
+  heartbeat (drive_endpoints). Opt out: `"move_home": false`. Setup option P runs the same with
+  `og-drive-server.py --move-home`; option D deletes home.txt.
 - Beast mode = the ultra tier (RTX 5080 docked): `set_power` (High performance / Balanced via
   powercfg), 32k context (never ComfyUI `--highvram`: on 16 GB it made renders stream the model over the dock cable); `dock_loop` restarts Ollama when the tier changes. Models switch on/off: `idle_loop` unloads Ollama/ComfyUI
   models after `idle_unload_min` (15) unused; `/og/engine/prepare` (from `prepareEngine` in Image

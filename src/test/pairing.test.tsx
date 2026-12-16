@@ -79,7 +79,7 @@ describe("kit updates itself", () => {
     });
     const { KitUpdates } = await import("@/components/studio/Machines");
     render(<KitUpdates />);
-    expect(screen.getByText(/Kit 1.9.0 found: updating itself/)).toBeInTheDocument();
+    expect(screen.getByText(/Kit \d+\.\d+\.\d+ found: updating itself/)).toBeInTheDocument();
     expect(screen.getByText(/one last time/)).toBeInTheDocument();
     await act(async () => {
       screen.getByRole("button", { name: "Update now" }).click();

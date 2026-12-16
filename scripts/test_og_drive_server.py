@@ -628,5 +628,55 @@ class WatcherRefreshTests(unittest.TestCase):
             shutil.rmtree(d)
 
 
+class PocketHomeTests(unittest.TestCase):
+    def make_model(self, models, name, size=10):
+        import json
+        base, _, tag = name.partition(":")
+        mdir = os.path.join(models, "manifests", "registry.ollama.ai", "library", base)
+        os.makedirs(mdir, exist_ok=True)
+        os.makedirs(os.path.join(models, "blobs"), exist_ok=True)
+        digs = [f"sha256:{abs(hash(name + str(i))):x}" for i in range(2)]
+        with open(os.path.join(mdir, tag), "w") as f:
+            json.dump({"config": {"digest": digs[0]}, "layers": [{"digest": digs[1]}]}, f)
+        for d in digs:
+            with open(os.path.join(models, "blobs", d.replace(":", "-")), "wb") as f:
+                f.write(b"x" * size)
+
+    def test_only_roster_models_that_fit_and_image_files_are_copied(self):
+        import tempfile
+        src, dst = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        self.addCleanup(shutil.rmtree, dst, True)
+        models = os.path.join(src, "ollama", "models")
+        self.make_model(models, "qwen2.5-coder:14b")
+        self.make_model(models, "llama3.3:70b")          # too big: stays on the drive
+        self.make_model(models, "some-random:7b")        # not used by OG BOT
+        comfy = os.path.join(src, "ComfyUI_windows_portable", "ComfyUI", "models")
+        os.makedirs(os.path.join(comfy, "vae"))
+        os.makedirs(os.path.join(comfy, "loras"))
+        open(os.path.join(comfy, "vae", "ae.safetensors"), "wb").write(b"v")
+        open(os.path.join(comfy, "loras", "other.safetensors"), "wb").write(b"l")
+        pairs, found, images = ogds.plan_model_copy(src, dst)
+        self.assertEqual(found, ["qwen2.5-coder:14b"])
+        self.assertEqual(images, ["vae/ae.safetensors"])
+        names = [os.path.basename(d) for _, d in pairs]
+        self.assertEqual(len(pairs), 4)  # 2 blobs + manifest + 1 image
+        self.assertEqual(names[2], "14b")  # the manifest comes after its blobs
+        for s_, d_ in pairs:
+            ogds.copy_whole(s_, d_)
+        self.assertTrue(os.path.isfile(ogds.model_manifest(os.path.join(dst, "ollama", "models"), "qwen2.5-coder:14b")))
+        self.assertFalse(any(f.endswith(".part") for _, _, fs in os.walk(dst) for f in fs))
+
+    def test_move_only_on_the_pocket_from_another_drive(self):
+        old = ogds.IS_WIN
+        self.addCleanup(setattr, ogds, "IS_WIN", old)
+        ogds.IS_WIN = False
+        self.assertIsNone(ogds.move_home_due({}, "pocket"))
+        ogds.IS_WIN = True
+        self.assertIsNone(ogds.move_home_due({}, "intel"))
+        self.assertIsNone(ogds.move_home_due({"move_home": False}, "pocket"))
+        self.assertTrue(ogds.home_dir({}).endswith(os.path.join("OFFLINE FORGE", "OG BOT")))
+
+
 if __name__ == "__main__":
     unittest.main()

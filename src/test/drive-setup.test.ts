@@ -46,14 +46,12 @@ describe("this computer on its own (no drive)", () => {
 });
 
 describe("Pocket 4 home (option P)", () => {
-  it("moves the whole drive to E:\\OFFLINE FORGE\\OG BOT and makes it the home", () => {
+  it("updates the drive kit, then runs the server's own move", () => {
     const bat = driveSetupBatch(DRIVE_KIT, KIT_VERSION);
-    expect(bat).toContain('choice /c DTP /n /t 30 /d %DEF%');
+    expect(bat).toContain("choice /c DTP /n /t 30 /d %DEF%");
     expect(bat).toContain('set "HOMEDIR=E:\\OFFLINE FORGE\\OG BOT"');
-    expect(bat).toContain('robocopy "%D%\\OFFLINE AI" "%HOMEDIR%" /E /Z');
-    expect(bat).toContain("if errorlevel 8 (");
-    expect(bat).toContain('> "%HOMEF%" echo %HOMEDIR%');
-    expect(bat).toContain('set "KIT=%HOMEDIR%\\OG-BOT"');
+    expect(bat).toContain('"%PYD%" "%KIT%\\og-drive-server.py" --move-home');
+    expect(bat).not.toContain("robocopy");
     // Choosing D again hands the home back to the drive.
     expect(bat.indexOf('del "%HOMEF%"')).toBeLessThan(bat.indexOf(":pocketsetup"));
   });
