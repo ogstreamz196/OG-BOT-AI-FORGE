@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.2"
+VERSION = "1.9.3"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1555,6 +1555,33 @@ def tunnel_alive(url: str, opener=None) -> bool:
         return e.code in (401, 403)
     except Exception:  # noqa: BLE001
         return False
+
+
+TUNNEL_DEAD_S = 30 * 60  # a new address reaches DNS in under 10 minutes; gone for 30 = Cloudflare dropped it
+
+
+def public_dns_status(url: str, opener=None) -> int:
+    """Ask Google's public DNS (not this PC's, which caches "not found") whether the address exists.
+    0 = it exists, 3 = no such name (NXDOMAIN), -1 = couldn't ask."""
+    opener = opener or urllib.request.urlopen
+    host = urlsplit(url).hostname or ""
+    try:
+        with opener(urllib.request.Request(f"https://dns.google/resolve?name={host}&type=A",
+                                           headers={"User-Agent": "og-drive-selfcheck"}), timeout=10) as r:
+            return int(json.load(r).get("Status", -1))
+    except Exception:  # noqa: BLE001
+        return -1
+
+
+def tunnel_dead_step(dead_since: float | None, now: float, ok: bool, dns_status: int) -> tuple[float | None, bool]:
+    """Kit 1.9.3: the address was kept forever even when Cloudflare had dropped it (the Pocket sat on a dead
+    address for hours). Replace the tunnel only when public DNS has said "no such name" for TUNNEL_DEAD_S in a
+    row and the address doesn't answer: far past the few minutes a new address needs. Pure + tested.
+    Returns (new dead_since, replace now)."""
+    if ok or dns_status != 3:
+        return None, False
+    since = dead_since if dead_since is not None else now
+    return since, now - since >= TUNNEL_DEAD_S
 _running: dict = {"tunnel": None, "server": None}
 
 
@@ -1686,6 +1713,7 @@ def online_loop(cfg: dict) -> None:
     next_kit_check = time.time() + 60
     next_beat = time.time() + HEARTBEAT_S
     next_probe = 0.0
+    dead_since: float | None = None
     while True:
         up = internet(cfg)
         if up != state["online"]:
@@ -1713,10 +1741,22 @@ def online_loop(cfg: dict) -> None:
         if up and tunnel and state["public_url"] and time.time() >= next_probe \
                 and time.time() - state.get("tunnel_since", 0) > TUNNEL_GRACE_S:
             next_probe = time.time() + 300
-            ok = tunnel_alive(state["public_url"])
+            dns = public_dns_status(state["public_url"])
+            # This PC's own DNS can cache "not found" for a while: trust public DNS saying the name exists.
+            ok = tunnel_alive(state["public_url"]) or dns == 0
             if ok != state.get("tunnel_ok"):
                 log("Internet address works" if ok else f"Internet address not reachable yet: {state['public_url']}")
-            state["tunnel_ok"] = ok
+            state["tunnel_ok"], state["tunnel_dns"] = ok, dns
+            dead_since, replace = tunnel_dead_step(dead_since, time.time(), ok, dns)
+            if replace:
+                log(f"Internet address gone from public DNS for {TUNNEL_DEAD_S // 60} min: starting a new tunnel")
+                dead_since = None
+                state["tunnel_restarts"] = state.get("tunnel_restarts", 0) + 1
+                try:
+                    tunnel.terminate()
+                except Exception:  # noqa: BLE001
+                    pass
+                # The loop above starts a new tunnel once this one has exited.
         time.sleep(30)
 
 
@@ -1851,13 +1891,27 @@ def plan_model_copy(src: str, dst: str) -> tuple[list[tuple[str, str]], list[str
     return pairs, found, images
 
 
-def copy_whole(src: str, dst: str) -> None:
-    """Copy to <dst>.part and rename when complete; skip a file already there with the same size."""
+def copy_whole(src: str, dst: str, progress=None, every_s: float = 15.0) -> None:
+    """Copy to <dst>.part and rename when complete; skip a file already there with the same size.
+    progress(copied_bytes, total_bytes, bytes_per_s) is called every `every_s` seconds (kit 1.9.3: a 5-hour
+    copy showed no sign of life, so the studio couldn't tell slow from stuck)."""
     if os.path.exists(dst) and os.path.getsize(dst) == os.path.getsize(src):
         return
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    total = os.path.getsize(src)
+    copied, t0 = 0, time.time()
+    last = t0
     with open(src, "rb") as a, open(dst + ".part", "wb") as b:
-        shutil.copyfileobj(a, b, 16 * 1024 * 1024)
+        while True:
+            chunk = a.read(16 * 1024 * 1024)
+            if not chunk:
+                break
+            b.write(chunk)
+            copied += len(chunk)
+            now = time.time()
+            if progress and now - last >= every_s:
+                last = now
+                progress(copied, total, copied / max(now - t0, 0.001))
     os.replace(dst + ".part", dst)
 
 
@@ -1936,7 +1990,13 @@ def move_home(cfg: dict, home: str, say=None) -> bool:
         for i, (s, d) in enumerate(todo, 1):
             move_stage("copying models", done=i - 1, of=len(todo), file=os.path.basename(d))
             say(f"[{i}/{len(todo)}] {os.path.basename(d)} ({os.path.getsize(s) / 1024**3:.1f} GB)")
-            copy_whole(s, d)
+            started = int(time.time())
+
+            def report(c: int, t: int, bps: float, i=i, d=d, started=started) -> None:
+                state["move_home"] = {"stage": "copying models", "at": int(time.time()), "done": i - 1,
+                                      "of": len(todo), "file": os.path.basename(d), "file_started": started,
+                                      "mb": c // 1024**2, "file_mb": t // 1024**2, "mb_s": round(bps / 1024**2, 1)}
+            copy_whole(s, d, report)
         move_stage("installing the kit")
         kit = os.path.join(home, "OG-BOT")
         os.makedirs(os.path.join(kit, "logs"), exist_ok=True)

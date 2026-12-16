@@ -25,6 +25,7 @@ import {
   routesFor,
   installDriveFetch,
   LOCAL_DRIVE,
+  moveNote,
 } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
 
@@ -203,5 +204,25 @@ describe("three setups, each on its own", () => {
     const gpuOnIntel = { ...intel, status: st("intel", "ultra") };
     expect(offloadOrder([undocked, gpuOnIntel]).map((f) => f.id)).toEqual(["intel", "pocket"]);
     expect(offloadOrder([{ ...undocked, here: true }, intel]).map((f) => f.id)).toEqual(["pocket", "intel"]);
+  });
+});
+
+describe("moveNote (Pocket 4 moving to E:)", () => {
+  const now = 1_000_000_000_000;
+  const at = now / 1000;
+  it("shows file and GB progress", () => {
+    expect(
+      moveNote({ stage: "copying models", at, done: 1, of: 97, mb: 2048, file_mb: 9216, mb_s: 2.5 }, now),
+    ).toBe("Moving to E: · copying models, file 2 of 97 · 2.0 of 9.0 GB at 2.5 MB/s");
+  });
+  it("says when there's been no news", () => {
+    expect(moveNote({ stage: "copying models", at: at - 5 * 3600, done: 1, of: 97 }, now)).toBe(
+      "Moving to E: · copying models, file 2 of 97 · no news for 5 h",
+    );
+  });
+  it("failed, waiting and nothing", () => {
+    expect(moveNote({ stage: "failed", at, error: "disk full" }, now)).toMatch(/stopped: disk full/);
+    expect(moveNote({ stage: "waiting", at, error: "needs 90 GB" }, now)).toMatch(/waiting · needs 90 GB/);
+    expect(moveNote(null, now)).toBeNull();
   });
 });

@@ -5,6 +5,7 @@ import kitVersionJson from "../../../scripts/kit-version.json?raw";
 import {
   ago,
   MACHINE_LABEL,
+  moveNote,
   pairThisComputer,
   peerFetch,
   resolveDrive,
@@ -94,6 +95,7 @@ export function MachineList() {
   const d = useDriveLink();
   const busy = useGpuBusy();
   const sharing = shareTarget(d);
+  const moveLine = moveNote(d.machines?.find((m) => m.id === "pocket")?.move);
   return (
     <ul className="space-y-1.5" aria-label="Your machines">
       {d.mode === "direct" && (
@@ -140,6 +142,11 @@ export function MachineList() {
           </span>
         </li>
       ))}
+      {moveLine && (
+        <li className="rounded border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-foreground/90">
+          <span className="font-medium">Pocket 4:</span> {moveLine}
+        </li>
+      )}
     </ul>
   );
 }

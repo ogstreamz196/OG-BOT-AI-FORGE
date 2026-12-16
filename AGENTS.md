@@ -97,7 +97,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `get-comfy-models.bat <models dir>`). `switch_to_home` writes `%LOCALAPPDATA%\\OG-BOT\\home.txt`, the
   drive's `logs/home-moved`, the watcher vbs and desktop icon, then a detached PowerShell stops everything
   running from the drive and starts the watcher (home mode). Progress rides in `diag.move_home` of the
-  heartbeat (drive_endpoints). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
+  heartbeat (drive_endpoints); kit 1.9.3 adds MB copied and MB/s within a file every 15 s (`copy_whole` progress),
+  and Settings → Machines shows it (`moveNote`, with "no news for …" when it stalls). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs
   requirements with ComfyUI's python; during the move, or on the home's start (`nodes_loop`, `logs/nodes-done`). Setup option P runs the same with
   `og-drive-server.py --move-home`; option D deletes home.txt.
@@ -124,8 +125,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `logs/cloudflared.log` (a file, not a pipe), its pid and address are saved in `tunnel.json`, and the
   next server reuses it (`AdoptedTunnel`); `restart_self` never stops it. A new quick-tunnel address
   takes several minutes to reach public DNS, and devices that look it up early cache "not found", so
-  never change the address unless cloudflared has exited. The self-check (`tunnel_alive`, 401 = alive)
-  only reports. Every registration carries `hardware.diag` (kit, tunnel_ok, cloudflared error lines):
+  never change the address unless cloudflared has exited. The self-check (`tunnel_alive`, 401 = alive, or
+  Google public DNS knows the name) reports; kit 1.9.3: only when public DNS (`public_dns_status`) has said
+  "no such name" for 30 minutes in a row (`tunnel_dead_step`, `TUNNEL_DEAD_S`) is the tunnel replaced (Cloudflare
+  had dropped the Pocket's address and it sat dead for hours). Every registration carries `hardware.diag` (kit, tunnel_ok, cloudflared error lines):
   read it in `drive_endpoints` when a machine is unreachable. The machine list says "connecting"
   for a machine that checked in within 7 minutes but can't be reached yet.
 - The 16 GB RTX 5080 holds one big job at a time (kit 1.8.2): before a render the drive server

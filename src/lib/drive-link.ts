@@ -68,7 +68,39 @@ export type Machine = {
   /** RTX 5080 docked (Pocket 4 only). */
   gpu: boolean;
   lastSeen: string | null;
+  /** Pocket 4 moving itself to E: (kit 1.9.1+), from the last heartbeat. */
+  move?: MoveHome | null;
 };
+/** `hardware.diag.move_home` of a heartbeat (kit 1.9.3 adds MB progress within a file). */
+export type MoveHome = {
+  stage: string;
+  at: number;
+  done?: number;
+  of?: number;
+  file?: string;
+  mb?: number;
+  file_mb?: number;
+  mb_s?: number;
+  error?: string;
+};
+
+/** One line for the Pocket's move to E:, or null when there's none. Pure + tested. */
+export function moveNote(m: MoveHome | null | undefined, nowMs = Date.now()): string | null {
+  if (!m?.stage) return null;
+  if (m.stage === "failed") return `Move to E: stopped: ${m.error ?? "unknown error"}. It tries again at the next start.`;
+  if (m.stage === "waiting") return `Move to E: waiting · ${m.error ?? "not enough space"}`;
+  const quietMin = Math.floor((nowMs / 1000 - m.at) / 60);
+  const stale = quietMin >= 20 ? ` · no news for ${quietMin >= 120 ? `${Math.floor(quietMin / 60)} h` : `${quietMin} min`}` : "";
+  if (m.stage === "copying models" && m.of) {
+    const file = `file ${(m.done ?? 0) + 1} of ${m.of}`;
+    const mb =
+      m.file_mb && m.mb !== undefined
+        ? ` · ${(m.mb / 1024).toFixed(1)} of ${(m.file_mb / 1024).toFixed(1)} GB${m.mb_s ? ` at ${m.mb_s} MB/s` : ""}`
+        : "";
+    return `Moving to E: · copying models, ${file}${mb}${stale}`;
+  }
+  return `Moving to E: · ${m.stage}${stale}`;
+}
 export type DriveLink = {
   mode: DriveMode;
   base: string | null;
@@ -102,7 +134,7 @@ type Found = { id: MachineId; base: string; status: DriveStatus; here: boolean }
 /** Both machines' rows, offline unless found. Pure + tested. */
 export function machinesFrom(
   found: Found[],
-  seen: { id: MachineId; updated_at?: string; gpu: boolean }[],
+  seen: { id: MachineId; updated_at?: string; gpu: boolean; move?: MoveHome | null }[],
 ): Machine[] {
   return (["intel", "pocket"] as const).map((id) => {
     const f = found.find((x) => x.id === id);
@@ -116,6 +148,7 @@ export function machinesFrom(
       here: Boolean(f?.here),
       gpu: id === "pocket" && (f ? hasGpu(f.status.hardware) || f.status.tier === "ultra" : false),
       lastSeen: f ? null : (last?.updated_at ?? null),
+      move: last?.move ?? null,
     };
   });
 }
@@ -268,7 +301,7 @@ export const ago = (iso: string) => {
 
 export async function resolveDrive(): Promise<DriveLink> {
   const found: Found[] = [];
-  const seen: { id: MachineId; updated_at?: string; gpu: boolean }[] = [];
+  const seen: { id: MachineId; updated_at?: string; gpu: boolean; move?: MoveHome | null }[] = [];
   // 1. The drive server on this computer.
   let here: DriveStatus | null = null;
   try {
@@ -291,7 +324,12 @@ export async function resolveDrive(): Promise<DriveLink> {
         rows.map(async (row) => {
           const id = machineOf(row.hardware);
           if (row.updated_at)
-            seen.push({ id, updated_at: row.updated_at, gpu: hasGpu(row.hardware) });
+            seen.push({
+              id,
+              updated_at: row.updated_at,
+              gpu: hasGpu(row.hardware),
+              move: (row.hardware as { diag?: { move_home?: MoveHome | null } } | undefined)?.diag?.move_home ?? null,
+            });
           if (!row.url || (here && row.url === here.public_url)) return;
           try {
             const s = await getJSON<DriveStatus>(

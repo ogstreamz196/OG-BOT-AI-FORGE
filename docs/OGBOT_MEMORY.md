@@ -113,3 +113,5 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 
 - Gallery images: always render creations with `CreationImage` (src/components/studio/CreationImage.tsx).
   On a phone the drive is reached through the tunnel, which needs the sign-in; a raw `<img src>` shows broken images.
+
+- Kit 1.9.3: a tunnel whose name is gone from Google public DNS for 30 min is replaced (`tunnel_dead_step`); the Pocket's move to E: reports MB/s per file and Settings → Machines shows it (`moveNote`).

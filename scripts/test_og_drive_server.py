@@ -566,8 +566,31 @@ class TunnelSelfCheckTests(unittest.TestCase):
         self.assertTrue(ogds.tunnel_alive(u, raising(urllib.error.HTTPError(u, 401, "sign in", {}, None))))
         self.assertFalse(ogds.tunnel_alive(u, raising(urllib.error.HTTPError(u, 530, "origin gone", {}, None))))
         self.assertFalse(ogds.tunnel_alive(u, raising(urllib.error.URLError("getaddrinfo failed"))))
-        self.assertFalse(hasattr(ogds, "TUNNEL_BACKOFF_S"))  # the self-check never replaces a tunnel
+        self.assertFalse(hasattr(ogds, "TUNNEL_BACKOFF_S"))  # no quick replacing (new addresses need minutes)
         self.assertGreaterEqual(ogds.TUNNEL_GRACE_S, 300)  # new addresses take minutes to reach DNS
+
+    def test_dead_tunnel_is_replaced_only_after_30_minutes_gone_from_public_dns(self):
+        step = ogds.tunnel_dead_step
+        self.assertGreaterEqual(ogds.TUNNEL_DEAD_S, 1800)
+        since, rep = step(None, 1000.0, False, 3)
+        self.assertEqual((since, rep), (1000.0, False))
+        self.assertEqual(step(since, 1000.0 + 1799, False, 3), (1000.0, False))
+        self.assertEqual(step(since, 1000.0 + 1800, False, 3), (1000.0, True))
+        self.assertEqual(step(since, 2000.0, True, 3), (None, False))  # it answers: keep it
+        self.assertEqual(step(since, 9999.0, False, 0), (None, False))  # public DNS knows it: keep it
+        self.assertEqual(step(since, 9999.0, False, -1), (None, False))  # couldn't ask: keep it
+
+    def test_public_dns_status(self):
+        import io, json as _j
+        seen = []
+        def opener(req, timeout=0):
+            seen.append(req.full_url)
+            return io.BytesIO(_j.dumps({"Status": 3}).encode())
+        self.assertEqual(ogds.public_dns_status("https://gone-name-here.trycloudflare.com", opener), 3)
+        self.assertIn("name=gone-name-here.trycloudflare.com", seen[0])
+        def broken(req, timeout=0):
+            raise OSError("offline")
+        self.assertEqual(ogds.public_dns_status("https://x.trycloudflare.com", broken), -1)
 
     def test_tunnel_is_kept_across_restarts(self):
         import tempfile
@@ -666,6 +689,18 @@ class PocketHomeTests(unittest.TestCase):
             ogds.copy_whole(s_, d_)
         self.assertTrue(os.path.isfile(ogds.model_manifest(os.path.join(dst, "ollama", "models"), "qwen2.5-coder:14b")))
         self.assertFalse(any(f.endswith(".part") for _, _, fs in os.walk(dst) for f in fs))
+
+    def test_copy_reports_progress(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        src, dst = os.path.join(d, "a.bin"), os.path.join(d, "out", "a.bin")
+        open(src, "wb").write(b"z" * (40 * 1024 * 1024))
+        calls = []
+        ogds.copy_whole(src, dst, lambda c, t, bps: calls.append((c, t)), every_s=0)
+        self.assertEqual(os.path.getsize(dst), 40 * 1024 * 1024)
+        self.assertTrue(calls and calls[-1] == (40 * 1024 * 1024, 40 * 1024 * 1024))
+        self.assertEqual([c for c, _ in calls], sorted(c for c, _ in calls))
 
     def test_move_only_on_the_pocket_from_another_drive(self):
         old = ogds.IS_WIN
