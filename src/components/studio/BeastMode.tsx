@@ -58,9 +58,11 @@ export function BeastBadge() {
   const d = useDriveLink();
   if (!beastVerified(d)) return null;
   const vram = d.status?.hardware?.vram_gb;
+  // On the Intel PC or a phone the 5080 is reached through the Pocket 4: say so.
+  const via = d.mode === "remote" ? " · via Pocket 4" : "";
   return (
     <span
-      title={`Verified live from the drive server: ${d.status?.hardware?.gpu ?? "RTX 5080"}${vram ? ` · ${vram} GB` : ""}`}
+      title={`Verified live from the drive server: ${d.status?.hardware?.gpu ?? "RTX 5080"}${vram ? ` · ${vram} GB` : ""}${via}`}
       className="beast-badge ml-1 hidden shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-widest text-primary-foreground sm:flex"
     >
       <Zap className="h-3 w-3" aria-hidden /> BEAST MODE · 5080 VERIFIED

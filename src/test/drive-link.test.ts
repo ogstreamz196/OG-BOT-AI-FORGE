@@ -189,8 +189,13 @@ describe("three setups, each on its own", () => {
       ["pocket", true, true],
     ]);
     expect(pickBest([intel, pocket])?.id).toBe("pocket"); // GPU first when docked
+    // Studio open on the Intel PC: the docked 5080 still wins, so it's beast mode there too.
+    expect(pickBest([{ ...intel, here: true }, pocket])?.id).toBe("pocket");
+    const { beastVerified } = await import("@/components/studio/BeastMode");
+    expect(beastVerified({ mode: "remote", status: pocket.status })).toBe(true);
     const undocked = { ...pocket, status: st("pocket", "handheld") };
     expect(pickBest([intel, undocked])?.id).toBe("intel"); // else the always-on Intel PC
+    expect(pickBest([intel, { ...undocked, here: true }])?.id).toBe("pocket"); // or this computer
     expect(machinesFrom([intel], [])[1]).toMatchObject({ online: false, gpu: false });
   });
 });

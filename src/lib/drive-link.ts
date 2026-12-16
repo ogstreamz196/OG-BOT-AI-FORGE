@@ -124,11 +124,15 @@ export function machinesFrom(
   });
 }
 
-/** Where the AI runs when several machines answer: this one, then the GPU, then the Intel PC. */
+/**
+ * Where the AI runs when several machines answer. The RTX 5080 always wins while it's docked,
+ * so every machine (and the phone) uses the same beast-mode model; then this computer, then
+ * the always-on Intel PC.
+ */
 export function pickBest(found: Found[]): Found | null {
   const score = (f: Found) =>
+    (hasGpu(f.status.hardware) || f.status.tier === "ultra" ? 1000 : 0) +
     (f.here ? 100 : 0) +
-    (hasGpu(f.status.hardware) || f.status.tier === "ultra" ? 10 : 0) +
     (f.id === "intel" ? 1 : 0);
   return [...found].sort((a, b) => score(b) - score(a))[0] ?? null;
 }
