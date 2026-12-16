@@ -63,6 +63,8 @@ export type DriveLink = {
   message: string;
   /** Intel PC and Pocket 4, each on its own (the RTX 5080 is the Pocket's dock). */
   machines?: Machine[];
+  /** The other machine that answered, so it can share the work (chat and code while the GPU renders). */
+  helper?: { id: MachineId; base: string; remote: boolean } | null;
 };
 
 export const MACHINE_LABEL: Record<MachineId, string> = {
@@ -109,6 +111,43 @@ export function pickBest(found: Found[]): Found | null {
     (hasGpu(f.status.hardware) || f.status.tier === "ultra" ? 10 : 0) +
     (f.id === "intel" ? 1 : 0);
   return [...found].sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
+// ── sharing the work: chat and code go to the Intel PC while the RTX 5080 renders ──
+let gpuBusy = 0;
+const busyListeners = new Set<() => void>();
+/** Image Studio calls this around each render. Nested calls are counted. */
+export function setGpuBusy(on: boolean) {
+  gpuBusy = Math.max(0, gpuBusy + (on ? 1 : -1));
+  busyListeners.forEach((l) => l());
+}
+export const isGpuBusy = () => gpuBusy > 0;
+export function useGpuBusy() {
+  return useSyncExternalStore(
+    (l) => (busyListeners.add(l), () => busyListeners.delete(l)),
+    isGpuBusy,
+    () => false,
+  );
+}
+
+/** The helper that takes chat and code while the GPU renders, or null. Pure + tested. */
+export function shareTarget(l: Pick<DriveLink, "mode" | "base" | "status" | "helper">) {
+  if (!(l.mode === "local" || l.mode === "remote") || !l.base || !l.helper) return null;
+  const gpuHere = Boolean(l.status && (hasGpu(l.status.hardware) || l.status.tier === "ultra"));
+  return gpuHere && l.helper.id === "intel" ? l.helper : null;
+}
+
+/**
+ * Where an Ollama call should go right now: unchanged, unless the RTX 5080 is busy
+ * rendering and the Intel PC is on, then the same call goes to the Intel PC. Pure + tested.
+ */
+export function shareUrl(url: string, l: Pick<DriveLink, "mode" | "base" | "status" | "helper">, busy: boolean): string | null {
+  const h = shareTarget(l);
+  if (!busy || !h || !l.base) return null;
+  const from = `${l.base}/ollama/`;
+  // Only generation calls move; model lists and pulls stay on the main machine.
+  if (!url.startsWith(from) || !/\/api\/(chat|generate)(\?|$)/.test(url)) return null;
+  return `${h.base}/ollama/${url.slice(from.length)}`;
 }
 
 /** What the server renders (and the first client paint must match). */
@@ -243,6 +282,8 @@ export async function resolveDrive(): Promise<DriveLink> {
   }
   const machines = machinesFrom(found, seen);
   const best = pickBest(found);
+  const other = best ? found.find((f) => f.id !== best.id) : undefined;
+  const helper = other ? { id: other.id, base: other.base, remote: !other.here } : null;
   if (best) {
     const where = best.here ? "this computer" : MACHINE_LABEL[best.id];
     return set({
@@ -251,6 +292,7 @@ export async function resolveDrive(): Promise<DriveLink> {
       status: best.status,
       message: `AI running on ${where}${best.id === "pocket" && machines[1]!.gpu ? " + RTX 5080" : ""}`,
       machines,
+      helper,
     });
   }
   // 3. Plain local Ollama without the drive server.
@@ -286,6 +328,22 @@ export function installDriveFetch() {
   original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    // The RTX 5080 is rendering: chat and code run on the Intel PC at the same time.
+    const shared = typeof input === "string" || input instanceof URL ? shareUrl(url, link, isGpuBusy()) : null;
+    if (shared && link.helper) {
+      try {
+        const headers = new Headers(init?.headers);
+        if (link.helper.remote) {
+          const token = await accessToken();
+          if (token) headers.set("Authorization", `Bearer ${token}`);
+        }
+        const res = await original!(shared, { ...init, headers });
+        // The Intel PC doesn't have that model (404) or is struggling: use the main machine.
+        if (res.ok) return res;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") throw e;
+      }
+    }
     if (link.mode === "remote" && link.base && url.startsWith(link.base)) {
       const token = await accessToken();
       if (token) {

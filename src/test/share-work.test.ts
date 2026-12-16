@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { shareUrl, setGpuBusy, isGpuBusy, type DriveLink, type DriveStatus } from "@/lib/drive-link";
+
+const status = (ultra: boolean) =>
+  ({ hardware: { gpu: ultra ? "RTX 5080" : null, vram_gb: ultra ? 16 : 0, rtx5080: ultra, tier: ultra ? "ultra" : "handheld" }, tier: ultra ? "ultra" : "handheld" }) as unknown as DriveStatus;
+const link = (ultra: boolean, helper: NonNullable<DriveLink["helper"]> | null): DriveLink => ({ mode: "local", base: "http://127.0.0.1:11500", status: status(ultra), message: "", helper });
+const intel = { id: "intel" as const, base: "https://intel.trycloudflare.com", remote: true };
+
+describe("sharing the work across machines", () => {
+  it("sends chat to the Intel PC while the RTX 5080 renders", () => {
+    expect(shareUrl("http://127.0.0.1:11500/ollama/api/chat", link(true, intel), true)).toBe("https://intel.trycloudflare.com/ollama/api/chat");
+    expect(shareUrl("http://127.0.0.1:11500/ollama/api/generate", link(true, intel), true)).toBe("https://intel.trycloudflare.com/ollama/api/generate");
+  });
+  it("leaves everything alone otherwise", () => {
+    expect(shareUrl("http://127.0.0.1:11500/ollama/api/chat", link(true, intel), false)).toBeNull();
+    expect(shareUrl("http://127.0.0.1:11500/ollama/api/chat", link(false, intel), true)).toBeNull();
+    expect(shareUrl("http://127.0.0.1:11500/ollama/api/chat", link(true, null), true)).toBeNull();
+    expect(shareUrl("http://127.0.0.1:11500/ollama/api/tags", link(true, intel), true)).toBeNull();
+    expect(shareUrl("http://127.0.0.1:11500/comfy/prompt", link(true, intel), true)).toBeNull();
+  });
+  it("counts nested renders", () => {
+    setGpuBusy(true); setGpuBusy(true); setGpuBusy(false);
+    expect(isGpuBusy()).toBe(true);
+    setGpuBusy(false); setGpuBusy(false);
+    expect(isGpuBusy()).toBe(false);
+  });
+});

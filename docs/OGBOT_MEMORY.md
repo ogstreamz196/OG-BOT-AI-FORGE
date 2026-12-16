@@ -94,3 +94,9 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
   imported directly in `src/routes/index.tsx` (that would put it in the first download).
 - Heavy libraries (CodeMirror, jszip) only inside screens that need them.
 - Small images: use `/og-bot-logo-128.webp`, not the big PNG.
+
+## Sharing the work across machines
+- When the Pocket 4 + RTX 5080 is the main machine and the Intel PC is also on, `resolveDrive` keeps the Intel as `link.helper`.
+- While Image Studio renders (`setGpuBusy`), Ollama chat/generate calls go to the Intel PC (`shareUrl` in the fetch wrapper); if the Intel lacks the model (any non-OK reply) the call falls back to the Pocket. Model lists and pulls never move.
+- One model is never split across machines over the network (far slower than one machine).
+

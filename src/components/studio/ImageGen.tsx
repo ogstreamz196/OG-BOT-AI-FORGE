@@ -21,7 +21,7 @@ import { saveText } from "@/lib/drive-setup";
 import { cn } from "@/lib/utils";
 import { usage } from "@/lib/usage";
 import { creationUrl, gallery, useGallery } from "@/lib/gallery";
-import { useDriveLink } from "@/lib/drive-link";
+import { setGpuBusy, shareTarget, useDriveLink } from "@/lib/drive-link";
 import { workspace } from "@/lib/workspace";
 import { wrapBlock } from "@/lib/web-blocks";
 import { connectors } from "@/lib/connectors";
@@ -292,12 +292,13 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       const graph = txt2imgWorkflow(opts);
       const q = await queueComfy(comfyUrl, graph);
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI did not accept the job");
+      setGpuBusy(true);
       const res = await watchRender(comfyUrl, q.promptId, {
         graph,
         signal: ac.signal,
         onStatus: setRender,
         driveBase: drive.mode === "local" || drive.mode === "remote" ? drive.base : null,
-      });
+      }).finally(() => setGpuBusy(false));
       if (res.cancelled) {
         setStatus("Stopped.");
         return;
@@ -370,12 +371,13 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       const q = await queueComfy(comfyUrl, graph);
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI rejected the job");
       setStatus(null);
+      setGpuBusy(true);
       const res = await watchRender(comfyUrl, q.promptId, {
         graph,
         signal: ac.signal,
         onStatus: setRender,
         driveBase: drive.mode === "local" || drive.mode === "remote" ? drive.base : null,
-      });
+      }).finally(() => setGpuBusy(false));
       if (res.cancelled) return;
       if (res.error) throw new Error(res.error);
       const outs = res.images;
@@ -806,7 +808,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
 
           {comfyOk ? (
             busy ? (
-              <RenderPanel status={render} elapsed={elapsed} onStop={() => abortRef.current?.abort()} />
+              <RenderPanel status={render} elapsed={elapsed} onStop={() => abortRef.current?.abort()} sharing={Boolean(shareTarget(drive))} />
             ) : (
               <Btn onClick={run} className="w-full">
                 <Sparkles className="mr-1 inline h-4 w-4" />
@@ -964,7 +966,7 @@ const fmt = (ms: number) => {
 };
 
 /** Live render status: which stage, real step progress, time so far, time left, Stop. */
-export function RenderPanel({ status, elapsed, onStop }: { status: RenderStatus | null; elapsed: number; onStop: () => void }) {
+export function RenderPanel({ status, elapsed, onStop, sharing = false }: { status: RenderStatus | null; elapsed: number; onStop: () => void; sharing?: boolean }) {
   const phase = status?.phase ?? "sending";
   const current = STAGES.findIndex((st) => st.phases.includes(phase));
   const pct = status?.steps ? Math.round(((status.step ?? 0) / status.steps) * 100) : null;
@@ -1000,7 +1002,8 @@ export function RenderPanel({ status, elapsed, onStop }: { status: RenderStatus 
           {status?.etaMs != null && status.etaMs > 0 ? ` · ~${fmt(status.etaMs)} left` : ""}
         </span>
       </div>
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-2">
+        {sharing && <span className="mr-auto text-[10px] text-muted-foreground">Chat and code run on the Intel PC meanwhile.</span>}
         <Btn variant="ghost" onClick={onStop}>
           Stop
         </Btn>

@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { ago, MACHINE_LABEL, useDriveLink, type Machine } from "@/lib/drive-link";
+import { ago, MACHINE_LABEL, shareTarget, useDriveLink, useGpuBusy, type Machine } from "@/lib/drive-link";
 
 const OFF: Machine[] = (["intel", "pocket"] as const).map((id) => ({
   id,
@@ -76,6 +76,8 @@ export function MachineDots() {
 /** Full list: one row per setup with what it means. */
 export function MachineList() {
   const d = useDriveLink();
+  const busy = useGpuBusy();
+  const sharing = shareTarget(d);
   return (
     <ul className="space-y-1.5" aria-label="Your machines">
       {d.mode === "direct" && (
@@ -104,7 +106,11 @@ export function MachineList() {
               : r.on
                 ? r.key === "gpu"
                   ? "docked · BEAST MODE (High performance, 32k context, images & video on)"
-                  : "on"
+                  : r.key === "intel" && sharing
+                    ? busy
+                      ? "on · running chat & code while the 5080 renders"
+                      : "on · takes chat & code while the 5080 renders"
+                    : "on"
                 : r.key === "gpu"
                   ? "not docked"
                   : r.lastSeen
