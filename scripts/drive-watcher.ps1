@@ -7,10 +7,19 @@
 # if this computer has its own OG-BOT install (1-click setup, option T), its AI mode starts.
 # Every minute it also checks the drive server answers. Down two checks in a row (crashed or hung),
 # it starts it again (launch-hub.bat server: no window opens).
+# Pocket 4 home (1-click setup, option P): %LOCALAPPDATA%\OG-BOT\home.txt names the folder everything was
+# moved to (the GAMES drive, OFFLINE FORGE\OG BOT). Then the drive is ignored: OG-BOT runs from there at sign-in,
+# docked or not (the server finds the RTX 5080 itself), and is restarted if it stops answering.
 
 $ErrorActionPreference = 'SilentlyContinue'
 $relative = 'OFFLINE AI\OG-BOT\launch-hub.bat'
 $localLauncher = Join-Path $env:LOCALAPPDATA 'OG-BOT\OFFLINE AI\OG-BOT\launch-hub.bat'
+$homeLauncher = $null
+$homeFile = Join-Path $env:LOCALAPPDATA 'OG-BOT\home.txt'
+if (Test-Path -LiteralPath $homeFile) {
+  $h = (Get-Content -LiteralPath $homeFile -TotalCount 1).Trim()
+  if ($h) { $homeLauncher = Join-Path $h 'OG-BOT\launch-hub.bat' }
+}
 
 # Only one watcher at a time.
 $created = $false
@@ -20,6 +29,27 @@ if (-not $created) { exit }
 $seen = @{}
 $lastCheck = Get-Date
 $misses = 0
+
+if ($homeLauncher) {
+  # Pocket 4 home: start it once (unless it's already up), then only keep it running.
+  $up = $false
+  try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:11500/og/status'; $up = $true } catch { }
+  if (-not $up -and (Test-Path -LiteralPath $homeLauncher)) {
+    Start-Process -FilePath $homeLauncher -ArgumentList 'auto' -WorkingDirectory (Split-Path $homeLauncher) -WindowStyle Minimized
+  }
+  while ($true) {
+    Start-Sleep -Seconds 60
+    if (-not (Test-Path -LiteralPath $homeLauncher)) { continue }
+    $up = $false
+    try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:11500/og/status'; $up = $true } catch { }
+    if ($up) { $misses = 0 } else { $misses++ }
+    if ($misses -ge 2) {
+      $misses = 0
+      Start-Process -FilePath $homeLauncher -ArgumentList 'server' -WorkingDirectory (Split-Path $homeLauncher) -WindowStyle Minimized
+    }
+  }
+}
+
 while ($true) {
   $present = @{}
   foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
