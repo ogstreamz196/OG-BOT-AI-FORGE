@@ -600,12 +600,13 @@ export function SetupGuide() {
           <span className="font-mono text-foreground">OG BOT AI OFF</span> (say Y to start with
           Windows on the Intel PC).
           <br />
-          <b className="text-foreground">Pocket 4 for good:</b> press{" "}
-          <b className="text-foreground">P</b> on the Pocket 4 with the drive plugged in. It moves
-          everything (AI models, image models, engines, pairing) to{" "}
-          <span className="font-mono text-foreground">E:\OFFLINE FORGE\OG BOT</span> and runs it
-          from there at every sign-in, docked or not, so you never need the drive again. Docking the
-          RTX 5080 still turns on beast mode. If the copy stops halfway, run it again to carry on.
+          <b className="text-foreground">Pocket 4 for good:</b> from kit 1.9.1 the Pocket 4 does
+          this by itself while the drive is plugged in (or press{" "}
+          <b className="text-foreground">P</b> to watch it). It installs the newest ComfyUI and Ollama
+          in <span className="font-mono text-foreground">E:\OFFLINE FORGE\OG BOT</span>, copies only
+          the AI and image models OG BOT uses that fit this hardware, downloads any required ones the
+          drive lacks, then switches over. After that the drive isn't needed. Docking the RTX 5080
+          still turns on beast mode.
         </p>
         <DriveSetupButton />
         <details className="mt-3 text-xs">
