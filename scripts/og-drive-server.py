@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.1"
+VERSION = "1.9.2"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1920,6 +1920,11 @@ def move_home(cfg: dict, home: str, say=None) -> bool:
             if not extract_7z(os.path.join(dl, "comfy.7z"), home):
                 move_stage("failed", error="couldn't unpack ComfyUI")
                 return False
+        move_stage("installing ComfyUI custom nodes (newest)")
+        install_custom_nodes(ROOT, home)
+        os.makedirs(os.path.join(home, "OG-BOT", "logs"), exist_ok=True)
+        with open(os.path.join(home, "OG-BOT", "logs", "nodes-done"), "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
         oll = os.path.join(home, "ollama", "bin", "ollama.exe")
         if not os.path.exists(oll):
             move_stage("downloading Ollama (newest)")
@@ -2031,6 +2036,122 @@ def pull_pending() -> None:
         pass
 
 
+
+# ── ComfyUI custom nodes on the new home (kit 1.9.2): fresh, newest versions, never copied old ones ──
+MANAGER_URL = "https://github.com/Comfy-Org/ComfyUI-Manager"
+COMFY_NODES = ("ComfyUI_windows_portable", "ComfyUI", "custom_nodes")
+
+
+def github_zip(url: str) -> str | None:
+    m = re.search(r"github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url.strip())
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/archive/HEAD.zip" if m else None
+
+
+def git_remote(path: str) -> str | None:
+    try:
+        with open(os.path.join(path, ".git", "config"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^\s*url\s*=\s*(\S+)", f.read(), re.M)
+    except OSError:
+        return None
+    return m.group(1) if m and github_zip(m.group(1)) else None
+
+
+def node_sources(src_root: str) -> list[tuple[str, str | None, str]]:
+    """(folder, GitHub URL or None, path) for each custom node installed on the drive."""
+    cn = os.path.join(src_root, *COMFY_NODES)
+    try:
+        names = sorted(os.listdir(cn))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        p = os.path.join(cn, name)
+        if os.path.isdir(p) and not name.startswith(("__", ".")) and not name.endswith(".disabled"):
+            out.append((name, git_remote(p), p))
+    return out
+
+
+def unzip_stripped(data: bytes, target: str) -> None:
+    """Unpack a GitHub archive without its top folder (repo-HEAD/) into target."""
+    import io
+    import zipfile
+    tmp = target + ".part"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            rel = info.filename.split("/", 1)[1] if "/" in info.filename else ""
+            if not rel or info.is_dir() or ".." in rel.split("/"):
+                continue
+            out = os.path.join(tmp, *rel.split("/"))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(z.read(info))
+    os.replace(tmp, target)
+
+
+def install_custom_nodes(src_root: str | None, dst_root: str, fetch=fetch_bytes, pip=True) -> list[str]:
+    """Fresh copy (newest, from GitHub) of each node the drive has, plus ComfyUI-Manager; nodes with no
+    GitHub source are copied as they are. Requirements go into ComfyUI's own Python. Skips ones there."""
+    dst = os.path.join(dst_root, *COMFY_NODES)
+    os.makedirs(dst, exist_ok=True)
+    items = node_sources(src_root) if src_root else []
+    if not any(n.lower() == "comfyui-manager" for n, _, _ in items):
+        items.append(("ComfyUI-Manager", MANAGER_URL, ""))
+    py = os.path.join(dst_root, "ComfyUI_windows_portable", "python_embeded", "python.exe")
+    done = []
+    for name, url, path in items:
+        target = os.path.join(dst, name)
+        if os.path.exists(target):
+            continue
+        try:
+            if url:
+                unzip_stripped(fetch(github_zip(url)), target)  # type: ignore[arg-type]
+            elif path:
+                shutil.copytree(path, target, ignore=shutil.ignore_patterns("__pycache__", ".git"))
+            else:
+                continue
+            req = os.path.join(target, "requirements.txt")
+            if pip and os.path.exists(req) and os.path.exists(py):
+                subprocess.run([py, "-s", "-m", "pip", "install", "-r", req], capture_output=True, timeout=1800,
+                               creationflags=0x08000000 if IS_WIN else 0)
+            done.append(name)
+        except Exception as e:  # noqa: BLE001
+            log(f"Custom node {name} didn't install: {e}")
+    if done:
+        log(f"ComfyUI custom nodes installed fresh: {', '.join(done)}")
+    return done
+
+
+def is_home_root(root: str = ROOT) -> bool:
+    return os.path.normcase(root).rstrip("\\/").endswith(os.path.normcase(os.path.join(*HOME_SUB)))
+
+
+def find_drive_root() -> str | None:
+    """The OG-BOT drive, if one is plugged in (its OFFLINE AI folder has ComfyUI's custom nodes)."""
+    for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
+        r = os.path.join(letter + ":" + os.sep, "OFFLINE AI")
+        if os.path.isdir(os.path.join(r, *COMFY_NODES)) and os.path.normcase(r) != os.path.normcase(ROOT):
+            return r
+    return None
+
+
+def nodes_loop() -> None:
+    """On the Pocket 4 home, once: bring the custom nodes over fresh, then restart ComfyUI to load them."""
+    marker = os.path.join(HERE, "logs", "nodes-done")
+    if not IS_WIN or not is_home_root() or os.path.exists(marker) or not comfy_installed():
+        return
+    time.sleep(90)
+    if install_custom_nodes(find_drive_root(), ROOT):
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and "
+                        f"$_.CommandLine.Contains('main.py') -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith('{ROOT.replace(chr(39), chr(39) * 2)}') }} | "
+                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                       capture_output=True, timeout=60, creationflags=0x08000000)  # the keeper starts it again
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write(str(int(time.time())))
+
+
 def main() -> None:
     global repair
     cfg = load_config()
@@ -2067,6 +2188,7 @@ def main() -> None:
     threading.Thread(target=apps_keeper_loop, daemon=True).start()
     threading.Thread(target=home_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
+    threading.Thread(target=nodes_loop, daemon=True).start()
     log(f"Studio link: http://127.0.0.1:{PORT}/og/status")
     server.serve_forever()
 

@@ -97,7 +97,9 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `get-comfy-models.bat <models dir>`). `switch_to_home` writes `%LOCALAPPDATA%\\OG-BOT\\home.txt`, the
   drive's `logs/home-moved`, the watcher vbs and desktop icon, then a detached PowerShell stops everything
   running from the drive and starts the watcher (home mode). Progress rides in `diag.move_home` of the
-  heartbeat (drive_endpoints). Opt out: `"move_home": false`. Setup option P runs the same with
+  heartbeat (drive_endpoints). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
+  with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs
+  requirements with ComfyUI's python; during the move, or on the home's start (`nodes_loop`, `logs/nodes-done`). Setup option P runs the same with
   `og-drive-server.py --move-home`; option D deletes home.txt.
 - Beast mode = the ultra tier (RTX 5080 docked): `set_power` (High performance / Balanced via
   powercfg), 32k context (never ComfyUI `--highvram`: on 16 GB it made renders stream the model over the dock cable); `dock_loop` restarts Ollama when the tier changes. Models switch on/off: `idle_loop` unloads Ollama/ComfyUI
