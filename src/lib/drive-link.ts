@@ -518,3 +518,18 @@ export function useDriveLink() {
   // Server snapshot is fixed, so hydration never sees an already-resolved drive state.
   return useSyncExternalStore(driveLink.subscribe, driveLink.get, () => INITIAL_LINK);
 }
+
+/**
+ * Opening a screen switches the models over before the first request (kit 1.8.9+):
+ * "image" unloads the chat model from the docked GPU, "chat" drops idle image models and
+ * loads the chat model. Older kits answer 404, which is fine: nothing changes.
+ */
+export function prepareEngine(kind: "image" | "chat"): void {
+  const l = link;
+  if ((l.mode !== "local" && l.mode !== "remote") || !l.base) return;
+  void fetch(`${l.base}/og/engine/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ for: kind }),
+  }).catch(() => {});
+}

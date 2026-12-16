@@ -129,6 +129,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 
 ## Done
 
+- 2026-12-16 · Models switch on and off (kit 1.8.9): the chat model and the image models unload after 15 min unused (`idle_unload_min` in og-drive.json, 0 = never) to free RAM/VRAM, and opening Image Studio or the Build chat switches the GPU over before the first request (`/og/engine/prepare`, `prepareEngine`).
+
 - 2026-12-16 · Slow images fixed (kit 1.8.8): ComfyUI no longer starts with `--highvram`. It pinned the text encoder on the 16 GB RTX 5080, so Z-Image/Flux couldn't fit and streamed over the dock cable every step.
 
 - 2026-12-14 · Beast mode look: once the drive server in use reports the RTX 5080 live (docked tier), the whole app switches to a molten gold + ember theme (`html[data-beast]`, `BeastMode.tsx`), plays a short *BEAST MODE · RTX 5080 docked · verified* intro and shows a *BEAST MODE · 5080 VERIFIED* badge; it switches back when undocked. Also: when only Ollama runs here (no kit), the top bar shows an amber *This PC · update kit* instead of three red dots.

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { prepareEngine, useDriveLink } from "@/lib/drive-link";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import {
   Send,
@@ -157,6 +158,9 @@ function EditCard({ msg, onUndo }: { msg: Msg; onUndo: () => void }) {
 
 export function Chat() {
   const ws = useWorkspace();
+  const driveBase = useDriveLink().base;
+  // Opening the Build chat loads the chat model (and drops idle image models) before you type.
+  useEffect(() => prepareEngine("chat"), [driveBase]);
   const m = useModels(); // re-render when the live model list / active model changes
   const activeTag = models.activeTag();
   // One conversation per project, saved in this browser.

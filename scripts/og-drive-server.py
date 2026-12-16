@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.8"
+VERSION = "1.8.9"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -636,7 +636,7 @@ def ollama_loaded() -> list[str]:
         return []
 
 
-def free_ollama_vram() -> list[str]:
+def free_ollama_vram(why: str = "the render") -> list[str]:
     """Unload Ollama's models from the GPU (they reload by themselves on the next chat)."""
     names = ollama_loaded()
     for name in names:
@@ -649,7 +649,7 @@ def free_ollama_vram() -> list[str]:
         except Exception:  # noqa: BLE001
             pass
     if names:
-        log(f"Freed the RTX 5080 for the render (unloaded {', '.join(names)})")
+        log(f"Unloaded {', '.join(names)} for {why}")
     return names
 
 
@@ -676,6 +676,60 @@ def free_comfy_vram() -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+# ── Models switch on and off: idle ones are unloaded to free RAM / VRAM ───────────
+IDLE_UNLOAD_MIN = 15  # og-drive.json "idle_unload_min" overrides; 0 = never
+last_use: dict = {"ollama": 0.0, "comfy": 0.0, "comfy_freed": True}
+
+
+def note_use(port: int) -> None:
+    if port == OLLAMA_PORT:
+        last_use["ollama"] = time.time()
+    elif port == COMFY_PORT:
+        last_use["comfy"], last_use["comfy_freed"] = time.time(), False
+
+
+def idle_due(now: float, last: float, minutes: float) -> bool:
+    """Has an engine sat unused long enough to unload it? Pure + tested."""
+    return minutes > 0 and now - last >= minutes * 60
+
+
+def idle_loop(cfg: dict) -> None:
+    """Every minute: unload the chat model and the image models once they've sat unused for a while.
+    They load again by themselves on the next chat or render."""
+    minutes = float(cfg.get("idle_unload_min", IDLE_UNLOAD_MIN) or 0)
+    while True:
+        time.sleep(60)
+        now = time.time()
+        try:
+            if idle_due(now, last_use["ollama"], minutes) and ollama_loaded():
+                free_ollama_vram(f"memory (unused for {int(minutes)} min)")
+            if (not last_use["comfy_freed"] and idle_due(now, last_use["comfy"], minutes)
+                    and free_comfy_vram()):
+                last_use["comfy_freed"] = True
+        except Exception as e:  # noqa: BLE001
+            log(f"Idle unload skipped: {e}")
+
+
+def prepare_engine(kind: str) -> dict:
+    """The studio opened a screen: switch the GPU/RAM over before the first request arrives.
+    image -> unload the chat model (docked); chat -> drop idle image models and load the chat model."""
+    if kind == "image":
+        note_use(COMFY_PORT)
+        if state["tier"] == "ultra":
+            free_ollama_vram("images")
+            state["gpu_owner"] = "comfy"
+        return {"ok": True, "for": "image"}
+    if kind == "chat":
+        note_use(OLLAMA_PORT)
+        if state["tier"] == "ultra" and free_comfy_vram():
+            last_use["comfy_freed"] = True
+            state["gpu_owner"] = "ollama"
+        if not ollama_loaded():
+            threading.Thread(target=warm_up, args=(10,), daemon=True).start()
+        return {"ok": True, "for": "chat"}
+    return {"ok": False, "error": "for must be image or chat"}
 
 
 def before_engine(port: int, method: str, target: str) -> None:
@@ -1134,6 +1188,10 @@ def make_handler(cfg: dict):
                 if self.allowed():
                     self.reply(200, check_kit_update())
                 return
+            if path == "/og/engine/prepare" and self.command == "POST":
+                if self.allowed():
+                    self.reply(200, prepare_engine(str(self.body_json().get("for", ""))))
+                return
             if path == "/og/status":
                 if self.command == "GET" and self.allowed():
                     self.reply(200, status_body())
@@ -1187,6 +1245,7 @@ def make_handler(cfg: dict):
                         return
                 except Exception:  # noqa: BLE001
                     pass
+            note_use(port)
             try:
                 before_engine(port, self.command, target)
             except Exception as e:  # noqa: BLE001
@@ -1717,6 +1776,7 @@ def main() -> None:
     threading.Thread(target=warm_up, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=idle_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
     threading.Thread(target=apps_keeper_loop, daemon=True).start()
