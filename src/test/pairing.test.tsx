@@ -87,6 +87,17 @@ describe("kit updates itself", () => {
     expect(calls).toContain("POST http://127.0.0.1:11500/og/update");
     expect(await screen.findByText(/Updating to 1.9.0/)).toBeInTheDocument();
   });
+
+  it("shows Updated, not Update now, when a machine already has the newest kit", async () => {
+    const { version } = (await import("../../scripts/kit-version.json")).default as { version: string };
+    const p: Peer = { id: "intel", base: "http://127.0.0.1:11500", remote: false, status: st({ version, kit: { auto_update: true, latest: version, checked_at: 1 } }) };
+    const unchecked: Peer = { id: "pocket", base: "https://p.trycloudflare.com", remote: true, status: st({ version, kit: { auto_update: true, latest: null, checked_at: null } }) };
+    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: p.base, status: p.status, message: "", peers: [p, unchecked] });
+    const { KitUpdates } = await import("@/components/studio/Machines");
+    render(<KitUpdates />);
+    expect(screen.getAllByText("✓ Updated")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Update now" })).not.toBeInTheDocument();
+  });
 });
 
 describe("OG BOT on your PCs", () => {

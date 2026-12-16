@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { Btn } from "./ui";
+import kitVersionJson from "../../../scripts/kit-version.json?raw";
 import {
   ago,
   MACHINE_LABEL,
@@ -166,6 +167,9 @@ export function PairThisComputer() {
   );
 }
 
+/** The newest kit published with this build of the site (scripts/kit-version.json). */
+const SITE_KIT = (JSON.parse(kitVersionJson) as { version: string }).version;
+
 const newer = (a: string, b: string) => {
   const pa = a.split(".").map(Number);
   const pb = b.split(".").map(Number);
@@ -207,8 +211,10 @@ export function KitUpdates() {
     <ul className="space-y-1.5" aria-label="Kit updates">
       {d.peers.map((p, i) => {
         const auto = Boolean(p.status.kit?.auto_update);
-        const latest = p.status.kit?.latest;
-        const behind = Boolean(latest && newer(latest, p.status.version));
+        // The newest kit anyone knows of: what the machine found on GitHub, or what this site shipped with.
+        const found = p.status.kit?.latest;
+        const latest = found && newer(found, SITE_KIT) ? found : SITE_KIT;
+        const behind = newer(latest, p.status.version);
         return (
           <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2 text-xs">
             <span className="text-foreground">
@@ -220,12 +226,13 @@ export function KitUpdates() {
                   ? "Run the 1-click setup on it one last time: after that it updates itself"
                   : behind
                     ? `Kit ${latest} found: updating itself`
-                    : "Updates itself")}
-              {auto && (
+                    : "")}
+              {auto && behind && (
                 <Btn variant="ghost" onClick={() => void update(i)}>
                   Update now
                 </Btn>
               )}
+              {auto && !behind && !msg[p.id] && <span className="text-emerald-400">✓ Updated</span>}
             </span>
           </li>
         );
