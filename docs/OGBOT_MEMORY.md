@@ -102,4 +102,5 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 - Pairing is per machine (`create_drive_key(p_machine)`, docs/sql/2026-12-16-drive-key-per-machine.sql). The old single key meant pairing one machine silently cancelled the other. "Pair this computer (1 click)" posts its key to the local drive server's `/og/pair` (local only).
 - Nothing relies on one machine: if the machine in use stops answering, Ollama calls retry on the other one (`failoverUrl`) and the studio re-picks. Images need the RTX 5080.
 - The drive kit updates itself (kit 1.8.0+, `check_kit_update`): raise `VERSION` and `scripts/kit-version.json` with any kit change.
+- Other apps: OG BOT's signal desk (OG-BOT repo, tools/signal-engine/gpu-seat.ts) uses the docked RTX 5080's Ollama (qwen2.5:14b, port 11434) when it answers fast, found on the home network or Tailscale; otherwise its own small model, then online AI. So while docked the kit's Ollama listens on the home network (`share_ai_on_network`, default on), and the kit never stops the signal engine's own Ollama (its `Local-AI` folder).
 

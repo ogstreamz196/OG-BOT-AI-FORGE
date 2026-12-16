@@ -15,7 +15,7 @@ REM so the drive's engines and the RTX 5080 take over. Nothing to do when this I
 set "LOCALKIT=%LOCALAPPDATA%\OG-BOT\OFFLINE AI"
 if /i not "%ROOT%"=="%LOCALKIT%" if exist "%LOCALKIT%\OG-BOT\launch-hub.bat" (
   echo Drive found: switching this computer's own AI mode off, the drive takes over ...
-  powershell -NoProfile -Command "$r='%ROOT%'; $l='%LOCALKIT%'; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.CommandLine -and $_.CommandLine.Contains($l)) -or ($_.Name -like 'ollama*' -and $_.ExecutablePath -and -not $_.ExecutablePath.StartsWith($r))) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+  powershell -NoProfile -Command "$r='%ROOT%'; $l='%LOCALKIT%'; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.CommandLine -and $_.CommandLine.Contains($l)) -or ($_.Name -like 'ollama*' -and $_.ExecutablePath -and -not $_.ExecutablePath.StartsWith($r) -and -not $_.ExecutablePath.Contains('Local-AI'))) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
   timeout /t 3 /nobreak >nul
 )
 set APP=https://offline.ogbot.co.uk

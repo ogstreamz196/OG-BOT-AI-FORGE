@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -470,6 +470,41 @@ def live_stats() -> dict:
 CUDA_ONLY = {"CUDA_VISIBLE_DEVICES": "0", "HIP_VISIBLE_DEVICES": "-1", "GGML_VK_VISIBLE_DEVICES": "-1"}
 
 
+def shares_ai() -> bool:
+    return load_config().get("share_ai_on_network", True) is not False
+
+
+def home_ip() -> str | None:
+    """This computer's address on the home network (nothing is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            u.connect(("192.0.2.1", 9))
+            ip = u.getsockname()[0]
+        return ip if re.fullmatch(r"(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+", ip) else None
+    except OSError:
+        return None
+
+
+def ollama_shared() -> bool:
+    """Is Ollama reachable from the home network (not just this computer)?"""
+    ip = home_ip()
+    if not ip:
+        return True  # no home network: nothing to share with
+    try:
+        with socket.create_connection((ip, OLLAMA_PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def share_ai_if_docked(tier: str) -> None:
+    """Docked but Ollama only listens to this computer (started by the launcher): restart it shared."""
+    if tier == "ultra" and shares_ai() and port_open(OLLAMA_PORT) and not ollama_shared():
+        log("Sharing the RTX 5080's AI on the home network (OG BOT's signal desk uses it when it's free)")
+        restart_ollama(tier)
+        start_engines(tier)
+
+
 def ollama_env(tier: str) -> dict:
     """Ollama settings per tier. Ultra: big context, quantised KV cache, one 14B model at a time."""
     env = {
@@ -479,6 +514,10 @@ def ollama_env(tier: str) -> dict:
         "OLLAMA_NUM_PARALLEL": "1",
         "OLLAMA_MAX_LOADED_MODELS": "1",
     }
+    if tier == "ultra" and shares_ai():
+        # Docked: other apps on the home network (OG BOT's signal desk finds it there or over
+        # Tailscale) can use the RTX 5080 too. Off with "share_ai_on_network": false.
+        env["OLLAMA_HOST"] = f"0.0.0.0:{OLLAMA_PORT}"
     if tier == "ultra":
         # Beast mode: 32k context (14B q4 ~9 GB + q8 KV ~3 GB fits the 16 GB RTX 5080), weights pinned.
         env.update({"OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0", "OLLAMA_CONTEXT_LENGTH": "32768",
@@ -524,10 +563,14 @@ def set_power(tier: str) -> None:
 
 
 def restart_ollama(tier: str) -> None:
-    """The dock changed: restart Ollama so its new settings (beast mode or portable) apply."""
+    """The dock changed: restart Ollama so its new settings (beast mode or portable) apply.
+    Only the kit's Ollama: the OG SIGNAL ENGINE's own one (its Local-AI folder) is left running."""
     if IS_WIN:
-        subprocess.run(["taskkill", "/im", "ollama.exe", "/f"], capture_output=True, timeout=15,
-                       creationflags=0x08000000)
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process -Filter \"Name like 'ollama%'\" | Where-Object { "
+                        "-not ($_.ExecutablePath -and $_.ExecutablePath.Contains('Local-AI')) } | "
+                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                       capture_output=True, timeout=30, creationflags=0x08000000)
     for _ in range(20):
         if not port_open(OLLAMA_PORT):
             break
@@ -1127,6 +1170,7 @@ def main() -> None:
     state["tier"] = state["hardware"]["tier"]
     set_power(state["tier"])
     start_engines(state["tier"])
+    share_ai_if_docked(state["tier"])
     threading.Thread(target=warm_up, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()

@@ -22,7 +22,7 @@ class T(unittest.TestCase):
     def test_tier_settings(self):
         u, h = ogds.ollama_env("ultra"), ogds.ollama_env("handheld")
         self.assertEqual(u["OLLAMA_CONTEXT_LENGTH"], "32768"); self.assertEqual(u["OLLAMA_FLASH_ATTENTION"], "1")
-        self.assertEqual(u["OLLAMA_MAX_LOADED_MODELS"], "1"); self.assertEqual(u["OLLAMA_HOST"], "127.0.0.1:11434")
+        self.assertEqual(u["OLLAMA_MAX_LOADED_MODELS"], "1"); self.assertEqual(h["OLLAMA_HOST"], "127.0.0.1:11434")  # docked: shared, see ShareWithOtherAppsTests
         self.assertEqual(u["OLLAMA_KEEP_ALIVE"], "24h"); self.assertEqual(u["OLLAMA_ORIGINS"], "*")
         self.assertEqual((u["CUDA_VISIBLE_DEVICES"], u["HIP_VISIBLE_DEVICES"], u["GGML_VK_VISIBLE_DEVICES"]), ("0", "-1", "-1"))
         self.assertNotIn("HIP_VISIBLE_DEVICES", h)  # portable mode keeps the Radeon 890M available
@@ -338,6 +338,26 @@ class SelfRepairEndToEnd(unittest.TestCase):
             seed_sha = next(c["sha"] for c in h["commits"] if c["subject"] == "seed")
             self.assertEqual(r.revert(seed_sha), "reverted and pushed")
             self.assertEqual(r.revert("deadbeef"), "nothing to undo")
+
+
+class ShareWithOtherAppsTests(unittest.TestCase):
+    def test_docked_ollama_is_shared_on_the_home_network_only_when_docked(self):
+        old = ogds.load_config
+        try:
+            ogds.load_config = lambda: dict(ogds.DEFAULT_CONFIG)
+            self.assertEqual(ogds.ollama_env("ultra")["OLLAMA_HOST"], "0.0.0.0:11434")
+            self.assertEqual(ogds.ollama_env("handheld")["OLLAMA_HOST"], "127.0.0.1:11434")
+            ogds.load_config = lambda: {**ogds.DEFAULT_CONFIG, "share_ai_on_network": False}
+            self.assertEqual(ogds.ollama_env("ultra")["OLLAMA_HOST"], "127.0.0.1:11434")
+        finally:
+            ogds.load_config = old
+
+    def test_signal_engines_own_ollama_is_never_stopped(self):
+        src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
+        self.assertNotIn('"taskkill", "/im", "ollama.exe"', src)
+        self.assertIn("Local-AI", src)
+        bat = open(os.path.join(os.path.dirname(__file__), "launch-hub.bat"), encoding="utf-8").read()
+        self.assertIn("Contains('Local-AI')", bat)
 
 
 class KitSelfUpdateTests(unittest.TestCase):
