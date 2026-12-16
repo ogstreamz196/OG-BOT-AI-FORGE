@@ -1,3 +1,4 @@
+import os
 """Self-test for og-drive-server.py:  python test_og_drive_server.py"""
 import importlib.util, os, shutil, unittest
 
@@ -15,6 +16,10 @@ class T(unittest.TestCase):
     def test_no_egpu_means_handheld(self):
         self.assertEqual(ogds.choose_tier([]), "handheld")
         self.assertEqual(ogds.choose_tier(ogds.parse_nvidia_smi("NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 560\n")), "handheld")
+
+    def test_comfy_never_pins_every_model(self):
+        src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
+        self.assertNotIn('"--highvram"', src)
 
     def test_beast_mode_power_plans(self):
         self.assertEqual(ogds.POWER_PLANS, {"ultra": "SCHEME_MIN", "handheld": "SCHEME_BALANCED"})

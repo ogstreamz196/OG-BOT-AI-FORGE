@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.7"
+VERSION = "1.8.8"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -597,7 +597,10 @@ def start_engines(tier: str) -> None:
         log("Portable mode: ComfyUI (heavy video/image rendering) waits for the RTX 5080 dock")
         return
     # Beast mode: keep the models in the RTX 5080's VRAM between renders.
-    args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*", "--highvram"]
+    # No --highvram: it pins every model on the card, and Z-Image (12 GB) or Flux plus its text encoder
+    # (8 GB) don't both fit in 16 GB, so the model streamed over the dock cable every step (very slow).
+    # ComfyUI's default moves the encoder off the card once the prompt is read.
+    args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*"]
     portable = os.path.join(ROOT, "ComfyUI_windows_portable")
     if os.path.exists(os.path.join(portable, "python_embeded", "python.exe")):
         spawn([os.path.join(portable, "python_embeded", "python.exe"), "-s", os.path.join("ComfyUI", "main.py"),
