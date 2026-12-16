@@ -33,13 +33,19 @@ if not exist "%~dp0og-drive-server.py" goto no_server
 curl.exe -s -o nul http://127.0.0.1:11500/og/status >nul 2>nul
 if %errorlevel%==0 (
   echo Drive server already running.
-) else (
-  echo Starting the OG-BOT drive server: scanning hardware, starting engines ...
-  start "OG-BOT drive server" /min "%PY%" "%~dp0og-drive-server.py"
+  goto server_done
 )
+REM Not answering: stop any drive server that hung (it holds no port, it's just stuck), then start fresh.
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -and $_.CommandLine.Contains('og-drive-server.py') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+echo Starting the OG-BOT drive server: scanning hardware, starting engines ...
+start "OG-BOT drive server" /min "%PY%" "%~dp0og-drive-server.py"
+:server_done
+REM "server": the drive watcher found the drive server down; the server starts the engines itself.
+if /i "%~1"=="server" exit /b 0
 goto open_app
 :no_server
 echo [info] No Python on the drive: starting the engines directly (no remote access).
+if /i "%~1"=="server" exit /b 0
 
 REM --- 1. Ollama ----------------------------------------------
 set OLLAMA_HOST=127.0.0.1:11434

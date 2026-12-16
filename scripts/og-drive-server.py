@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1244,6 +1244,8 @@ def check_kit_update(fetch=fetch_bytes, restart=True) -> dict:
             with open(path + ".new", "wb") as f:
                 f.write(data)
             os.replace(path + ".new", path)
+        if "drive-watcher.ps1" in files:
+            refresh_watcher(files["drive-watcher.ps1"])
         log(f"Kit updated {VERSION} -> {latest}: restarting the drive server (engines keep running)")
         if restart:
             threading.Timer(2, restart_self).start()
@@ -1253,21 +1255,75 @@ def check_kit_update(fetch=fetch_bytes, restart=True) -> dict:
         return {"ok": False, "error": str(e)}
 
 
-def restart_self() -> None:
-    """Start the new drive server and step aside (frees the port first; the tunnel restarts too)."""
-    t = _running.get("tunnel")
-    if t and t.poll() is None:
-        t.terminate()
-    s = _running.get("server")
-    if s:
-        s.shutdown()
-        s.server_close()
-    me = os.path.join(HERE, "og-drive-server.py")
+def refresh_watcher(data: bytes, dest_dir: str | None = None) -> bool:
+    """The autostart watcher runs from a copy in %LOCALAPPDATA%\\OG-BOT: update that copy and swap
+    the running watcher for it, so watcher changes need no setup either. True when it changed."""
+    dest_dir = dest_dir or os.path.join(os.environ.get("LOCALAPPDATA", ""), "OG-BOT")
+    dest = os.path.join(dest_dir, "drive-watcher.ps1")
+    try:
+        if not os.path.exists(dest):
+            return False  # autostart isn't installed on this computer
+        with open(dest, "rb") as f:
+            if f.read() == data:
+                return False
+        with open(dest + ".new", "wb") as f:
+            f.write(data)
+        os.replace(dest + ".new", dest)
+    except OSError as e:
+        log(f"Couldn't update the drive watcher: {e}")
+        return False
     if IS_WIN:
-        subprocess.Popen(["cmd", "/c", "start", "OG-BOT drive server", "/min", sys.executable, me], cwd=HERE)
-    else:
-        subprocess.Popen([sys.executable, me], cwd=HERE)
-    os._exit(0)
+        vbs = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs",
+                           "Startup", "og-bot-drive-watcher.vbs")
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'powershell*' -and "
+                        "$_.CommandLine -and $_.CommandLine.Contains('drive-watcher.ps1') } | "
+                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                       capture_output=True, timeout=30, creationflags=0x08000000)
+        if os.path.exists(vbs):
+            subprocess.Popen(["wscript.exe", vbs], creationflags=0x08000000)
+    log("Drive watcher updated")
+    return True
+
+
+def restart_self() -> None:
+    """Start the new drive server and step aside. Never waits for open connections: kit 1.8.1/1.8.2
+    waited for the studio window's keep-alive connections to end, which never happens, so the
+    machine went offline after updating. The new server retries the port until this one is gone."""
+    try:
+        t = _running.get("tunnel")
+        if t and t.poll() is None:
+            t.terminate()
+        s = _running.get("server")
+        if s:
+            try:
+                s.socket.close()  # free the port now; open connections die with this process
+            except OSError:
+                pass
+    finally:
+        me = os.path.join(HERE, "og-drive-server.py")
+        try:
+            if IS_WIN:
+                subprocess.Popen(["cmd", "/c", "start", "OG-BOT drive server", "/min", sys.executable, me], cwd=HERE)
+            else:
+                subprocess.Popen([sys.executable, me], cwd=HERE)
+        finally:
+            os._exit(0)
+
+
+def bind_server(handler, tries: int = 30, wait_s: float = 1.0):
+    """The drive server's port, retried while an old copy (just updated) is still stepping aside."""
+    for i in range(tries):
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", PORT), handler)
+            server.daemon_threads = True  # open connections never hold up a restart
+            server.block_on_close = False
+            return server
+        except OSError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
+    return None
 
 
 def online_loop(cfg: dict) -> None:
@@ -1343,7 +1399,7 @@ def main() -> None:
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(cfg))
+        server = bind_server(make_handler(cfg))
     except OSError:
         log(f"Port {PORT} busy: the drive server is probably already running")
         return

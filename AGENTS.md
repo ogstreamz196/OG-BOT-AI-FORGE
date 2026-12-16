@@ -97,7 +97,12 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   backed up, restarted; engines keep running). So whenever you change any kit file, raise
   `VERSION` in `og-drive-server.py` and update `scripts/kit-version.json`
   (`src/test/kit-version.test.ts` fails until you do). The owner should never have to run the
-  setup again.
+  setup again. `restart_self` must never wait for open
+  connections (kit 1.8.1/1.8.2 hung there and took both machines offline): it closes the port and
+  exits, and the new server retries the port (`bind_server`, daemon threads). Safety net (kit 1.8.3):
+  the drive watcher checks the drive server every minute and, after two misses, runs
+  `launch-hub.bat server` (stops a hung server, starts a fresh one, no window). A kit update also
+  refreshes and restarts the installed watcher (`refresh_watcher`).
 - The 16 GB RTX 5080 holds one big job at a time (kit 1.8.2): before a render the drive server
   unloads Ollama's models (`gpu_handoff` / `free_ollama_vram`), and the next chat asks an idle ComfyUI
   to drop its models (`/free`). `comfy_keeper_loop` restarts ComfyUI when it stops (3 tries per

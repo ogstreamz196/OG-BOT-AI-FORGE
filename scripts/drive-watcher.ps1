@@ -5,6 +5,8 @@
 # Unplug and plug in again to relaunch. Nothing here uses the internet.
 # Undocking (the drive goes away) switches back by itself: the drive's leftover processes stop and,
 # if this computer has its own OG-BOT install (1-click setup, option T), its AI mode starts.
+# Every minute it also checks the drive server answers. Down two checks in a row (crashed or hung),
+# it starts it again (launch-hub.bat server: no window opens).
 
 $ErrorActionPreference = 'SilentlyContinue'
 $relative = 'OFFLINE AI\OG-BOT\launch-hub.bat'
@@ -16,6 +18,8 @@ $mutex = New-Object System.Threading.Mutex($true, 'Local\OG-BOT-Drive-Watcher', 
 if (-not $created) { exit }
 
 $seen = @{}
+$lastCheck = Get-Date
+$misses = 0
 while ($true) {
   $present = @{}
   foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
@@ -44,5 +48,19 @@ while ($true) {
     }
   }
   $seen = $present
+  if (((Get-Date) - $lastCheck).TotalSeconds -ge 60) {
+    $lastCheck = Get-Date
+    $active = @($present.Keys | ForEach-Object { Join-Path $_ $relative })
+    if ($active.Count -eq 0 -and (Test-Path -LiteralPath $localLauncher)) { $active = @($localLauncher) }
+    if ($active.Count -gt 0) {
+      $up = $false
+      try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:11500/og/status'; $up = $true } catch { }
+      if ($up) { $misses = 0 } else { $misses++ }
+      if ($misses -ge 2) {
+        $misses = 0
+        Start-Process -FilePath $active[0] -ArgumentList 'server' -WorkingDirectory (Split-Path $active[0]) -WindowStyle Minimized
+      }
+    }
+  }
   Start-Sleep -Seconds 5
 }

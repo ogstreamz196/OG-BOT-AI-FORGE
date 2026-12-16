@@ -21,7 +21,9 @@ copy /y "%~dp0drive-watcher.ps1" "%DEST%\drive-watcher.ps1" >nul
 REM A .vbs runs PowerShell with no visible window.
 > "%VBS%" echo CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""%DEST%\drive-watcher.ps1""", 0, False
 
-REM Start it now as well (it ignores itself if already running).
+REM Swap out an older watcher that's still running, then start this one now.
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'powershell*' -and $_.CommandLine -and $_.CommandLine.Contains('drive-watcher.ps1') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+timeout /t 1 /nobreak >nul
 wscript.exe "%VBS%"
 
 echo.

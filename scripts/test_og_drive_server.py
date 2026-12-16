@@ -482,5 +482,58 @@ class ComfyKeeperTests(unittest.TestCase):
         self.assertEqual(ogds.comfy_last_error(os.path.join(os.path.dirname(__file__), "no-such.log")), "")
 
 
+class RestartNeverHangsTests(unittest.TestCase):
+    """Kit 1.8.1/1.8.2 hung after updating: server_close() waited for the studio's keep-alive connection."""
+
+    def test_new_server_takes_the_port_while_a_connection_is_open(self):
+        import http.client, socket, threading
+        from http.server import BaseHTTPRequestHandler
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+
+            def log_message(self, *a):
+                pass
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+        old_port = ogds.PORT
+        ogds.PORT = port
+        try:
+            old = ogds.bind_server(H)
+            self.assertTrue(old.daemon_threads)
+            threading.Thread(target=old.serve_forever, daemon=True).start()
+            keep = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            keep.request("GET", "/"); keep.getresponse().read()  # the studio's open keep-alive connection
+            old.shutdown(); old.socket.close()  # what restart_self does now: no waiting
+            new = ogds.bind_server(H, tries=10, wait_s=0.2)
+            threading.Thread(target=new.serve_forever, daemon=True).start()
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/"); self.assertEqual(c.getresponse().status, 200)
+            new.shutdown(); new.server_close()  # returns at once even with the old connection open
+            keep.close(); c.close()
+        finally:
+            ogds.PORT = old_port
+
+
+class WatcherRefreshTests(unittest.TestCase):
+    def test_updates_the_installed_watcher_only_when_it_changed(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        try:
+            self.assertFalse(ogds.refresh_watcher(b"new", d))  # autostart not installed: leave it
+            with open(os.path.join(d, "drive-watcher.ps1"), "wb") as f:
+                f.write(b"old")
+            self.assertTrue(ogds.refresh_watcher(b"new", d))
+            with open(os.path.join(d, "drive-watcher.ps1"), "rb") as f:
+                self.assertEqual(f.read(), b"new")
+            self.assertFalse(ogds.refresh_watcher(b"new", d))  # same: nothing to do
+        finally:
+            shutil.rmtree(d)
+
+
 if __name__ == "__main__":
     unittest.main()
