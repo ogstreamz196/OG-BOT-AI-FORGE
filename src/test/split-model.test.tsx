@@ -67,3 +67,34 @@ describe("split panel", () => {
     expect(screen.getByText(/Turn on the Intel PC too/)).toBeInTheDocument();
   });
 });
+
+describe("1-click pair in Setup", () => {
+  const status = (o: Partial<DriveStatus>) => st({ ...o });
+  it("detects this computer and pairs it with one click", async () => {
+    const here: Peer = { id: "intel", base: "http://127.0.0.1:11500", remote: false, status: status({ registered: false, remote_note: "key_rejected", hardware: { gpu: null, vram_gb: 0, rtx5080: false, tier: "handheld", ram_gb: 32 } as DriveStatus["hardware"] }) };
+    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: here.base, status: here.status, message: "", peers: [here] });
+    vi.spyOn(driveLink, "pair").mockResolvedValue({ ok: true, key: "f".repeat(64) });
+    const calls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (u, init) => {
+      calls.push(`${init?.method ?? "GET"} ${String(u)}`);
+      return new Response("{}");
+    });
+    const { OneClickPair } = await import("@/components/studio/SetupGuide");
+    render(<OneClickPair />);
+    expect(screen.getByText("Intel PC")).toBeInTheDocument();
+    expect(screen.getByText(/replaced/)).toBeInTheDocument();
+    await act(async () => {
+      screen.getByRole("button", { name: /Pair Intel PC \(1 click\)/ }).click();
+    });
+    expect(driveLink.pair).toHaveBeenCalledWith("intel");
+    expect(calls).toContain("POST http://127.0.0.1:11500/og/pair");
+    expect(await screen.findByText(/Intel PC paired/)).toBeInTheDocument();
+  });
+  it("old kit: asks to update first", async () => {
+    const here: Peer = { id: "pocket", base: "http://127.0.0.1:11500", remote: false, status: status({ registered: false }) };
+    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: here.base, status: here.status, message: "", peers: [here] });
+    const { OneClickPair } = await import("@/components/studio/SetupGuide");
+    render(<OneClickPair />);
+    expect(screen.getByText(/too old for 1-click pairing/)).toBeInTheDocument();
+  });
+});

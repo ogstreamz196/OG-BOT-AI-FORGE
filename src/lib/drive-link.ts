@@ -464,9 +464,11 @@ export function visibilityProblem(s: DriveStatus | null | undefined): string | n
 }
 
 /** One click: give THIS computer its own pairing key and hand it to its drive server. */
-export async function pairThisComputer(machine: MachineId): Promise<{ ok: boolean; message: string }> {
+export async function pairThisComputer(
+  machine: MachineId,
+): Promise<{ ok: boolean; message: string; needsGoogle?: boolean }> {
   const r = await driveLink.pair(machine);
-  if (!r.ok) return { ok: false, message: r.message };
+  if (!r.ok) return { ok: false, message: r.message, ...(r.needsGoogle ? { needsGoogle: true } : {}) };
   try {
     const res = await origFetch()(`${LOCAL_DRIVE}/og/pair`, {
       method: "POST",
@@ -477,7 +479,8 @@ export async function pairThisComputer(machine: MachineId): Promise<{ ok: boolea
   } catch {
     return { ok: false, message: "This computer's kit is too old to pair in one click: run the 1-click setup, then press this again." };
   }
-  setTimeout(() => void resolveDrive(), 4000);
+  // Re-check until the other machines can see it (the drive registers within a few seconds).
+  for (const ms of [3000, 8000, 15000, 30000]) setTimeout(() => void resolveDrive(), ms);
   return { ok: true, message: `${MACHINE_LABEL[machine]} paired. Your other machines see it within a minute.` };
 }
 

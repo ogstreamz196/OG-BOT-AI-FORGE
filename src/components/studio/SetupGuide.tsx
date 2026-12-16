@@ -24,7 +24,15 @@ import { useEngineStatus } from "@/lib/engine-status";
 import { useModels } from "@/lib/models";
 import { sameTag } from "@/lib/model-manager";
 import { cn } from "@/lib/utils";
-import { driveLink, machineOf, useDriveLink } from "@/lib/drive-link";
+import {
+  driveLink,
+  MACHINE_LABEL,
+  machineOf,
+  pairThisComputer,
+  resolveDrive,
+  useDriveLink,
+  visibilityProblem,
+} from "@/lib/drive-link";
 import { devAuth } from "@/lib/dev-auth";
 import { saveText } from "@/lib/drive-setup";
 import { DriveSetupButton } from "./DriveSetupButton";
@@ -189,6 +197,93 @@ function RecList({ recs }: { recs: Rec[] }) {
   );
 }
 
+/** Detects the computer this page is open on and pairs it with one click (kit 1.7.0+). */
+export function OneClickPair() {
+  const d = useDriveLink();
+  const here = d.peers?.find((p) => !p.remote);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [needsGoogle, setNeedsGoogle] = useState(false);
+  const hw = here?.status.hardware;
+  const canOneClick = Boolean(here && here.status.remote_note !== undefined);
+  const paired = Boolean(here?.status.registered);
+  const pair = async () => {
+    if (!here) return;
+    setBusy(true);
+    setMsg("Pairing…");
+    const r = await pairThisComputer(here.id);
+    setNeedsGoogle(Boolean(r.needsGoogle));
+    setMsg(r.message);
+    setBusy(false);
+  };
+  return (
+    <div
+      className={cn(
+        "mb-4 rounded-xl border p-4",
+        paired ? "border-success/50 bg-success/10" : "border-primary/50 bg-primary/10",
+      )}
+      aria-label="1-click pair"
+    >
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-sm font-semibold text-foreground">1-click pair this computer</span>
+        {paired && <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />}
+      </div>
+      {d.mode === "checking" ? (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Looking for OG BOT on this computer…
+        </p>
+      ) : !here ? (
+        <div className="space-y-2 text-xs text-muted-foreground">
+          <p>
+            OG BOT isn&apos;t running on this computer, so there&apos;s nothing to pair here. Plug in the drive (or
+            run the 1-click setup), then press Detect. On a phone, open this page on each computer instead.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Btn variant="ghost" onClick={() => void resolveDrive()}>
+              Detect again
+            </Btn>
+            <DriveSetupButton />
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2 text-xs">
+          <p className="text-foreground">
+            Detected: <b>{MACHINE_LABEL[here.id]}</b>
+            <span className="text-muted-foreground">
+              {" "}
+              · {hw?.rtx5080 ? `${hw.gpu ?? "RTX 5080"} docked · ` : ""}
+              {hw?.ram_gb ? `${hw.ram_gb} GB RAM · ` : ""}kit {here.status.version}
+            </span>
+          </p>
+          {paired ? (
+            <p className="text-success">Paired. Your other machines and your phone can see it.</p>
+          ) : (
+            <p className="text-muted-foreground">{visibilityProblem(here.status) ?? "Not paired yet."}</p>
+          )}
+          {canOneClick ? (
+            <div className="flex flex-wrap gap-2">
+              <Btn variant={paired ? "ghost" : "primary"} disabled={busy} onClick={() => void pair()}>
+                {busy ? "Pairing…" : paired ? "Pair again" : `Pair ${MACHINE_LABEL[here.id]} (1 click)`}
+              </Btn>
+              {needsGoogle && (
+                <Btn variant="blue" onClick={() => void devAuth.signIn().then((r) => setMsg(r.message))}>
+                  Sign in with Google
+                </Btn>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-warning">This computer&apos;s kit is too old for 1-click pairing. Update it first:</p>
+              <DriveSetupButton />
+            </div>
+          )}
+          {msg && <p className="font-mono text-[11px] text-muted-foreground">{msg}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Remote access: pair the drive once so it can tell the studio where it is when online. */
 function PairDrive() {
   const d = useDriveLink();
@@ -223,9 +318,13 @@ function PairDrive() {
   };
   return (
     <Panel
-      title="Step 2 · Remote access: use the drive from anywhere"
+      title="Step 2 · Pair this computer (1 click)"
       right={<span className="font-mono text-[10px] text-muted-foreground">{d.message}</span>}
     >
+      <OneClickPair />
+      <details className="text-xs">
+        <summary className="cursor-pointer text-muted-foreground">Manual pairing (older kits, or adding a self-repair key)</summary>
+        <div className="mt-2">
       <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
         <li>
           The AI runs on the drive. This website is only the controls, so it works on any phone or
@@ -262,6 +361,8 @@ function PairDrive() {
         </Btn>
       )}
       {msg && <p className="mt-2 font-mono text-[11px] text-muted-foreground">{msg}</p>}
+        </div>
+      </details>
     </Panel>
   );
 }
