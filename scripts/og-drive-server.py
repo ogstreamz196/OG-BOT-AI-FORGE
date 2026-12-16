@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.4"
+VERSION = "1.8.5"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1100,7 +1100,12 @@ def register(cfg: dict) -> None:
         if not cfg.get("drive_key"):
             log("Not paired yet: Setup Guide -> Drive kit -> Pair this drive (remote access stays off)")
         return
-    body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"], "p_hardware": state["hardware"],
+    # A small health report rides along (read by a Claude with database access when a machine is unreachable).
+    diag = {"kit": VERSION, "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
+            "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
+            "at": int(time.time())}
+    body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"],
+                       "p_hardware": {**state["hardware"], "diag": diag},
                        "p_machine": state["hardware"].get("machine") or "primary"}).encode()
     req = urllib.request.Request(f"{cfg['supabase_url']}/rest/v1/rpc/register_drive", data=body, method="POST",
                                  headers={"apikey": cfg["supabase_key"], "Content-Type": "application/json"})
@@ -1149,17 +1154,28 @@ def run_tunnel(cfg: dict) -> subprocess.Popen | None:
     if not exe:
         log("cloudflared not available: remote access off (local use still works)")
         return None
+    if IS_WIN:
+        # Tunnels left behind by earlier copies (killed or updated) all point here: only ours stays.
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'cloudflared*' -and "
+                        f"$_.CommandLine -and $_.CommandLine.Contains('127.0.0.1:{PORT}') }} | "
+                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                       capture_output=True, timeout=30, creationflags=0x08000000)
     p = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{PORT}"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          creationflags=0x08000000 if IS_WIN else 0)
+    state["tunnel_log"] = []
 
     def reader():
         for line in p.stdout:  # type: ignore[union-attr]
+            state["tunnel_log"] = (state["tunnel_log"] + [line.strip()[:240]])[-30:]
             m = TUNNEL_URL.search(line)
             if m and m.group(0) != state["public_url"]:
                 state["public_url"] = m.group(0)
+                state["tunnel_since"] = time.time()
                 log(f"Tunnel up: {state['public_url']}")
                 register(cfg)
+        state["tunnel_log"] = (state["tunnel_log"] + [f"cloudflared exited ({p.poll()})"])[-30:]
     threading.Thread(target=reader, daemon=True).start()
     return p
 
@@ -1202,6 +1218,22 @@ KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "launch-hub.bat", "start
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
+TUNNEL_GRACE_S = 60  # a new quick tunnel can take a minute to answer
+TUNNEL_BACKOFF_S = [120, 300, 600, 1200]
+
+
+def tunnel_alive(url: str, opener=None) -> bool:
+    """Ask this machine's own public address for its status from the internet side. A 401 (sign in
+    first) means the tunnel reaches this server; a DNS failure, 530 or 502 means it doesn't. Pure-ish + tested."""
+    opener = opener or urllib.request.urlopen
+    try:
+        with opener(urllib.request.Request(f"{url}/og/status", headers={"User-Agent": "og-drive-selfcheck"}),
+                    timeout=15) as r:
+            return r.status < 500
+    except urllib.error.HTTPError as e:
+        return e.code in (401, 403)
+    except Exception:  # noqa: BLE001
+        return False
 _running: dict = {"tunnel": None, "server": None}
 
 
@@ -1334,6 +1366,9 @@ def online_loop(cfg: dict) -> None:
     updated = False
     next_kit_check = time.time() + 60
     next_beat = time.time() + HEARTBEAT_S
+    next_probe = 0.0
+    next_tunnel_restart = 0.0
+    probe_misses = 0
     while True:
         up = internet(cfg)
         if up != state["online"]:
@@ -1354,6 +1389,25 @@ def online_loop(cfg: dict) -> None:
         if up and state["public_url"] and time.time() >= next_beat:
             next_beat = time.time() + HEARTBEAT_S
             threading.Thread(target=register, args=(cfg,), daemon=True).start()
+        # Self-check: is this machine's internet address really reachable? Two misses in a row and
+        # the tunnel is replaced (with a growing wait, so Cloudflare isn't flooded with new tunnels).
+        if up and tunnel and tunnel.poll() is None and state["public_url"] and time.time() >= next_probe \
+                and time.time() - state.get("tunnel_since", 0) > TUNNEL_GRACE_S:
+            next_probe = time.time() + 120
+            ok = tunnel_alive(state["public_url"])
+            if ok != state.get("tunnel_ok"):
+                log("Internet address works" if ok else f"Internet address not reachable: {state['public_url']}")
+            state["tunnel_ok"] = ok
+            probe_misses = 0 if ok else probe_misses + 1
+            if probe_misses >= 2 and time.time() >= next_tunnel_restart:
+                n = state.get("tunnel_restarts", 0) + 1
+                state["tunnel_restarts"] = n
+                next_tunnel_restart = time.time() + TUNNEL_BACKOFF_S[min(n, len(TUNNEL_BACKOFF_S)) - 1]
+                probe_misses = 0
+                log("Starting a new internet address (the old one stopped working). "
+                    + " | ".join([ln for ln in state.get("tunnel_log", []) if "ERR" in ln][-2:]))
+                register(cfg)  # saves the health report before the restart
+                tunnel.terminate()  # the loop starts a fresh tunnel on its next pass
         time.sleep(30)
 
 

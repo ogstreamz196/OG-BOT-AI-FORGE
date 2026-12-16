@@ -542,6 +542,22 @@ class SecondCopyQuitsFirstTests(unittest.TestCase):
         self.assertEqual(ogds.HEARTBEAT_S, 300)
 
 
+class TunnelSelfCheckTests(unittest.TestCase):
+    """Each machine checks its own internet address from outside and replaces a dead tunnel."""
+
+    def test_alive_or_dead(self):
+        import urllib.error
+        def raising(err):
+            def opener(*a, **k):
+                raise err
+            return opener
+        u = "https://x.trycloudflare.com"
+        self.assertTrue(ogds.tunnel_alive(u, raising(urllib.error.HTTPError(u, 401, "sign in", {}, None))))
+        self.assertFalse(ogds.tunnel_alive(u, raising(urllib.error.HTTPError(u, 530, "origin gone", {}, None))))
+        self.assertFalse(ogds.tunnel_alive(u, raising(urllib.error.URLError("getaddrinfo failed"))))
+        self.assertEqual(ogds.TUNNEL_BACKOFF_S[0], 120)  # never floods Cloudflare with new tunnels
+
+
 class WatcherRefreshTests(unittest.TestCase):
     def test_updates_the_installed_watcher_only_when_it_changed(self):
         import tempfile

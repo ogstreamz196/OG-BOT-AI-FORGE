@@ -97,6 +97,7 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 
 ## Sharing the work across machines
 - While the RTX 5080 is docked, `pickBest` always picks the Pocket 4 + 5080, even on the Intel PC where the studio runs locally. Every machine and the phone then use the same beast-mode model, ComfyUI and beast theme (`beastVerified` reads the picked machine's live report). Undocked: this computer first, then the Intel PC.
+- Kit 1.8.5: each machine checks its own internet address every 2 minutes and replaces a dead tunnel; a health report (`hardware.diag`) is saved with each registration.
 - Kit 1.8.4: a second copy of the drive server quits before opening a tunnel, and each machine re-saves its address every 5 minutes.
 - Kit 1.8.3: updates restart without waiting (1.8.1/1.8.2 hung after updating), and the drive watcher restarts a drive server that's down for two minutes.
 - GPU handoff and ComfyUI keeper (kit 1.8.2): a render unloads the chat model from the RTX 5080 first; ComfyUI restarts itself after a crash, and Image Studio says where it is and reconnects by itself (`comfyOffNote`).
