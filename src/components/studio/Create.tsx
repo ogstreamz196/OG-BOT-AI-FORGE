@@ -16,7 +16,8 @@ import { buildHandoff } from "@/lib/build-handoff";
 import { quickChat, pingOllama } from "@/lib/local-ai";
 import { pingComfy } from "@/lib/image-gen";
 import { models } from "@/lib/models";
-import { creationUrl, useGallery } from "@/lib/gallery";
+import { useGallery } from "@/lib/gallery";
+import { CreationImage } from "./CreationImage";
 import {
   classifyCreation,
   creationRouterPrompt,
@@ -407,12 +408,9 @@ export function Create() {
                   className="og-hairline group overflow-hidden rounded-xl bg-card text-left"
                   title={c.prompt}
                 >
-                  <img
-                    src={creationUrl(c)}
-                    alt={c.prompt}
-                    loading="lazy"
+                  <CreationImage
+                    creation={c}
                     className="aspect-square w-full object-cover transition group-hover:scale-105"
-                    onError={(e) => (e.currentTarget.style.visibility = "hidden")}
                   />
                   <span className="block truncate px-2 py-1.5 text-[11px] text-muted-foreground">
                     {c.prompt}

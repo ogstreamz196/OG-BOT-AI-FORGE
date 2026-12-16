@@ -110,3 +110,6 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 - The drive kit updates itself (kit 1.8.0+, `check_kit_update`): raise `VERSION` and `scripts/kit-version.json` with any kit change.
 - Other apps: OG BOT's signal desk (OG-BOT repo, tools/signal-engine/gpu-seat.ts) uses the docked RTX 5080's Ollama (qwen2.5:14b, port 11434) when it answers fast, found on the home network or Tailscale; otherwise its own small model, then online AI. So while docked the kit's Ollama listens on the home network (`share_ai_on_network`, default on), and the kit never stops the signal engine's own Ollama (its `Local-AI` folder).
 
+
+- Gallery images: always render creations with `CreationImage` (src/components/studio/CreationImage.tsx).
+  On a phone the drive is reached through the tunnel, which needs the sign-in; a raw `<img src>` shows broken images.

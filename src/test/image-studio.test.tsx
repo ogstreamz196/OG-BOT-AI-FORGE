@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { modelReadiness } from "@/lib/image-gen";
-import { creationUrl, gallery } from "@/lib/gallery";
+import { creationUrl, gallery, needsSignedLoad } from "@/lib/gallery";
 import { ImageGen } from "@/components/studio/ImageGen";
 import { driveLink } from "@/lib/drive-link";
 
@@ -32,6 +32,11 @@ describe("image model readiness", () => {
 });
 
 describe("gallery", () => {
+  it("loads pictures signed in only when the drive is reached over the internet", () => {
+    expect(needsSignedLoad("https://t.trycloudflare.com/comfy/view?f=a", { mode: "remote", base: "https://t.trycloudflare.com" })).toBe(true);
+    expect(needsSignedLoad("http://127.0.0.1:11500/comfy/view?f=a", { mode: "local", base: "http://127.0.0.1:11500" })).toBe(false);
+    expect(needsSignedLoad("http://127.0.0.1:8188/view?f=a", { mode: "remote", base: "https://t.trycloudflare.com" })).toBe(false);
+  });
   it("loads images through the current engine address", () => {
     const url = creationUrl({ id: "1", kind: "image", prompt: "p", url: "http://old/view", seed: 1, createdAt: 1, img: { filename: "a.png", subfolder: "", type: "output" } });
     expect(url).toMatch(/\/view\?filename=a.png&subfolder=&type=output$/);

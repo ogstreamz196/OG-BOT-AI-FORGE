@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { GenOpts } from "./image-gen";
 import { connectors } from "./connectors";
 import { driveLink } from "./drive-link";
@@ -29,6 +29,67 @@ export function creationUrl(c: Creation): string {
   const base = (connectors.configOf("comfyui")["baseUrl"] || "http://127.0.0.1:8188").replace(/\/+$/, "");
   const p = new URLSearchParams({ filename: c.img.filename, subfolder: c.img.subfolder, type: c.img.type });
   return `${base}/view?${p}`;
+}
+
+/**
+ * True when the picture must be fetched signed in: over the internet the drive's tunnel
+ * refuses requests without the D.EV token, and a plain <img src> can't send one (the phone's
+ * gallery showed only broken images). Pure + tested.
+ */
+export function needsSignedLoad(url: string, l: { mode: string; base?: string | null }): boolean {
+  return l.mode === "remote" && !!l.base && url.startsWith(l.base);
+}
+
+const blobCache = new Map<string, string>();
+const BLOB_MAX = 80;
+
+/**
+ * The src to show a creation with. Remote: loads it through the signed-in fetch and shows it
+ * from memory. Local: the engine URL as it is. `failed` is true when the picture can't be loaded.
+ */
+export function useCreationSrc(c: Creation): { src: string | null; failed: boolean } {
+  const url = creationUrl(c);
+  const signed = needsSignedLoad(url, driveLink.get());
+  const [state, setState] = useState<{ url: string; src: string | null; failed: boolean }>(() => ({
+    url,
+    src: signed ? (blobCache.get(url) ?? null) : url,
+    failed: false,
+  }));
+  useEffect(() => {
+    if (!signed) {
+      setState({ url, src: url, failed: false });
+      return;
+    }
+    const hit = blobCache.get(url);
+    if (hit) {
+      setState({ url, src: hit, failed: false });
+      return;
+    }
+    let live = true;
+    setState({ url, src: null, failed: false });
+    // window.fetch adds the sign-in for the drive's address (installDriveFetch).
+    void fetch(url)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const obj = URL.createObjectURL(await r.blob());
+        blobCache.set(url, obj);
+        if (blobCache.size > BLOB_MAX) {
+          const first = blobCache.keys().next().value;
+          if (first !== undefined) {
+            URL.revokeObjectURL(blobCache.get(first)!);
+            blobCache.delete(first);
+          }
+        }
+        if (live) setState({ url, src: obj, failed: false });
+      })
+      .catch(() => {
+        if (live) setState({ url, src: null, failed: true });
+      });
+    return () => {
+      live = false;
+    };
+  }, [url, signed]);
+  return state.url === url ? { src: state.src, failed: state.failed } : { src: signed ? null : url, failed: false };
 }
 
 const driveBase = () => {

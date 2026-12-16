@@ -128,6 +128,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `GET/POST /og/apps` (D.EV only, `{app, action: start|stop|keep}`; starting also sets keep-on, stopping the
   copier turns keep-on off). UI: Settings → Machines → "OG BOT on your PCs" (`OgBotAppsPanel`). Both apps
   belong to the OG BOT repo; this kit only checks, starts and stops them. Members' bots never use this route.
+- Gallery pictures over the internet: the tunnel refuses requests without the D.EV token and a plain
+  `<img src>` can't send one, so show creations with `CreationImage` / `CreationDownload`
+  (`useCreationSrc` loads them signed in and shows them from memory). Never put a drive URL straight in
+  an `<img>`.
 - Nothing relies on one machine: Ollama calls fail over to the other machine (`failoverUrl`).
   There is no model split across machines (the owner removed it: too slow).
 

@@ -21,6 +21,7 @@ import { saveText } from "@/lib/drive-setup";
 import { cn } from "@/lib/utils";
 import { usage } from "@/lib/usage";
 import { creationUrl, gallery, useGallery } from "@/lib/gallery";
+import { CreationDownload, CreationImage } from "./CreationImage";
 import { MACHINE_LABEL, machineOf, setGpuBusy, shareTarget, useDriveLink, type DriveStatus } from "@/lib/drive-link";
 import { workspace } from "@/lib/workspace";
 import { wrapBlock } from "@/lib/web-blocks";
@@ -907,12 +908,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                 key={shot.id}
                 className="group relative overflow-hidden rounded-xl border border-border bg-card"
               >
-                <img
-                  src={creationUrl(shot)}
-                  alt={shot.prompt}
-                  loading="lazy"
-                  className="aspect-square w-full object-cover"
-                />
+                <CreationImage creation={shot} className="aspect-square w-full object-cover" />
                 {shot.kind === "video" && (
                   <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-semibold text-white">
                     <Film className="h-3 w-3" /> clip
@@ -921,16 +917,9 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                 <figcaption className="absolute inset-x-0 bottom-0 flex flex-col gap-1 bg-gradient-to-t from-black/85 to-transparent p-2 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                   <p className="line-clamp-2 text-[10px] text-white/90">{shot.prompt}</p>
                   <div className="flex items-center gap-1">
-                    <a
-                      href={creationUrl(shot)}
-                      target="_blank"
-                      rel="noreferrer"
-                      download
-                      title="Download"
-                      className="rounded bg-white/15 p-1.5 text-white hover:bg-white/30"
-                    >
+                    <CreationDownload creation={shot} className="rounded bg-white/15 p-1.5 text-white hover:bg-white/30">
                       <Download className="h-3.5 w-3.5" />
-                    </a>
+                    </CreationDownload>
                     {shot.opts && shot.kind === "image" && (
                       <button
                         onClick={() => vary(shot)}
