@@ -205,3 +205,4 @@ html[data-beast="on"] .og-hairline::before {
 @media (prefers-reduced-motion: reduce) {
   html[data-beast="on"] .og-hairline::before, .beast-intro { animation: none; }
 }
+@keyframes ogslide { 0% { left: -33% } 100% { left: 100% } }

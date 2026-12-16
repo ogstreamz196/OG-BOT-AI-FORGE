@@ -186,6 +186,64 @@ class WarmUpTests(unittest.TestCase):
         self.assertIsNone(ogds.pick_warm_model(["llama3.2:3b"]))
 
 
+class ComfyProgressTests(unittest.TestCase):
+    def setUp(self):
+        ogds.COMFY_PROGRESS.clear()
+
+    def test_events(self):
+        ogds.apply_comfy_event({"type": "executing", "data": {"node": "3", "prompt_id": "p1"}})
+        ogds.apply_comfy_event({"type": "progress", "data": {"value": 5, "max": 20, "prompt_id": "p1"}})
+        self.assertEqual((ogds.COMFY_PROGRESS["p1"]["node"], ogds.COMFY_PROGRESS["p1"]["value"]), ("3", 5))
+        ogds.apply_comfy_event({"type": "execution_error", "data": {"prompt_id": "p1", "exception_message": "CUDA out of memory"}})
+        self.assertIn("ran out of memory", ogds.COMFY_PROGRESS["p1"]["error"])
+        ogds.apply_comfy_event({"type": "executing", "data": {"node": None, "prompt_id": "p2"}})
+        self.assertTrue(ogds.COMFY_PROGRESS["p2"]["done"])
+
+    def test_watch_loop_against_fake_comfyui(self):
+        import socket as S, threading as T, json as J
+        srv = S.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+        port = srv.getsockname()[1]
+        got_pong = []
+
+        def frame(op, payload):
+            n = len(payload)
+            head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else bytes([126]) + n.to_bytes(2, "big"))
+            return head + payload
+
+        def serve():
+            c, _ = srv.accept()
+            req = b""
+            while b"\r\n\r\n" not in req:
+                req += c.recv(1024)
+            c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+            big = J.dumps({"type": "progress", "data": {"value": 7, "max": 8, "prompt_id": "abc", "node": "8", "pad": "x" * 300}}).encode()
+            c.sendall(frame(1, J.dumps({"type": "executing", "data": {"node": "8", "prompt_id": "abc"}}).encode()))
+            c.sendall(frame(1, big))
+            c.sendall(frame(9, b"hi"))
+            b1, b2 = c.recv(2)
+            key = c.recv(4); data = c.recv(b2 & 0x7F)
+            got_pong.append((b1 & 0x0F, bytes(x ^ key[i % 4] for i, x in enumerate(data))))
+            c.sendall(frame(8, b""))
+            c.close()
+
+        T.Thread(target=serve, daemon=True).start()
+        old_port, old_open = ogds.COMFY_PORT, ogds.port_open
+        ogds.COMFY_PORT, ogds.port_open = port, (lambda p: True)
+        try:
+            T.Thread(target=ogds.comfy_watch_loop, daemon=True).start()
+            import time as tm
+            for _ in range(50):
+                if ogds.COMFY_PROGRESS.get("abc", {}).get("value") == 7 and got_pong:
+                    break
+                tm.sleep(0.05)
+        finally:
+            ogds.COMFY_PORT, ogds.port_open = old_port, old_open
+            srv.close()
+        self.assertEqual(ogds.COMFY_PROGRESS["abc"]["value"], 7)
+        self.assertEqual(ogds.COMFY_PROGRESS["abc"]["max"], 8)
+        self.assertEqual(got_pong, [(10, b"hi")])
+
+
 class OwnerIdeasTests(unittest.TestCase):
     def test_hint_and_idea_go_into_the_prompt(self):
         import tempfile

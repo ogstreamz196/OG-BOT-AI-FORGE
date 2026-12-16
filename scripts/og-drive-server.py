@@ -18,6 +18,7 @@ Standard library only (Python 3.8+).
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import http.client
 import json
@@ -35,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -329,6 +330,128 @@ def gallery_update(add: list | None = None, remove: list | None = None, clear: b
     return items
 
 
+# ── ComfyUI live progress (so the studio shows real steps, locally and remotely) ──
+COMFY_PROGRESS: dict[str, dict] = {}
+_progress_lock = threading.Lock()
+
+
+def comfy_error_text(d: dict) -> str:
+    msg = str(d.get("exception_message") or "").strip()
+    if re.search(r"out of memory|OutOfMemory", msg, re.I):
+        return "The GPU ran out of memory. Use the 8-bit Flux or Z-Image Turbo, a smaller size, or batch 1."
+    if re.search(r"not in list|No such file|FileNotFound", msg, re.I):
+        return f"A model file is missing: {msg[:200]}"
+    node = d.get("node_type")
+    return (f"{node}: " if node else "") + (msg or str(d.get("exception_type") or "ComfyUI reported an error"))[:300]
+
+
+def apply_comfy_event(msg: dict) -> None:
+    """Record one ComfyUI websocket event against its job."""
+    kind, d = msg.get("type"), msg.get("data") or {}
+    pid = d.get("prompt_id")
+    if not pid:
+        return
+    with _progress_lock:
+        p = COMFY_PROGRESS.setdefault(pid, {"node": None, "value": None, "max": None, "error": None, "done": False})
+        p["t"] = time.time()
+        if kind == "executing":
+            p["node"] = d.get("node")
+            p["value"] = p["max"] = None
+            if d.get("node") is None:
+                p["done"] = True
+        elif kind == "progress":
+            p["value"], p["max"] = d.get("value"), d.get("max")
+            if d.get("node"):
+                p["node"] = d["node"]
+        elif kind == "execution_error":
+            p["error"] = comfy_error_text(d)
+        elif kind in ("execution_success",):
+            p["done"] = True
+        elif kind == "execution_interrupted":
+            p["error"] = "Stopped."
+        if len(COMFY_PROGRESS) > 60:
+            for old in sorted(COMFY_PROGRESS, key=lambda k: COMFY_PROGRESS[k].get("t", 0))[:20]:
+                COMFY_PROGRESS.pop(old, None)
+
+
+def ws_read_frames(sock: socket.socket, pending: bytes = b""):
+    """Yield (opcode, payload) from a websocket (server frames are not masked).
+    `pending` is anything that arrived together with the handshake reply."""
+    rest = [pending]
+
+    def need(n: int) -> bytes:
+        buf, rest[0] = rest[0][:n], rest[0][n:]
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("closed")
+            buf += chunk
+        return buf
+    while True:
+        b1, b2 = need(2)
+        opcode, n = b1 & 0x0F, b2 & 0x7F
+        if n == 126:
+            n = int.from_bytes(need(2), "big")
+        elif n == 127:
+            n = int.from_bytes(need(8), "big")
+        mask = need(4) if b2 & 0x80 else None
+        data = need(n) if n else b""
+        if mask:
+            data = bytes(c ^ mask[i % 4] for i, c in enumerate(data))
+        yield opcode, data
+
+
+def ws_send(sock: socket.socket, opcode: int, data: bytes = b"") -> None:
+    """Send one masked client frame."""
+    key = os.urandom(4)
+    head = bytes([0x80 | opcode])
+    n = len(data)
+    head += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big")
+    sock.sendall(head + key + bytes(c ^ key[i % 4] for i, c in enumerate(data)))
+
+
+def comfy_watch_loop() -> None:
+    """Stay connected to ComfyUI's live feed while it runs; reconnect when it restarts."""
+    while True:
+        if not port_open(COMFY_PORT):
+            time.sleep(5)
+            continue
+        try:
+            sock = socket.create_connection(("127.0.0.1", COMFY_PORT), timeout=10)
+            key = base64.b64encode(os.urandom(16)).decode()
+            sock.sendall((f"GET /ws?clientId=og-drive-watch HTTP/1.1\r\nHost: 127.0.0.1:{COMFY_PORT}\r\n"
+                          f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                          "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = sock.recv(1024)
+                if not chunk:
+                    raise ConnectionError("closed")
+                head += chunk
+            head, _, extra = head.partition(b"\r\n\r\n")
+            if b" 101 " not in head.split(b"\r\n", 1)[0] + b" ":
+                raise ConnectionError("no websocket")
+            sock.settimeout(None)
+            for opcode, data in ws_read_frames(sock, extra):
+                if opcode == 1:
+                    try:
+                        apply_comfy_event(json.loads(data))
+                    except ValueError:
+                        pass
+                elif opcode == 9:
+                    ws_send(sock, 10, data)
+                elif opcode == 8:
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            try:
+                sock.close()  # type: ignore[possibly-undefined]
+            except Exception:  # noqa: BLE001
+                pass
+        time.sleep(3)
+
+
 def live_stats() -> dict:
     """Real load right now, for the Hardware screen's gauges."""
     gpu = None
@@ -573,6 +696,15 @@ def make_handler(cfg: dict):
                         self.reply(200, {"items": gallery_update(b.get("add"), b.get("remove"), bool(b.get("clear")))})
                     else:
                         self.reply(200, {"items": gallery_load()})
+                return
+            if path == "/og/comfy/progress":
+                if self.allowed():
+                    from urllib.parse import parse_qs
+                    pid = (parse_qs(urlsplit(self.path).query).get("id") or [""])[0]
+                    with _progress_lock:
+                        p = dict(COMFY_PROGRESS.get(pid) or {})
+                    p.pop("t", None)
+                    self.reply(200, {"known": bool(p), **p})
                 return
             if path == "/og/identity":
                 if self.allowed():
@@ -878,6 +1010,7 @@ def main() -> None:
     threading.Thread(target=warm_up, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=comfy_watch_loop, daemon=True).start()
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(cfg))
     except OSError:

@@ -185,6 +185,28 @@ export function comfyWorkflow(
   };
 }
 
+/** Why ComfyUI refused a job, in plain words (e.g. which model file it can't find). */
+export async function comfyRefusal(res: Response): Promise<string> {
+  try {
+    const j = (await res.json()) as {
+      error?: { message?: string; details?: string };
+      node_errors?: Record<string, { class_type?: string; errors?: { message?: string; details?: string }[] }>;
+    };
+    const first = Object.values(j.node_errors ?? {})[0];
+    const e = first?.errors?.[0];
+    if (e) {
+      const what = `${e.message ?? "invalid setting"}${e.details ? `: ${e.details}` : ""}`;
+      return /not in list/i.test(e.message ?? "")
+        ? `ComfyUI can't find a model file (${first?.class_type ?? "loader"}): ${e.details ?? what}. Press Refresh to rescan the drive.`
+        : `${first?.class_type ? `${first.class_type}: ` : ""}${what}`.slice(0, 300);
+    }
+    if (j.error?.message) return `${j.error.message}${j.error.details ? `: ${j.error.details}` : ""}`.slice(0, 300);
+  } catch {
+    /* not JSON */
+  }
+  return `ComfyUI refused the job (HTTP ${res.status})`;
+}
+
 export async function queueComfy(
   baseUrl: string,
   graph: Record<string, unknown>,
@@ -195,7 +217,7 @@ export async function queueComfy(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt: graph }),
     });
-    if (!res.ok) return { ok: false, message: `ComfyUI HTTP ${res.status}` };
+    if (!res.ok) return { ok: false, message: await comfyRefusal(res) };
     const data = (await res.json()) as { prompt_id?: string };
     const result: { ok: boolean; promptId?: string; message: string } = {
       ok: true,

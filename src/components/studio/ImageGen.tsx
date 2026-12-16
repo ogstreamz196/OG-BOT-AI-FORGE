@@ -39,7 +39,8 @@ import {
   viewUrl,
   queueComfy,
   pingComfy,
-  waitForImages,
+  planEngines,
+  RTX5080_PICKS,
   fetchCheckpoints,
   fetchFluxComponents,
   fetchInventory,
@@ -51,8 +52,11 @@ import {
   type FluxComponents,
   type FluxDiscovery,
   type FamilyCheck,
+  type EngineChoice,
 } from "@/lib/image-gen";
 import type { Creation } from "@/lib/gallery";
+import { watchRender, type RenderStatus } from "@/lib/comfy-progress";
+import { useBeastMode } from "./BeastMode";
 import {
   fetchVideoCapability,
   svdAnimateWorkflow,
@@ -73,6 +77,15 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
   const [fluxDisco, setFluxDisco] = useState<FluxDiscovery | null>(null);
   const [videoCap, setVideoCap] = useState<VideoCapability | null>(null);
   const [families, setFamilies] = useState<FamilyCheck[] | null>(null);
+  const [plan, setPlan] = useState<EngineChoice[]>([]);
+  const [engineId, setEngineId] = useState<string | null>(null);
+  const [zimage, setZimage] = useState<EngineChoice["zimage"] | null>(null);
+  const [weightDtype, setWeightDtype] = useState<"default" | "fp8_e4m3fn">("default");
+  const [scanning, setScanning] = useState(false);
+  const [scannedAt, setScannedAt] = useState<number | null>(null);
+  const [render, setRender] = useState<RenderStatus | null>(null);
+  const pickedByHand = useRef(false);
+  const beast = useBeastMode();
   const [siteNote, setSiteNote] = useState<string | null>(null);
   const drive = useDriveLink();
   const [steps, setSteps] = useState(32);
@@ -99,9 +112,28 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
     ? connectors.configOf("ollama")["baseUrl"]
     : null;
 
+  /** Apply one engine's files and tuned settings. */
+  const applyChoice = useCallback((c: EngineChoice) => {
+    setEngineId(c.id);
+    setArch(c.arch);
+    setSteps(c.steps);
+    setCfg(c.cfg);
+    setSampler(c.sampler);
+    setScheduler(c.scheduler);
+    setWeightDtype(c.weightDtype ?? "default");
+    if (c.checkpoint) setCheckpoint(c.checkpoint);
+    if (c.flux) setFlux(c.flux);
+    if (c.zimage) setZimage(c.zimage);
+  }, []);
+
+  const hwRef = useRef({ beast, vramGb: drive.status?.hardware?.vram_gb ?? null });
+  hwRef.current = { beast, vramGb: drive.status?.hardware?.vram_gb ?? null };
+
   const connect = useCallback(async () => {
+    setScanning(true);
     const ok = await pingComfy(comfyUrl);
     setComfyOk(ok);
+    if (!ok) setScanning(false);
     if (ok) {
       const [list, disco, vcap, inv] = await Promise.all([
         fetchCheckpoints(comfyUrl),
@@ -111,6 +143,17 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       ]);
       const fam = modelReadiness(inv);
       setFamilies(fam);
+      // Rank what's installed for this hardware and use the best, unless you picked one.
+      const ranked = planEngines(inv, hwRef.current);
+      setPlan(ranked);
+      setScannedAt(Date.now());
+      setScanning(false);
+      setEngineId((cur) => {
+        const keep = pickedByHand.current && ranked.find((c) => c.id === cur);
+        const choice = keep || ranked[0];
+        if (choice && choice.id !== cur) queueMicrotask(() => applyChoice(choice));
+        return cur;
+      });
       // Start on an engine that can actually render.
       setArch((a) =>
         fam.find((f) => f.id === a)?.ready
@@ -125,11 +168,16 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       if (disco.suggested) setFlux((f) => f ?? disco.suggested);
       setVideoCap(vcap);
     }
-  }, [comfyUrl]);
+  }, [comfyUrl, applyChoice]);
 
   useEffect(() => {
     void connect();
   }, [connect]);
+  // Docking or undocking changes the best order: rescan.
+  useEffect(() => {
+    if (comfyOk) void connect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [beast]);
   // Images made on any device live on the drive too.
   useEffect(() => {
     void gallery.syncFromDrive();
@@ -162,6 +210,9 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
   // Picking a style loads its tuned cfg/steps defaults.
   const applyStyle = (id: string) => {
     setStyleId(id);
+    const choice = plan.find((c) => c.id === engineId);
+    // Flux, Z-Image and fast distilled models keep their own tuned steps.
+    if (arch !== "sdxl" || choice?.speed === "fast") return;
     const s = styleById(id);
     setSteps(s.steps);
     setCfg(s.cfg);
@@ -221,6 +272,8 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       arch,
     };
     if (arch === "flux" && flux) base.flux = flux;
+    if (arch === "zimage" && zimage) base.zimage = zimage;
+    if (arch !== "sdxl") base.weightDtype = weightDtype;
     return base;
   };
 
@@ -228,19 +281,29 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
     if (busy) return;
     setBusy(true);
     setErr(null);
-    setStatus("Queuing…");
+    setStatus(null);
+    setRender({ phase: "sending", text: "Sending to ComfyUI", elapsedMs: 0 });
     setElapsed(0);
     const ac = new AbortController();
     abortRef.current = ac;
     const t0 = Date.now();
-    const timer = setInterval(() => setElapsed((Date.now() - t0) / 1000), 200);
+    const timer = setInterval(() => setElapsed((Date.now() - t0) / 1000), 500);
     try {
       const graph = txt2imgWorkflow(opts);
       const q = await queueComfy(comfyUrl, graph);
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI did not accept the job");
-      setStatus("Rendering on your GPU…");
-      const images = await waitForImages(comfyUrl, q.promptId, { signal: ac.signal });
-      if (images.length === 0) throw new Error("Timed out waiting for the render");
+      const res = await watchRender(comfyUrl, q.promptId, {
+        graph,
+        signal: ac.signal,
+        onStatus: setRender,
+        driveBase: drive.mode === "local" || drive.mode === "remote" ? drive.base : null,
+      });
+      if (res.cancelled) {
+        setStatus("Stopped.");
+        return;
+      }
+      if (res.error) throw new Error(res.error);
+      const images = res.images;
       gallery.add(
         images.map((img) => ({
           kind: "image" as const,
@@ -256,10 +319,10 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError"))
         setErr(e instanceof Error ? e.message : "Generation failed");
-      setStatus(null);
     } finally {
       clearInterval(timer);
       setBusy(false);
+      setRender(null);
       abortRef.current = null;
     }
   };
@@ -267,6 +330,10 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
   const run = () => {
     if (arch === "flux" && !flux) {
       setErr("Flux needs a UNET, T5 + CLIP-L, and a VAE installed in ComfyUI.");
+      return;
+    }
+    if (arch === "zimage" && !zimage) {
+      setErr("Z-Image Turbo needs its three files on the drive (see Image models on your drive).");
       return;
     }
     const useSeed = lockSeed ? seed : randomSeed();
@@ -302,12 +369,16 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       const graph = svdAnimateWorkflow(shot.opts, v);
       const q = await queueComfy(comfyUrl, graph);
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI rejected the job");
-      setStatus("Rendering clip on your GPU…");
-      const outs = await waitForImages(comfyUrl, q.promptId, {
+      setStatus(null);
+      const res = await watchRender(comfyUrl, q.promptId, {
+        graph,
         signal: ac.signal,
-        timeoutMs: 300_000,
+        onStatus: setRender,
+        driveBase: drive.mode === "local" || drive.mode === "remote" ? drive.base : null,
       });
-      if (!outs.length) throw new Error("Timed out waiting for the clip");
+      if (res.cancelled) return;
+      if (res.error) throw new Error(res.error);
+      const outs = res.images;
       gallery.add(
         outs.map((img) => ({
           kind: "video" as const,
@@ -326,6 +397,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
     } finally {
       clearInterval(timer);
       setBusy(false);
+      setRender(null);
       abortRef.current = null;
     }
   };
@@ -346,17 +418,25 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       <Panel
         title="Image Studio"
         right={
-          <span
-            className={cn(
-              "font-mono text-[10px]",
-              comfyOk
-                ? "text-primary"
-                : comfyOk === false
-                  ? "text-destructive"
-                  : "text-muted-foreground",
-            )}
-          >
-            {comfyOk ? "ComfyUI ready" : comfyOk === false ? "offline" : "checking…"}
+          <span className="flex items-center gap-2">
+            <span
+              className={cn(
+                "font-mono text-[10px]",
+                comfyOk ? "text-primary" : comfyOk === false ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {comfyOk ? `ready · ${beast ? "Beast mode" : "no RTX 5080"}` : comfyOk === false ? "offline" : "checking…"}
+            </span>
+            <button
+              onClick={() => void connect()}
+              disabled={scanning || busy}
+              aria-label="Refresh: rescan the drive for models"
+              title="Rescan the drive for models"
+              className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] text-muted-foreground transition hover:border-primary hover:text-foreground disabled:opacity-40"
+            >
+              <RefreshCw className={cn("h-3 w-3", scanning && "animate-spin")} />
+              Refresh
+            </button>
           </span>
         }
       >
@@ -387,44 +467,50 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
           </div>
 
           <div>
-            <label className="mb-1 block text-[10px] uppercase tracking-widest text-muted-foreground">
-              Engine
-            </label>
-            <div className="flex gap-1.5">
-              {(["sdxl", "flux"] as const).map((a) => {
-                const fam = families?.find((f) => f.id === a);
-                return (
+            <div className="mb-1 flex items-center justify-between">
+              <label className="block text-[10px] uppercase tracking-widest text-muted-foreground">Engine</label>
+              <span className="text-[10px] text-muted-foreground">
+                {scanning ? "Scanning the drive…" : scannedAt ? `Best first for ${beast ? "Beast mode (RTX 5080)" : "this machine (no RTX 5080)"}` : ""}
+              </span>
+            </div>
+            {plan.length === 0 ? (
+              <p className="rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-[11px]">
+                {comfyOk ? "No complete image model found on the drive yet. See Image models on your drive below." : "Connect the image engine to see your models."}
+              </p>
+            ) : (
+              <div role="radiogroup" aria-label="Engine" className="space-y-1.5">
+                {plan.map((c, i) => (
                   <button
-                    key={a}
-                    onClick={() => applyArch(a)}
-                    title={
-                      fam && !fam.ready
-                        ? `Missing: ${fam.missing.map((x) => x.file).join(", ")}`
-                        : undefined
-                    }
+                    key={c.id}
+                    role="radio"
+                    aria-checked={engineId === c.id}
+                    onClick={() => {
+                      pickedByHand.current = true;
+                      applyChoice(c);
+                    }}
                     className={cn(
-                      "flex flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide transition",
-                      arch === a
-                        ? "border-primary bg-primary/15 text-primary"
-                        : "border-border bg-card text-muted-foreground hover:border-primary",
-                      fam && !fam.ready && "opacity-60",
+                      "w-full rounded-lg border px-3 py-2 text-left transition",
+                      engineId === c.id ? "border-primary bg-primary/15" : "border-border bg-card hover:border-primary/60",
                     )}
                   >
-                    {fam &&
-                      (fam.ready ? (
-                        <CheckCircle2 className="h-3 w-3 text-success" />
-                      ) : (
-                        <CircleAlert className="h-3 w-3 text-warning" />
-                      ))}
-                    {a === "sdxl" ? "SDXL / SD" : "Flux"}
+                    <span className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">{c.label}</span>
+                      {i === 0 && <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary">best</span>}
+                      <span
+                        className={cn(
+                          "rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase",
+                          c.speed === "fast" ? "bg-success/15 text-success" : c.speed === "medium" ? "bg-warning/15 text-warning" : "bg-destructive/15 text-destructive",
+                        )}
+                      >
+                        {c.speed}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
+                      {c.note} · {c.steps} steps{c.weightDtype === "fp8_e4m3fn" ? " · 8-bit" : ""}
+                    </span>
                   </button>
-                );
-              })}
-            </div>
-            {arch === "flux" && (
-              <p className="mt-1 text-[10px] text-muted-foreground">
-                Flux: highest fidelity + best text rendering. CFG acts as guidance (~3.5).
-              </p>
+                ))}
+              </div>
             )}
           </div>
 
@@ -474,8 +560,18 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                 <span className="flex-1 text-[11px] text-muted-foreground">
                   Double-click it on the laptop with the drive in: it finds ComfyUI on the drive and
                   downloads each missing file into the right folder (skips what you have, resumes if
-                  cut off). Then press Retry below.
+                  cut off). Then press Refresh.
                 </span>
+              </div>
+              <div className="mt-3 border-t border-border pt-2">
+                <p className="mb-1 font-semibold text-foreground">Best for your RTX 5080 (16 GB)</p>
+                <ol className="list-decimal space-y-1 pl-4 text-[11px] text-muted-foreground">
+                  {RTX5080_PICKS.map((r) => (
+                    <li key={r.name}>
+                      <span className="text-foreground">{r.name}</span>: {r.why} <span className="font-mono">({r.files})</span>
+                    </li>
+                  ))}
+                </ol>
               </div>
             </details>
           )}
@@ -578,6 +674,17 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                 </label>
               ))}
             </div>
+          )}
+
+          {(arch === "flux" || arch === "zimage") && (
+            <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={weightDtype === "fp8_e4m3fn"}
+                onChange={(e) => setWeightDtype(e.target.checked ? "fp8_e4m3fn" : "default")}
+              />
+              Load in 8-bit (half the GPU memory; keep on for full-size Flux on 16 GB)
+            </label>
           )}
 
           <div className="flex items-center gap-2">
@@ -699,17 +806,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
 
           {comfyOk ? (
             busy ? (
-              <div className="space-y-2">
-                <Bar value={Math.min(95, elapsed * 8)} />
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    {status} {elapsed.toFixed(1)}s
-                  </span>
-                  <Btn variant="ghost" onClick={() => abortRef.current?.abort()}>
-                    Stop
-                  </Btn>
-                </div>
-              </div>
+              <RenderPanel status={render} elapsed={elapsed} onStop={() => abortRef.current?.abort()} />
             ) : (
               <Btn onClick={run} className="w-full">
                 <Sparkles className="mr-1 inline h-4 w-4" />
@@ -849,6 +946,65 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
           </div>
         )}
       </Panel>
+    </div>
+  );
+}
+
+
+const STAGES: { id: string; label: string; phases: RenderStatus["phase"][] }[] = [
+  { id: "q", label: "Queued", phases: ["sending", "queued"] },
+  { id: "l", label: "Loading", phases: ["loading", "prompt"] },
+  { id: "r", label: "Rendering", phases: ["sampling"] },
+  { id: "s", label: "Saving", phases: ["decoding", "saving", "done"] },
+];
+
+const fmt = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+};
+
+/** Live render status: which stage, real step progress, time so far, time left, Stop. */
+export function RenderPanel({ status, elapsed, onStop }: { status: RenderStatus | null; elapsed: number; onStop: () => void }) {
+  const phase = status?.phase ?? "sending";
+  const current = STAGES.findIndex((st) => st.phases.includes(phase));
+  const pct = status?.steps ? Math.round(((status.step ?? 0) / status.steps) * 100) : null;
+  return (
+    <div className="og-hairline space-y-2 rounded-xl bg-card/60 p-3" role="status" aria-live="polite">
+      <ol className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide">
+        {STAGES.map((st, i) => (
+          <li key={st.id} className="flex flex-1 items-center gap-1">
+            <span
+              className={cn(
+                "h-1.5 flex-1 rounded-full",
+                i < current ? "bg-success" : i === current ? "og-gradient animate-pulse" : "bg-muted",
+              )}
+              aria-hidden
+            />
+            <span className={cn(i === current ? "text-foreground" : "text-muted-foreground")}>{st.label}</span>
+          </li>
+        ))}
+      </ol>
+      {pct != null ? (
+        <div className="h-2 overflow-hidden rounded-full bg-muted">
+          <div className="og-gradient h-full transition-all duration-500" style={{ width: `${pct}%` }} />
+        </div>
+      ) : (
+        <div className="relative h-2 overflow-hidden rounded-full bg-muted">
+          <div className="og-gradient absolute inset-y-0 w-1/3 animate-[ogslide_1.4s_ease-in-out_infinite] rounded-full" />
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 text-[11px] text-foreground">{status?.text ?? "Sending to ComfyUI"}</span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+          {fmt(elapsed * 1000)}
+          {status?.etaMs != null && status.etaMs > 0 ? ` · ~${fmt(status.etaMs)} left` : ""}
+        </span>
+      </div>
+      <div className="flex justify-end">
+        <Btn variant="ghost" onClick={onStop}>
+          Stop
+        </Btn>
+      </div>
     </div>
   );
 }

@@ -142,7 +142,7 @@ export const SAMPLERS = [
 ];
 export const SCHEDULERS = ["karras", "normal", "exponential", "sgm_uniform", "simple"];
 
-export type Arch = "sdxl" | "flux";
+export type Arch = "sdxl" | "flux" | "zimage";
 
 export type FluxComponents = { unet: string; clipT5: string; clipL: string; vae: string };
 
@@ -163,6 +163,10 @@ export type GenOpts = {
   arch?: Arch;
   /** Flux component files (required when arch === "flux"). */
   flux?: FluxComponents;
+  /** Load the diffusion model in 8-bit (halves VRAM: full Flux dev fits 16 GB). */
+  weightDtype?: "default" | "fp8_e4m3fn";
+  /** Z-Image Turbo files (required when arch === "zimage"). */
+  zimage?: { unet: string; clip: string; vae: string };
 };
 
 /** Combine the user prompt with the chosen style into final positive/negative text. */
@@ -233,7 +237,7 @@ function fluxWorkflow(opts: GenOpts): Record<string, unknown> {
   return {
     "12": {
       class_type: "UNETLoader",
-      inputs: { unet_name: f.unet, weight_dtype: "default" },
+      inputs: { unet_name: f.unet, weight_dtype: opts.weightDtype ?? "default" },
     },
     "11": {
       class_type: "DualCLIPLoader",
@@ -270,9 +274,55 @@ function fluxWorkflow(opts: GenOpts): Record<string, unknown> {
   };
 }
 
+/**
+ * Z-Image Turbo graph, as in ComfyUI's official template: Qwen-3 4B text encoder (lumina2),
+ * ModelSamplingAuraFlow shift 3, 8 steps, CFG 1, res_multistep + simple, zeroed negative.
+ */
+function zimageWorkflow(opts: GenOpts): Record<string, unknown> {
+  const { positive } = buildPrompt(opts.prompt, opts.styleId, opts.negative);
+  const z = opts.zimage ?? { unet: "z_image_turbo_bf16.safetensors", clip: "qwen_3_4b.safetensors", vae: "ae.safetensors" };
+  return {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: z.unet, weight_dtype: opts.weightDtype ?? "default" } },
+    "2": { class_type: "CLIPLoader", inputs: { clip_name: z.clip, type: "lumina2", device: "default" } },
+    "3": { class_type: "VAELoader", inputs: { vae_name: z.vae } },
+    "4": { class_type: "ModelSamplingAuraFlow", inputs: { model: ["1", 0], shift: 3 } },
+    "5": { class_type: "CLIPTextEncode", inputs: { text: positive, clip: ["2", 0] } },
+    "6": { class_type: "ConditioningZeroOut", inputs: { conditioning: ["5", 0] } },
+    "7": { class_type: "EmptySD3LatentImage", inputs: { width: opts.width, height: opts.height, batch_size: clampBatch(opts.batch) } },
+    "8": {
+      class_type: "KSampler",
+      inputs: {
+        seed: opts.seed,
+        steps: opts.steps,
+        cfg: opts.cfg,
+        sampler_name: opts.sampler,
+        scheduler: opts.scheduler,
+        denoise: 1,
+        model: ["4", 0],
+        positive: ["5", 0],
+        negative: ["6", 0],
+        latent_image: ["7", 0],
+      },
+    },
+    "9": { class_type: "VAEDecode", inputs: { samples: ["8", 0], vae: ["3", 0] } },
+    "10": { class_type: "SaveImage", inputs: { filename_prefix: "ogbot", images: ["9", 0] } },
+  };
+}
+
 /** Build a complete ComfyUI txt2img API graph for the chosen architecture. */
 export function txt2imgWorkflow(opts: GenOpts): Record<string, unknown> {
-  return opts.arch === "flux" ? fluxWorkflow(opts) : sdxlWorkflow(opts);
+  return opts.arch === "flux" ? fluxWorkflow(opts) : opts.arch === "zimage" ? zimageWorkflow(opts) : sdxlWorkflow(opts);
+}
+
+/** What a node is doing, in plain words (for the live status). */
+export function nodeActivity(classType: string | undefined): string {
+  const c = classType ?? "";
+  if (/Loader/.test(c)) return "Loading models into the GPU";
+  if (/CLIPTextEncode|Conditioning|FluxGuidance/.test(c)) return "Reading your prompt";
+  if (/KSampler|Sampler/.test(c)) return "Rendering";
+  if (/VAEDecode/.test(c)) return "Finishing the image";
+  if (/SaveImage/.test(c)) return "Saving";
+  return "Working";
 }
 
 export type ComfyImage = { filename: string; subfolder: string; type: string };
@@ -491,6 +541,155 @@ export function modelReadiness(inv: Inventory): FamilyCheck[] {
   return [
     { id: "sdxl", label: "SDXL / SD", ready: !sdxl.length, missing: sdxl, supported: true },
     { id: "flux", label: "Flux", ready: !flux.length, missing: flux, supported: true },
-    { id: "zimage", label: "Z-Image Turbo", ready: !z.length, missing: z, supported: false },
+    { id: "zimage", label: "Z-Image Turbo", ready: !z.length, missing: z, supported: true },
   ];
 }
+
+
+// ── Picking the best engine for the hardware ────────────────────────────────
+
+/** One way to render with what's installed, with settings tuned for it. */
+export type EngineChoice = {
+  id: string;
+  arch: Arch;
+  label: string;
+  /** Why it's ranked here, in plain words. */
+  note: string;
+  /** Rough speed on this hardware. */
+  speed: "fast" | "medium" | "slow";
+  steps: number;
+  cfg: number;
+  sampler: string;
+  scheduler: string;
+  checkpoint?: string;
+  flux?: FluxComponents;
+  zimage?: { unet: string; clip: string; vae: string };
+  weightDtype?: "default" | "fp8_e4m3fn";
+};
+
+export type HardwareState = {
+  /** RTX 5080 docked and verified (beast mode). */
+  beast: boolean;
+  /** VRAM of the GPU ComfyUI uses, if known. */
+  vramGb: number | null;
+};
+
+const find = (list: string[], ...res: RegExp[]) => {
+  for (const re of res) {
+    const hit = list.find((f) => re.test(f));
+    if (hit) return hit;
+  }
+  return undefined;
+};
+const isFp8 = (f: string) => /fp8|e4m3|e5m2|q8|gguf/i.test(f);
+
+/**
+ * Rank every engine the installed files allow, best first, for this hardware.
+ * Beast mode (16 GB+ VRAM): Z-Image Turbo (best quality for the speed) → Flux (8-bit so it
+ * fits) → SDXL. Without the GPU: the lightest, fewest-step models first.
+ */
+export function planEngines(inv: Inventory, hw: HardwareState): EngineChoice[] {
+  const big = hw.beast || (hw.vramGb ?? 0) >= 15;
+  const out: EngineChoice[] = [];
+
+  // Z-Image Turbo
+  const zUnet = find(inv.unets, /z[_-]?image/i);
+  const zClip = find(inv.clips, /qwen[_-]?3[_-]?4b/i);
+  const zVae = find(inv.vaes, /^ae\./i, /flux|ae/i);
+  if (zUnet && zClip && zVae)
+    out.push({
+      id: "zimage",
+      arch: "zimage",
+      label: "Z-Image Turbo",
+      note: big ? "Best quality for the speed on 16 GB: 8 steps." : "Good quality, but slow without the GPU.",
+      speed: big ? "fast" : "slow",
+      steps: 8,
+      cfg: 1,
+      sampler: "res_multistep",
+      scheduler: "simple",
+      zimage: { unet: zUnet, clip: zClip, vae: zVae },
+      weightDtype: big ? "default" : "fp8_e4m3fn",
+    });
+
+  // Flux (separate UNET + T5 + CLIP-L + VAE). Prefer 8-bit files; load full ones in 8-bit.
+  const fluxUnets = inv.unets.filter((f) => /flux/i.test(f));
+  const fUnet = find(fluxUnets.filter(isFp8), /dev/i, /./) ?? find(fluxUnets, /dev/i, /schnell/i, /./);
+  const t5 = find(inv.clips.filter(isFp8), /t5/i) ?? find(inv.clips, /t5/i);
+  const clipL = find(inv.clips, /clip[_-]?l/i);
+  const fVae = find(inv.vaes, /^ae\./i, /flux/i);
+  if (fUnet && t5 && clipL && fVae) {
+    const schnell = /schnell/i.test(fUnet);
+    const needs8bit = big ? !isFp8(fUnet) : true;
+    out.push({
+      id: "flux",
+      arch: "flux",
+      label: schnell ? "Flux schnell" : "Flux dev",
+      note: needs8bit
+        ? `Loaded in 8-bit so it fits ${big ? "16 GB" : "memory"} (full-size Flux overflows the card and stalls).`
+        : "Highest detail and the best text in images.",
+      speed: big ? (schnell ? "fast" : "medium") : "slow",
+      steps: schnell ? 4 : 20,
+      cfg: 3.5,
+      sampler: "euler",
+      scheduler: "simple",
+      flux: { unet: fUnet, clipT5: t5, clipL, vae: fVae },
+      weightDtype: needs8bit ? "fp8_e4m3fn" : "default",
+    });
+  }
+
+  // SDXL / SD checkpoints (single file). Fast distilled ones first without a GPU.
+  const ckpts = inv.checkpoints.filter((f) => !/flux|svd|video|wan|ltx/i.test(f));
+  const turbo = find(ckpts, /turbo|lightning|hyper|lcm/i);
+  const quality = find(ckpts, /juggernaut|realvis|dreamshaper.*xl|xl/i) ?? ckpts[0];
+  const addCkpt = (ck: string, fast: boolean) =>
+    out.push({
+      id: `ckpt:${ck}`,
+      arch: "sdxl",
+      label: ck.replace(/\.(safetensors|ckpt)$/i, ""),
+      note: fast ? "Distilled: a few steps, quickest option." : "Reliable all-rounder.",
+      speed: fast ? "fast" : big ? "fast" : "slow",
+      steps: fast ? 6 : big ? 30 : 20,
+      cfg: fast ? 1.5 : 6.5,
+      sampler: fast ? "euler_ancestral" : "dpmpp_2m",
+      scheduler: fast ? "normal" : "karras",
+      checkpoint: ck,
+    });
+  if (big) {
+    if (quality) addCkpt(quality, false);
+    if (turbo && turbo !== quality) addCkpt(turbo, true);
+  } else {
+    if (turbo) addCkpt(turbo, true);
+    if (quality && quality !== turbo) addCkpt(quality, false);
+  }
+
+  // Without the GPU, the lightest models go first.
+  if (!big) {
+    const rank = (e: EngineChoice) => (e.speed === "fast" ? 0 : e.arch === "sdxl" ? 1 : e.arch === "zimage" ? 2 : 3);
+    out.sort((a, b) => rank(a) - rank(b));
+  }
+  return out;
+}
+
+/** The best image models for an RTX 5080 (16 GB), with what each is for. */
+export const RTX5080_PICKS = [
+  {
+    name: "Z-Image Turbo",
+    files: "z_image_turbo_bf16 + qwen_3_4b + ae",
+    why: "Best quality for the speed: photoreal, follows prompts well, 8 steps. Fits 16 GB comfortably.",
+  },
+  {
+    name: "Flux.1 dev, 8-bit",
+    files: "flux1-dev (loaded in 8-bit) + t5xxl_fp8_e4m3fn + clip_l + ae",
+    why: "Most detail and the best text inside images. Use the 8-bit T5, not the 10 GB fp16 one.",
+  },
+  {
+    name: "Flux.1 schnell, 8-bit",
+    files: "flux1-schnell + the same encoders",
+    why: "Flux look in 4 steps, for fast drafts.",
+  },
+  {
+    name: "SDXL (Juggernaut XL or RealVisXL)",
+    files: "one checkpoint file",
+    why: "Lightest and quickest; huge choice of styles and LoRAs.",
+  },
+] as const;
