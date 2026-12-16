@@ -17,6 +17,12 @@ class T(unittest.TestCase):
         self.assertEqual(ogds.choose_tier([]), "handheld")
         self.assertEqual(ogds.choose_tier(ogds.parse_nvidia_smi("NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 560\n")), "handheld")
 
+    def test_idle_unload(self):
+        self.assertTrue(ogds.idle_due(1000.0, 100.0, 15))
+        self.assertFalse(ogds.idle_due(1000.0, 500.0, 15))
+        self.assertFalse(ogds.idle_due(10**9, 0.0, 0))  # 0 = never unload
+        self.assertEqual(ogds.prepare_engine("nope")["ok"], False)
+
     def test_comfy_never_pins_every_model(self):
         src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
         self.assertNotIn('"--highvram"', src)

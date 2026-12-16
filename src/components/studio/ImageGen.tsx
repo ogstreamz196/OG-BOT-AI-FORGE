@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { usage } from "@/lib/usage";
 import { creationUrl, gallery, useGallery } from "@/lib/gallery";
 import { CreationDownload, CreationImage } from "./CreationImage";
-import { MACHINE_LABEL, machineOf, setGpuBusy, shareTarget, useDriveLink, type DriveStatus } from "@/lib/drive-link";
+import { MACHINE_LABEL, machineOf, prepareEngine, setGpuBusy, shareTarget, useDriveLink, type DriveStatus } from "@/lib/drive-link";
 import { workspace } from "@/lib/workspace";
 import { wrapBlock } from "@/lib/web-blocks";
 import { connectors } from "@/lib/connectors";
@@ -89,6 +89,8 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
   const beast = useBeastMode();
   const [siteNote, setSiteNote] = useState<string | null>(null);
   const drive = useDriveLink();
+  // Opening Image Studio hands the GPU to the image engine before the first render.
+  useEffect(() => prepareEngine("image"), [drive.base]);
   const [steps, setSteps] = useState(32);
   const [cfg, setCfg] = useState(6.5);
   const [sampler, setSampler] = useState("dpmpp_2m");
