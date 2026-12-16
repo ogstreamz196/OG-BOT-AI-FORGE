@@ -116,12 +116,23 @@ export function machinesFrom(
  * so every machine (and the phone) uses the same beast-mode model; then this computer, then
  * the always-on Intel PC.
  */
-export function pickBest(found: Found[]): Found | null {
+/**
+ * The order work goes to. With the 5080 docked: the GPU machine first, then the Pocket 4, then the
+ * Intel PC (the owner, 2026-12-16). Undocked: this computer first, else the always-on Intel PC.
+ * The first takes the work; the next ones are the helpers and failover, in this order. Pure + tested.
+ */
+export function offloadOrder(found: Found[]): Found[] {
+  const gpu = (f: Found) => hasGpu(f.status.hardware) || f.status.tier === "ultra";
+  const docked = found.some(gpu);
   const score = (f: Found) =>
-    (hasGpu(f.status.hardware) || f.status.tier === "ultra" ? 1000 : 0) +
-    (f.here ? 100 : 0) +
-    (f.id === "intel" ? 1 : 0);
-  return [...found].sort((a, b) => score(b) - score(a))[0] ?? null;
+    docked
+      ? (gpu(f) ? 1000 : 0) + (f.id === "pocket" ? 10 : 0) + (f.id === "intel" ? 1 : 0)
+      : (f.here ? 100 : 0) + (f.id === "intel" ? 1 : 0);
+  return [...found].sort((a, b) => score(b) - score(a));
+}
+
+export function pickBest(found: Found[]): Found | null {
+  return offloadOrder(found)[0] ?? null;
 }
 
 // ── sharing the work: chat and code go to the Intel PC while the RTX 5080 renders ──
@@ -145,7 +156,7 @@ export function useGpuBusy() {
 export function shareTarget(l: Pick<DriveLink, "mode" | "base" | "status" | "helper">) {
   if (!(l.mode === "local" || l.mode === "remote") || !l.base || !l.helper) return null;
   const gpuHere = Boolean(l.status && (hasGpu(l.status.hardware) || l.status.tier === "ultra"));
-  return gpuHere && l.helper.id === "intel" ? l.helper : null;
+  return gpuHere ? l.helper : null;
 }
 
 /**
@@ -292,8 +303,9 @@ export async function resolveDrive(): Promise<DriveLink> {
     }
   }
   const machines = machinesFrom(found, seen);
-  const best = pickBest(found);
-  const other = best ? found.find((f) => f.id !== best.id) : undefined;
+  const order = offloadOrder(found);
+  const best = order[0] ?? null;
+  const other = order[1]; // next in the offload order: chat and code while the GPU renders, and failover
   const helper = other ? { id: other.id, base: other.base, remote: !other.here } : null;
   const peers: Peer[] = found.map((f) => ({ id: f.id, base: f.base, remote: !f.here, status: f.status }));
   if (best) {

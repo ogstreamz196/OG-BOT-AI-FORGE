@@ -164,7 +164,14 @@ export async function watchRender(
       emit({ phase: ph, text: ph === "loading" && Date.now() - t0 > 20_000 ? "Loading models into the GPU (the first render after a restart takes longest)" : nodeActivity(cls) });
       return;
     }
-    if (running) emit({ phase: "loading", text: "Starting on the GPU" });
+    if (running)
+      emit({
+        phase: "loading",
+        text:
+          Date.now() - t0 > 20_000
+            ? "Loading the models into the GPU (the first render after a restart takes a minute or two)"
+            : "Starting on the GPU",
+      });
     else if (ahead != null) emit({ phase: "queued", text: ahead > 0 ? `Waiting in line · ${ahead} ahead` : "Next in line", ahead });
   };
 

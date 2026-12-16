@@ -197,5 +197,11 @@ describe("three setups, each on its own", () => {
     expect(pickBest([intel, undocked])?.id).toBe("intel"); // else the always-on Intel PC
     expect(pickBest([intel, { ...undocked, here: true }])?.id).toBe("pocket"); // or this computer
     expect(machinesFrom([intel], [])[1]).toMatchObject({ online: false, gpu: false });
+    // Offload order with the 5080 docked: GPU machine, then the Pocket 4, then the Intel PC.
+    const { offloadOrder } = await import("@/lib/drive-link");
+    expect(offloadOrder([{ ...intel, here: true }, pocket]).map((f) => f.id)).toEqual(["pocket", "intel"]);
+    const gpuOnIntel = { ...intel, status: st("intel", "ultra") };
+    expect(offloadOrder([undocked, gpuOnIntel]).map((f) => f.id)).toEqual(["intel", "pocket"]);
+    expect(offloadOrder([{ ...undocked, here: true }, intel]).map((f) => f.id)).toEqual(["pocket", "intel"]);
   });
 });

@@ -97,6 +97,7 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 
 ## Sharing the work across machines
 - While the RTX 5080 is docked, `pickBest` always picks the Pocket 4 + 5080, even on the Intel PC where the studio runs locally. Every machine and the phone then use the same beast-mode model, ComfyUI and beast theme (`beastVerified` reads the picked machine's live report). Undocked: this computer first, then the Intel PC.
+- Offload order (the owner, 2026-12-16, `offloadOrder`): with the 5080 docked, the GPU machine first, then the Pocket 4, then the Intel PC. The first takes the work; the next is the helper for chat and code while the GPU renders, and the failover. Image Studio shows "Loading the models into the GPU" after 20 s with no node info (the first Z-Image load from the drive takes a minute or two).
 - When the Pocket 4 + RTX 5080 is the main machine and the Intel PC is also on, `resolveDrive` keeps the Intel as `link.helper`.
 - While Image Studio renders (`setGpuBusy`), Ollama chat/generate calls go to the Intel PC (`shareUrl` in the fetch wrapper); if the Intel lacks the model (any non-OK reply) the call falls back to the Pocket. Model lists and pulls never move.
 - Pairing is per machine (`create_drive_key(p_machine)`, docs/sql/2026-12-16-drive-key-per-machine.sql). The old single key meant pairing one machine silently cancelled the other. "Pair this computer (1 click)" posts its key to the local drive server's `/og/pair` (local only).
