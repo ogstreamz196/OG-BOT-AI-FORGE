@@ -102,7 +102,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   exits, and the new server retries the port (`bind_server`, daemon threads). Safety net (kit 1.8.3):
   the drive watcher checks the drive server every minute and, after two misses, runs
   `launch-hub.bat server` (stops a hung server, starts a fresh one, no window). A kit update also
-  refreshes and restarts the installed watcher (`refresh_watcher`).
+  refreshes and restarts the installed watcher (`refresh_watcher`). Kit 1.8.4: `main()` binds the
+  port before anything else, so a second copy quits before opening a tunnel (a dying copy's address
+  used to overwrite the live one), and `register` re-saves the live address every 5 minutes
+  (`HEARTBEAT_S`). launch-hub only stops a drive server that started over 3 minutes ago.
 - The 16 GB RTX 5080 holds one big job at a time (kit 1.8.2): before a render the drive server
   unloads Ollama's models (`gpu_handoff` / `free_ollama_vram`), and the next chat asks an idle ComfyUI
   to drop its models (`/free`). `comfy_keeper_loop` restarts ComfyUI when it stops (3 tries per

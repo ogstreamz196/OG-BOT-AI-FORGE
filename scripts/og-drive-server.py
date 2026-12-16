@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.3"
+VERSION = "1.8.4"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1107,9 +1107,11 @@ def register(cfg: dict) -> None:
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             ok = json.load(r) is True
+        was = state["registered"]
         state["registered"] = ok
         state["remote_note"] = "" if ok else "key_rejected"
-        log("Remote access ON: the studio can reach this drive from any device" if ok else "Pairing key rejected: pair this machine again")
+        if ok != was or not ok:  # the 5-minute heartbeat stays quiet
+            log("Remote access ON: the studio can reach this drive from any device" if ok else "Pairing key rejected: pair this machine again")
     except Exception as e:  # noqa: BLE001
         state["remote_note"] = "register_failed"
         log(f"Registration failed: {e}")
@@ -1199,6 +1201,7 @@ KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/s
 KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
+HEARTBEAT_S = 5 * 60
 _running: dict = {"tunnel": None, "server": None}
 
 
@@ -1330,6 +1333,7 @@ def online_loop(cfg: dict) -> None:
     tunnel: subprocess.Popen | None = None
     updated = False
     next_kit_check = time.time() + 60
+    next_beat = time.time() + HEARTBEAT_S
     while True:
         up = internet(cfg)
         if up != state["online"]:
@@ -1345,6 +1349,11 @@ def online_loop(cfg: dict) -> None:
         if up and cfg.get("auto_update_kit", True) and time.time() >= next_kit_check:
             next_kit_check = time.time() + KIT_CHECK_S
             threading.Thread(target=check_kit_update, daemon=True).start()
+        # Heartbeat: re-save this machine's live address every 5 minutes, so a stale one (another
+        # copy's tunnel, a restart) heals by itself and "last on" in the studio stays true.
+        if up and state["public_url"] and time.time() >= next_beat:
+            next_beat = time.time() + HEARTBEAT_S
+            threading.Thread(target=register, args=(cfg,), daemon=True).start()
         time.sleep(30)
 
 
@@ -1384,6 +1393,14 @@ def dock_loop(cfg: dict) -> None:
 def main() -> None:
     global repair
     cfg = load_config()
+    # Take the port first: a second copy (setup and the watcher both starting the hub) must quit
+    # here, before it opens a tunnel and saves an address that dies with it (kit 1.8.3 did that).
+    try:
+        server = bind_server(make_handler(cfg))
+    except OSError:
+        log(f"Port {PORT} busy: the drive server is already running")
+        return
+    _running["server"] = server
     if SelfRepair:
         repair = SelfRepair(HERE, ROOT, cfg, log)
         threading.Thread(target=repair_loop, daemon=True).start()
@@ -1398,12 +1415,6 @@ def main() -> None:
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
-    try:
-        server = bind_server(make_handler(cfg))
-    except OSError:
-        log(f"Port {PORT} busy: the drive server is probably already running")
-        return
-    _running["server"] = server
     log(f"Studio link: http://127.0.0.1:{PORT}/og/status")
     server.serve_forever()
 

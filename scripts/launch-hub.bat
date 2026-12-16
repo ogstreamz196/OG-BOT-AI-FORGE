@@ -35,8 +35,13 @@ if %errorlevel%==0 (
   echo Drive server already running.
   goto server_done
 )
-REM Not answering: stop any drive server that hung (it holds no port, it's just stuck), then start fresh.
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -and $_.CommandLine.Contains('og-drive-server.py') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+REM Not answering. One that started in the last 3 minutes is still starting: leave it. Older ones are
+REM stuck: stop them, then start fresh.
+powershell -NoProfile -Command "$p = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -and $_.CommandLine.Contains('og-drive-server.py') }); if (@($p | Where-Object { $_.CreationDate -gt (Get-Date).AddMinutes(-3) }).Count -gt 0) { exit 2 }; $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; exit 0"
+if %errorlevel%==2 (
+  echo Drive server is starting.
+  goto server_done
+)
 echo Starting the OG-BOT drive server: scanning hardware, starting engines ...
 start "OG-BOT drive server" /min "%PY%" "%~dp0og-drive-server.py"
 :server_done

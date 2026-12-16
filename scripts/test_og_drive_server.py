@@ -519,6 +519,29 @@ class RestartNeverHangsTests(unittest.TestCase):
             ogds.PORT = old_port
 
 
+class SecondCopyQuitsFirstTests(unittest.TestCase):
+    """Kit 1.8.3: a second copy opened a tunnel and saved its address, then quit: the saved address died."""
+
+    def test_port_taken_means_no_tunnel_no_engines(self):
+        calls = []
+        saved = {n: getattr(ogds, n) for n in ("bind_server", "scan_hardware", "start_engines", "load_config")}
+        def busy(*a, **k):
+            raise OSError("port in use")
+        ogds.bind_server = busy
+        ogds.scan_hardware = lambda *a, **k: calls.append("scan") or {"tier": "handheld"}
+        ogds.start_engines = lambda *a, **k: calls.append("engines")
+        ogds.load_config = lambda: {"drive_key": "x"}
+        try:
+            ogds.main()
+        finally:
+            for n, f in saved.items():
+                setattr(ogds, n, f)
+        self.assertEqual(calls, [])
+
+    def test_heartbeat_keeps_the_address_fresh(self):
+        self.assertEqual(ogds.HEARTBEAT_S, 300)
+
+
 class WatcherRefreshTests(unittest.TestCase):
     def test_updates_the_installed_watcher_only_when_it_changed(self):
         import tempfile
