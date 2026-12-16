@@ -21,7 +21,7 @@ import { saveText } from "@/lib/drive-setup";
 import { cn } from "@/lib/utils";
 import { usage } from "@/lib/usage";
 import { creationUrl, gallery, useGallery } from "@/lib/gallery";
-import { setGpuBusy, shareTarget, useDriveLink } from "@/lib/drive-link";
+import { MACHINE_LABEL, machineOf, setGpuBusy, shareTarget, useDriveLink, type DriveStatus } from "@/lib/drive-link";
 import { workspace } from "@/lib/workspace";
 import { wrapBlock } from "@/lib/web-blocks";
 import { connectors } from "@/lib/connectors";
@@ -55,7 +55,7 @@ import {
   type EngineChoice,
 } from "@/lib/image-gen";
 import type { Creation } from "@/lib/gallery";
-import { watchRender, type RenderStatus } from "@/lib/comfy-progress";
+import { comfyOffNote, watchRender, type RenderStatus } from "@/lib/comfy-progress";
 import { useBeastMode } from "./BeastMode";
 import {
   fetchVideoCapability,
@@ -173,6 +173,37 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
   useEffect(() => {
     void connect();
   }, [connect]);
+
+  // ComfyUI is off: read the drive's own report and keep checking, so it connects by itself
+  // once ComfyUI is back (kit 1.8.2 restarts it after a crash).
+  const [liveStatus, setLiveStatus] = useState<DriveStatus | null>(null);
+  const driveBase = drive.mode === "local" || drive.mode === "remote" ? drive.base : null;
+  useEffect(() => {
+    if (comfyOk !== false) return;
+    let stop = false;
+    const tick = async () => {
+      if (driveBase) {
+        try {
+          const r = await fetch(`${driveBase}/og/status`);
+          if (r.ok && !stop) setLiveStatus((await r.json()) as DriveStatus);
+        } catch {
+          /* the machine is off */
+        }
+      }
+      if (!stop) void connect();
+    };
+    const t = window.setInterval(() => void tick(), 10_000);
+    void tick();
+    return () => {
+      stop = true;
+      window.clearInterval(t);
+    };
+  }, [comfyOk, driveBase, connect]);
+  const offStatus = liveStatus ?? drive.status ?? null;
+  const offNote = comfyOffNote(
+    offStatus,
+    drive.mode === "local" ? "this computer" : offStatus ? MACHINE_LABEL[machineOf(offStatus.hardware)] : "the Pocket 4",
+  );
   // Docking or undocking changes the best order: rescan.
   useEffect(() => {
     if (comfyOk) void connect();
@@ -817,11 +848,13 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
             )
           ) : (
             <div className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
-              <p className="text-foreground">The image engine is off.</p>
-              <p>
-                It starts with the drive when the laptop is docked to the RTX 5080. Already docked?
-                Press Retry. You can also copy the workflow and run it in ComfyUI yourself.
-              </p>
+              <p className="text-foreground">{offNote.title}</p>
+              <p>{offNote.body}</p>
+              {offNote.retry && (
+                <p className="flex items-center gap-1">
+                  <RefreshCw className="h-3 w-3 animate-spin" /> Checking again every 10 seconds.
+                </p>
+              )}
               <div className="flex gap-2">
                 <Btn variant="ghost" onClick={() => void connect()}>
                   <RefreshCw className="mr-1 inline h-3 w-3" /> Retry

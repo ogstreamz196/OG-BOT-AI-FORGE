@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -76,7 +76,10 @@ except Exception:  # noqa: BLE001
 repair = None  # set in main()
 
 state: dict = {"hardware": {}, "tier": "handheld", "public_url": None, "online": False,
-               "registered": False, "remote_note": "", "last_update": None, "log": []}
+               "registered": False, "remote_note": "", "last_update": None, "log": [],
+               "gpu_owner": None}
+# ComfyUI keeper: when it was last started and its recent restarts (it restarts itself after a crash).
+comfy_keep: dict = {"started_at": None, "restarts": []}
 _token_cache: dict[str, tuple[str, float]] = {}
 
 
@@ -599,10 +602,163 @@ def start_engines(tier: str) -> None:
     if os.path.exists(os.path.join(portable, "python_embeded", "python.exe")):
         spawn([os.path.join(portable, "python_embeded", "python.exe"), "-s", os.path.join("ComfyUI", "main.py"),
                "--windows-standalone-build", *args], portable, CUDA_ONLY, "comfyui.log")
+        comfy_keep["started_at"] = time.time()
         log("Started ComfyUI (portable)")
     elif os.path.exists(os.path.join(ROOT, "ComfyUI", "main.py")):
         spawn([sys.executable, "main.py", *args], os.path.join(ROOT, "ComfyUI"), CUDA_ONLY, "comfyui.log")
+        comfy_keep["started_at"] = time.time()
         log("Started ComfyUI")
+
+
+# ── GPU handoff: the 16 GB RTX 5080 holds one big job at a time ────────────────
+# The warm 14B chat model takes ~12 GB. Image models need most of the card, so a render
+# starting next to it crawls ("Starting on the GPU" for minutes) or crashes ComfyUI.
+def gpu_handoff(owner: str | None, port: int, method: str, target: str) -> str | None:
+    """What to free before this request reaches an engine on the docked GPU. Pure + tested."""
+    if method != "POST":
+        return None
+    if port == COMFY_PORT and target.startswith("/prompt") and owner != "comfy":
+        return "free_ollama"  # a render is starting: unload the chat model
+    if port == OLLAMA_PORT and target.startswith(("/api/chat", "/api/generate")) and owner == "comfy":
+        return "free_comfy"  # chat after a render: let ComfyUI drop its models (only when idle)
+    return None
+
+
+def ollama_loaded() -> list[str]:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/ps", timeout=3) as r:
+            return [m.get("name") or m.get("model") for m in json.load(r).get("models", [])
+                    if m.get("name") or m.get("model")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def free_ollama_vram() -> list[str]:
+    """Unload Ollama's models from the GPU (they reload by themselves on the next chat)."""
+    names = ollama_loaded()
+    for name in names:
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/generate", method="POST",
+                                         data=json.dumps({"model": name, "keep_alive": 0}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                r.read()
+        except Exception:  # noqa: BLE001
+            pass
+    if names:
+        log(f"Freed the RTX 5080 for the render (unloaded {', '.join(names)})")
+    return names
+
+
+def comfy_idle() -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{COMFY_PORT}/queue", timeout=3) as r:
+            q = json.load(r)
+        return not q.get("queue_running") and not q.get("queue_pending")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def free_comfy_vram() -> bool:
+    """ComfyUI is idle: ask it to drop its models so the chat model gets the whole GPU."""
+    if not port_open(COMFY_PORT) or not comfy_idle():
+        return False
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{COMFY_PORT}/free", method="POST",
+                                     data=json.dumps({"unload_models": True, "free_memory": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read()
+        log("Freed the RTX 5080 for chat (image models unloaded; the next render reloads them)")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def before_engine(port: int, method: str, target: str) -> None:
+    if state["tier"] != "ultra":
+        return
+    action = gpu_handoff(state.get("gpu_owner"), port, method, target)
+    if action == "free_ollama":
+        free_ollama_vram()
+        state["gpu_owner"] = "comfy"
+    elif action == "free_comfy" and free_comfy_vram():
+        state["gpu_owner"] = "ollama"
+
+
+# ── ComfyUI keeper: restart it when it stops (a crash used to leave it off until a reboot) ──
+COMFY_START_GRACE = 150  # seconds ComfyUI may take to open its port after starting
+COMFY_MAX_RESTARTS = 3   # in 10 minutes; then it waits and shows the error instead of looping
+
+
+def comfy_keeper_step(now: float, tier: str, is_open: bool, keep: dict) -> str | None:
+    """'start' when ComfyUI should be (re)started now, else None. Pure + tested."""
+    if tier != "ultra" or is_open:
+        return None
+    started = keep.get("started_at")
+    if started and now - started < COMFY_START_GRACE:
+        return None  # still starting
+    if len([t for t in keep.get("restarts", []) if now - t < 600]) >= COMFY_MAX_RESTARTS:
+        return None  # keeps crashing: leave it off and report the error
+    return "start"
+
+
+def comfy_state(now: float | None = None) -> str:
+    now = now or time.time()
+    if port_open(COMFY_PORT):
+        return "running"
+    if state["tier"] != "ultra":
+        return "needs_dock"
+    if not comfy_installed():
+        return "not_installed"
+    started = comfy_keep.get("started_at")
+    if started and now - started < COMFY_START_GRACE:
+        return "starting"
+    if len([t for t in comfy_keep["restarts"] if now - t < 600]) >= COMFY_MAX_RESTARTS:
+        return "crashed"
+    return "stopped"
+
+
+def comfy_last_error(path: str | None = None) -> str:
+    """The last error line in ComfyUI's log, for the studio to show when it won't stay up."""
+    path = path or os.path.join(HERE, "logs", "comfyui.log")
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 20000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        if re.search(r"error|out of memory|exception|traceback", line, re.I):
+            return line.strip()[:300]
+    return ""
+
+
+def comfy_installed() -> bool:
+    return os.path.exists(os.path.join(ROOT, "ComfyUI_windows_portable", "python_embeded", "python.exe")) or \
+        os.path.exists(os.path.join(ROOT, "ComfyUI", "main.py"))
+
+
+def comfy_keeper_tick() -> None:
+    now = time.time()
+    if not comfy_installed():
+        return
+    if comfy_keeper_step(now, state["tier"], port_open(COMFY_PORT), comfy_keep) == "start":
+        if comfy_keep.get("started_at"):
+            log(f"ComfyUI stopped: restarting it. {comfy_last_error()}".strip())
+        comfy_keep["restarts"] = [t for t in comfy_keep["restarts"] if now - t < 600] + [now]
+        state["gpu_owner"] = None
+        start_engines(state["tier"])
+
+
+def comfy_keeper_loop() -> None:
+    while True:
+        time.sleep(15)
+        try:
+            comfy_keeper_tick()
+        except Exception as e:  # noqa: BLE001
+            log(f"ComfyUI keeper: {e}")
 
 
 WARM_MODEL = "qwen2.5-coder:14b"
@@ -843,11 +999,20 @@ def make_handler(cfg: dict):
                 except Exception:  # noqa: BLE001
                     pass
             try:
+                before_engine(port, self.command, target)
+            except Exception as e:  # noqa: BLE001
+                log(f"GPU handoff skipped: {e}")
+            try:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=900)
                 conn.request(self.command, target, body,
                              {"Content-Type": self.headers.get("Content-Type", "application/json")})
                 resp = conn.getresponse()
             except OSError:
+                if port == COMFY_PORT:
+                    threading.Thread(target=comfy_keeper_tick, daemon=True).start()
+                    self.reply(503, {"error": "ComfyUI is not running", "state": comfy_state(),
+                                     "detail": comfy_last_error()})
+                    return
                 self.reply(502, {"error": "engine not running"})
                 return
             self.send_response(resp.status)
@@ -909,6 +1074,7 @@ def status_body() -> dict:
     return {"ok": True, "version": VERSION, "hardware": state["hardware"], "tier": state["tier"],
             "roster": ROSTER[state["tier"]],
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
+            "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
             "beast": state["tier"] == "ultra",
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
@@ -1175,6 +1341,7 @@ def main() -> None:
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
+    threading.Thread(target=comfy_keeper_loop, daemon=True).start()
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(cfg))
     except OSError:

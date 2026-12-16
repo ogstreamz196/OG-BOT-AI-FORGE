@@ -445,5 +445,42 @@ class PairingTests(unittest.TestCase):
                 ogds.HERE = old
 
 
+class GpuHandoffTests(unittest.TestCase):
+    """The 16 GB RTX 5080 holds one big job: renders unload the chat model, chat after a render frees ComfyUI."""
+
+    def test_render_unloads_chat_model(self):
+        C, O = ogds.COMFY_PORT, ogds.OLLAMA_PORT
+        self.assertEqual(ogds.gpu_handoff(None, C, "POST", "/prompt"), "free_ollama")
+        self.assertEqual(ogds.gpu_handoff("ollama", C, "POST", "/prompt"), "free_ollama")
+        self.assertIsNone(ogds.gpu_handoff("comfy", C, "POST", "/prompt"))  # already the GPU's
+        self.assertIsNone(ogds.gpu_handoff(None, C, "GET", "/queue"))
+        self.assertEqual(ogds.gpu_handoff("comfy", O, "POST", "/api/chat"), "free_comfy")
+        self.assertIsNone(ogds.gpu_handoff(None, O, "POST", "/api/chat"))
+        self.assertIsNone(ogds.gpu_handoff("comfy", O, "GET", "/api/tags"))
+
+
+class ComfyKeeperTests(unittest.TestCase):
+    """ComfyUI restarts itself after a crash, waits while it starts, and stops looping if it keeps crashing."""
+
+    def test_keeper(self):
+        step = ogds.comfy_keeper_step
+        self.assertIsNone(step(1000, "handheld", False, {"started_at": None, "restarts": []}))  # needs the dock
+        self.assertIsNone(step(1000, "ultra", True, {"started_at": 1, "restarts": []}))  # running
+        self.assertEqual(step(1000, "ultra", False, {"started_at": 1, "restarts": []}), "start")  # crashed
+        self.assertIsNone(step(1000, "ultra", False, {"started_at": 950, "restarts": []}))  # still starting
+        self.assertIsNone(step(1000, "ultra", False, {"started_at": 1, "restarts": [700, 800, 900]}))  # keeps crashing
+        self.assertEqual(step(2000, "ultra", False, {"started_at": 1, "restarts": [700, 800, 900]}), "start")  # later
+
+    def test_last_error_from_log(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False, encoding="utf-8") as f:
+            f.write("Starting server\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2 GiB\nPrompt executed\n")
+        try:
+            self.assertIn("out of memory", ogds.comfy_last_error(f.name))
+        finally:
+            os.remove(f.name)
+        self.assertEqual(ogds.comfy_last_error(os.path.join(os.path.dirname(__file__), "no-such.log")), "")
+
+
 if __name__ == "__main__":
     unittest.main()

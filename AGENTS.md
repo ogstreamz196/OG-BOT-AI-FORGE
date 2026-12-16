@@ -98,6 +98,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `VERSION` in `og-drive-server.py` and update `scripts/kit-version.json`
   (`src/test/kit-version.test.ts` fails until you do). The owner should never have to run the
   setup again.
+- The 16 GB RTX 5080 holds one big job at a time (kit 1.8.2): before a render the drive server
+  unloads Ollama's models (`gpu_handoff` / `free_ollama_vram`), and the next chat asks an idle ComfyUI
+  to drop its models (`/free`). `comfy_keeper_loop` restarts ComfyUI when it stops (3 tries per
+  10 minutes, then it reports `comfy.state` "crashed" with the last log error); Image Studio shows that
+  state (`comfyOffNote`) and reconnects by itself every 10 s.
 - Nothing relies on one machine: Ollama calls fail over to the other machine (`failoverUrl`).
   There is no model split across machines (the owner removed it: too slow).
 

@@ -35,6 +35,11 @@ export type DriveStatus = {
   hardware: DriveHardware;
   tier: "ultra" | "handheld";
   services: { ollama: boolean; comfyui: boolean };
+  /** Kit 1.8.2+: ComfyUI restarts itself after a crash; this says where it is. */
+  comfy?: {
+    state: "running" | "starting" | "stopped" | "crashed" | "needs_dock" | "not_installed";
+    error: string;
+  };
   online: boolean;
   public_url: string | null;
   registered: boolean;

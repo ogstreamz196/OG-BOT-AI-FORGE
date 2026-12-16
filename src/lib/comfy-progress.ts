@@ -1,3 +1,4 @@
+import type { DriveStatus } from "./drive-link";
 import { nodeActivity, parseHistoryImages, type ComfyImage } from "./image-gen";
 
 /**
@@ -238,5 +239,48 @@ export async function watchRender(
     }
   } finally {
     close?.();
+  }
+}
+
+/**
+ * What Image Studio says while ComfyUI is off, from the drive's own report (kit 1.8.2+).
+ * `retry` = keep checking by itself. Pure + tested.
+ */
+export function comfyOffNote(
+  status: Pick<DriveStatus, "tier" | "comfy" | "version"> | null,
+  where: string,
+): { title: string; body: string; retry: boolean } {
+  const c = status?.comfy;
+  if (!status)
+    return {
+      title: "The image engine is off.",
+      body: "Turn on the Pocket 4 docked to the RTX 5080. This page checks again by itself.",
+      retry: true,
+    };
+  if (status.tier !== "ultra")
+    return {
+      title: "The image engine needs the RTX 5080.",
+      body: `Dock the Pocket 4 to the RTX 5080: ComfyUI starts by itself within a minute.`,
+      retry: true,
+    };
+  switch (c?.state) {
+    case "starting":
+      return { title: `The image engine is starting on ${where}.`, body: "This takes up to two minutes. This page connects by itself.", retry: true };
+    case "stopped":
+      return { title: `The image engine stopped on ${where}.`, body: "It's restarting by itself. This page connects as soon as it's back.", retry: true };
+    case "crashed":
+      return {
+        title: `The image engine keeps stopping on ${where}.`,
+        body: `${c.error ? `Last error: ${c.error} ` : ""}It tries again in a few minutes. A smaller model (8-bit Flux or SDXL) or batch 1 usually fixes it.`,
+        retry: true,
+      };
+    case "not_installed":
+      return { title: "ComfyUI isn't on the drive yet.", body: "Run the 1-click setup on the docked Pocket 4 to install it.", retry: false };
+    default:
+      return {
+        title: "The image engine is off.",
+        body: `${where} is docked but ComfyUI isn't answering. It restarts by itself once the kit has updated (kit 1.8.2). This page checks again by itself.`,
+        retry: true,
+      };
   }
 }
