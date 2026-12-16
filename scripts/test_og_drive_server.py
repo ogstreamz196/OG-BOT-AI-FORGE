@@ -395,9 +395,9 @@ class KitSelfUpdateTests(unittest.TestCase):
         return d, ogds.check_kit_update(fetch=fetch, restart=False)
 
     def test_newer_kit_is_swapped_in_with_a_backup(self):
-        d, r = self.run_update("1.9.0")
+        d, r = self.run_update("9.9.0")
         self.assertTrue(r["updated"])
-        self.assertIn(b'"1.9.0"', open(os.path.join(d, "og-drive-server.py"), "rb").read())
+        self.assertIn(b'"9.9.0"', open(os.path.join(d, "og-drive-server.py"), "rb").read())
         self.assertEqual(open(os.path.join(d, "launch-hub.bat"), "rb").read(), b"new\r\n")  # CRLF kept
         self.assertTrue(os.path.exists(os.path.join(d, "launch-hub.bat.bak")))
 

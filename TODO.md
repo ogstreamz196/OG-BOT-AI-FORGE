@@ -1,7 +1,7 @@
 # OGSTREAMZ presentz OFFLINE FORGE · to-do list
 
 _Powered by OG BOT._ Live at **https://offline.ogbot.co.uk**. Everything runs from the drive
-(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-14.
+(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-16.
 
 Legend: **[you]** = needs you (hardware, accounts, settings) · **[dev]** = code work Claude can do ·
 P1 = next, P2 = soon, P3 = polish.
@@ -13,6 +13,8 @@ P1 = next, P2 = soon, P3 = polish.
 _Nothing right now._
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
+
+- [ ] **[you] Move to the Pocket 4 for good (kit 1.9.0)** — on the Pocket 4 with the drive in: Setup Guide → *Download 1-click setup* → run it → press **P**. It copies everything to `E:\OFFLINE FORGE\OG BOT` (run again if it stops) and from then on the drive isn't needed. Wipe the drive's copy only once the Forge shows the Pocket working without it.
 
 - [ ] **[you] Kit 1.5.0 on every machine** — run the 1-click setup: **D** on the Pocket 4 while docked (updates the drive), **T** on the Intel PC (say Y to start with Windows) and **T** on the Pocket 4 undocked (say N; use the desktop icons). Copy `og-drive.json` into each local kit folder for remote access. Docking switches the laptop's own AI mode off and undocking switches it back on, by themselves (kit 1.4.2).
 
@@ -128,6 +130,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-16 · Pocket 4 home (kit 1.9.0): 1-click setup option P moves the whole drive to `E:\OFFLINE FORGE\OG BOT` and runs it from there at every sign-in, docked or not; the watcher ignores the drive after that (`home.txt`).
 
 - 2026-12-16 · Models switch on and off (kit 1.8.9): the chat model and the image models unload after 15 min unused (`idle_unload_min` in og-drive.json, 0 = never) to free RAM/VRAM, and opening Image Studio or the Build chat switches the GPU over before the first request (`/og/engine/prepare`, `prepareEngine`).
 
