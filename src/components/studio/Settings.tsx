@@ -29,6 +29,7 @@ import { connectors } from "@/lib/connectors";
 import { openTool } from "@/lib/open-tool";
 import { DriveSetupButton } from "./DriveSetupButton";
 import { MachineList } from "./Machines";
+import { PairThisComputer, SplitModel } from "./SplitModel";
 import { overLimit } from "@/lib/orchestrator";
 import {
   pullModel,
@@ -109,6 +110,8 @@ export function Settings() {
         <Panel title="Your machines">
           <div className="space-y-3 text-sm">
             <MachineList />
+            <PairThisComputer />
+            <SplitModel />
             <p className="font-mono text-[11px] text-muted-foreground">{drive.message}</p>
             <p className="text-xs text-muted-foreground">
               New laptop, or the kit is out of date? Run the 1-click setup with the drive plugged

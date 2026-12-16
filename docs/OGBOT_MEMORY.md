@@ -98,5 +98,6 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 ## Sharing the work across machines
 - When the Pocket 4 + RTX 5080 is the main machine and the Intel PC is also on, `resolveDrive` keeps the Intel as `link.helper`.
 - While Image Studio renders (`setGpuBusy`), Ollama chat/generate calls go to the Intel PC (`shareUrl` in the fetch wrapper); if the Intel lacks the model (any non-OK reply) the call falls back to the Pocket. Model lists and pulls never move.
-- One model is never split across machines over the network (far slower than one machine).
+- Optional, experimental: Settings → Your machines → "Split one big model" (`SplitModel.tsx`, kit 1.7.0). The RTX 5080 machine runs llama.cpp's llama-server on Ollama's own GGUF file with `--rpc` to the other machine's rpc-server (its home-network address only, port 50052). The drive server turns Ollama-style `/split/api/chat|generate` calls into llama-server's OpenAI API, so every tool works unchanged when "Use it for chat and code" is on. Up to 32B only for the split (pulls need the `X-OG-Split: 1` header); normal use keeps the 14B limit.
+- Pairing is per machine (`create_drive_key(p_machine)`, docs/sql/2026-12-16-drive-key-per-machine.sql). The old single key meant pairing one machine silently cancelled the other. "Pair this computer (1 click)" posts its key to the local drive server's `/og/pair` (local only).
 

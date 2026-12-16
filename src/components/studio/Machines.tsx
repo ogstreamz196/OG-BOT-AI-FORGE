@@ -115,7 +115,9 @@ export function MachineList() {
                   ? "not docked"
                   : r.lastSeen
                     ? `off · last on ${ago(r.lastSeen)}`
-                    : "off"}
+                    : r.key === "gpu"
+                      ? "off"
+                      : "not seen yet · open Settings on it and press Pair this computer"}
           </span>
         </li>
       ))}

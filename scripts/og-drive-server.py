@@ -31,12 +31,13 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -76,7 +77,8 @@ except Exception:  # noqa: BLE001
 repair = None  # set in main()
 
 state: dict = {"hardware": {}, "tier": "handheld", "public_url": None, "online": False,
-               "registered": False, "last_update": None, "log": []}
+               "registered": False, "remote_note": "", "last_update": None, "log": [],
+               "split": {"role": None, "phase": "off", "model": None, "error": None, "helpers": []}}
 _token_cache: dict[str, tuple[str, float]] = {}
 
 
@@ -125,6 +127,21 @@ def ram_gb() -> float | None:
         return None
 
 
+def lan_ip() -> str | None:
+    """This computer's address on the home network (no traffic is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            u.connect(("192.0.2.1", 9))
+            ip = u.getsockname()[0]
+        return ip if is_private_ip(ip) else None
+    except OSError:
+        return None
+
+
+def is_private_ip(ip: str) -> bool:
+    return bool(re.fullmatch(r"(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+", ip or ""))
+
+
 def parse_nvidia_smi(out: str) -> list[dict]:
     """Rows of `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits`."""
     gpus = []
@@ -167,6 +184,7 @@ def scan_hardware(quiet: bool = False) -> dict:
         "scanned_at": int(time.time()),
     }
     hw["machine"] = machine_id(hw)
+    hw["lan_ip"] = lan_ip()
     label = f"{hw['gpu']} {hw['vram_gb']} GB" if best else "no NVIDIA GPU (eGPU not connected)"
     if not quiet:
         log(f"Hardware: {label} · RAM {hw['ram_gb']} GB -> {tier.upper()} tier")
@@ -641,7 +659,7 @@ def make_handler(cfg: dict):
             if origin_allowed(origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
-                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-OG-Split")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
 
@@ -761,6 +779,40 @@ def make_handler(cfg: dict):
                 else:
                     self.reply(404, {"error": "not found"})
                 return
+            if path == "/og/pair" and self.command == "POST":
+                # Only from this computer's own studio, never through the tunnel or another website.
+                origin = self.headers.get("Origin")
+                if is_remote(self.headers) or (origin and not origin_allowed(origin)):
+                    self.reply(403, {"error": "pair from this computer's studio"})
+                    return
+                ok = save_pairing(cfg, str(self.body_json().get("drive_key", "")))
+                self.reply(200 if ok else 400, {"ok": ok})
+                return
+            if path.startswith("/og/split"):
+                if not self.allowed():
+                    return
+                b = self.body_json() if self.command == "POST" else {}
+                if path == "/og/split" and self.command == "GET":
+                    self.reply(200, split_status())
+                elif path == "/og/split/helper" and self.command == "POST":
+                    if b.get("on", True):
+                        self.reply(200, start_helper(str(b.get("tag") or "") or None))
+                    else:
+                        stop_split("helper")
+                        self.reply(200, {"ok": True})
+                elif path == "/og/split/start" and self.command == "POST":
+                    self.reply(200, start_main(str(b.get("model", "")), [str(h) for h in b.get("helpers") or []],
+                                               int(b.get("ctx") or 8192)))
+                elif path == "/og/split/stop" and self.command == "POST":
+                    stop_split("main")
+                    self.reply(200, {"ok": True})
+                else:
+                    self.reply(404, {"error": "not found"})
+                return
+            if path.startswith("/split/"):
+                if self.allowed():
+                    self.split_chat(path[len("/split"):])
+                return
             if path == "/og/status":
                 if self.command == "GET" and self.allowed():
                     self.reply(200, status_body())
@@ -774,13 +826,76 @@ def make_handler(cfg: dict):
 
         do_GET = do_POST = do_DELETE = route
 
+        def split_chat(self, target: str):
+            """Ollama-style chat for the split model, so every tool works unchanged."""
+            sp = state["split"]
+            if target == "/api/tags":
+                models = [{"name": sp["model"], "model": sp["model"]}] if sp["phase"] == "running" else []
+                self.reply(200, {"models": models})
+                return
+            if target not in ("/api/chat", "/api/generate") or self.command != "POST":
+                self.reply(404, {"error": "not found"})
+                return
+            if sp["phase"] != "running":
+                self.reply(503, {"error": "The split model isn't running. Start it in Machines."})
+                return
+            body = self.body_json()
+            gen = target == "/api/generate"
+            req = ollama_to_openai(body, gen)
+            name = sp["model"] or "split"
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", SPLIT_PORT, timeout=900)
+                conn.request("POST", "/v1/chat/completions", json.dumps(req).encode(), {"Content-Type": "application/json"})
+                resp = conn.getresponse()
+            except OSError:
+                self.reply(502, {"error": "llama.cpp isn't answering"})
+                return
+            if resp.status != 200:
+                self.reply(502, {"error": f"llama.cpp error {resp.status}: {resp.read(300).decode('utf-8', 'replace')}"})
+                return
+            if not req["stream"]:
+                d = json.loads(resp.read() or b"{}")
+                text = ((d.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+                self.reply(200, json.loads(openai_piece_to_ollama(text, name, gen, True)))
+                return
+            self.send_response(200)
+            self.cors()
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+
+            def send(b: bytes):
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(b), b))
+                self.wfile.flush()
+            try:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        piece = ((json.loads(data).get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                    except ValueError:
+                        continue
+                    if piece:
+                        send(openai_piece_to_ollama(piece, name, gen, False))
+                send(openai_piece_to_ollama("", name, gen, True))
+                self.wfile.write(b"0\r\n\r\n")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                conn.close()
+
         def proxy(self, port: int, target: str):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
             if port == OLLAMA_PORT and body and self.command == "POST" and target.startswith("/api/pull"):
                 try:
                     name = json.loads(body).get("model") or json.loads(body).get("name") or ""
-                    if model_too_big(name):
+                    split_ok = self.headers.get("X-OG-Split") == "1" and not model_too_big(name, SPLIT_MAX_B)
+                    if model_too_big(name) and not split_ok:
                         self.reply(403, {"error": f"{name} is over the {MAX_PARAMS_B}B limit for 16 GB VRAM"})
                         return
                 except Exception:  # noqa: BLE001
@@ -814,9 +929,238 @@ def make_handler(cfg: dict):
     return Handler
 
 
-def model_too_big(name: str) -> bool:
+def save_pairing(cfg: dict, key: str) -> bool:
+    """Store this machine's own pairing key (from the studio's 1-click Pair) and go online."""
+    if not re.fullmatch(r"[0-9a-f]{64}", key or ""):
+        return False
+    path = os.path.join(HERE, "og-drive.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001
+        data = {}
+    data.update({"drive_key": key, "remote": True})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    cfg["drive_key"], cfg["remote"] = key, True
+    log("Paired: this machine now tells your other machines where it is")
+    if state["public_url"]:
+        threading.Thread(target=register, args=(cfg,), daemon=True).start()
+    return True
+
+
+# ── 5. split one big model across machines (llama.cpp RPC, experimental) ───────
+SPLIT_PORT = 11600          # llama-server on the GPU machine (local only)
+RPC_PORT = 50052            # rpc-server on the helper machine (home network only)
+LLAMA_RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
+SPLIT_MAX_B = 32            # biggest model the split may load (normal use keeps the 14B limit)
+_split_procs: dict[str, subprocess.Popen] = {}
+
+
+def ollama_models_dir() -> str:
+    for d in (os.environ.get("OLLAMA_MODELS"), os.path.join(ROOT, "ollama", "models"),
+              os.path.join(os.path.expanduser("~"), ".ollama", "models")):
+        if d and os.path.isdir(d):
+            return d
+    return os.path.join(ROOT, "ollama", "models")
+
+
+def ollama_blob(name: str, models_dir: str | None = None) -> str | None:
+    """The GGUF file Ollama keeps for a model (llama.cpp reads it as-is, nothing to download)."""
+    base = models_dir or ollama_models_dir()
+    name = name.strip()
+    model, _, tag = name.partition(":")
+    parts = model.split("/")
+    host = "registry.ollama.ai"
+    if len(parts) == 3:
+        host, ns, repo = parts
+    elif len(parts) == 2:
+        ns, repo = parts
+    else:
+        ns, repo = "library", parts[0]
+    if not re.fullmatch(r"[\w.-]+", ns + repo + host + (tag or "latest")):
+        return None
+    manifest = os.path.join(base, "manifests", host, ns, repo, tag or "latest")
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            layers = json.load(f).get("layers", [])
+    except Exception:  # noqa: BLE001
+        return None
+    for layer in layers:
+        if layer.get("mediaType") == "application/vnd.ollama.image.model":
+            blob = os.path.join(base, "blobs", str(layer.get("digest", "")).replace(":", "-"))
+            return blob if os.path.isfile(blob) else None
+    return None
+
+
+def pick_llama_asset(assets: list[dict], kind: str) -> dict | None:
+    """Windows build: Vulkan for the RTX 5080 machine, plain CPU for the helper's RAM."""
+    want = r"bin-win-vulkan-x64\.zip$" if kind == "gpu" else r"bin-win-cpu-x64\.zip$"
+    return next((a for a in assets if re.search(want, a.get("name", ""))), None)
+
+
+def ensure_llama(kind: str, tag: str | None = None) -> tuple[str | None, str | None]:
+    """(folder with llama-server.exe / rpc-server.exe, release tag). Downloads once, kept on the drive.
+    Both machines must use the same release, so the helper is given the main machine's tag."""
+    root = os.path.join(ROOT, "llama.cpp")
+    if tag:
+        have = os.path.join(root, f"{tag}-{kind}")
+        if os.path.isdir(have):
+            return have, tag
+    url = f"{LLAMA_RELEASES}/tags/{tag}" if tag else f"{LLAMA_RELEASES}/latest"
+    if not tag and os.path.isdir(root):
+        local = sorted((d for d in os.listdir(root) if d.endswith(f"-{kind}")), reverse=True)
+        if local:
+            return os.path.join(root, local[0]), local[0][: -len(kind) - 1]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "og-drive"}), timeout=30) as r:
+            rel = json.load(r)
+        asset = pick_llama_asset(rel.get("assets", []), kind)
+        if not asset:
+            raise RuntimeError("no Windows build in that release")
+        tag = str(rel["tag_name"])
+        dest = os.path.join(root, f"{tag}-{kind}")
+        os.makedirs(dest, exist_ok=True)
+        zpath = dest + ".zip"
+        log(f"Downloading llama.cpp {tag} ({kind}, official release, one time)...")
+        urllib.request.urlretrieve(asset["browser_download_url"], zpath)
+        with zipfile.ZipFile(zpath) as z:
+            for m in z.namelist():
+                if os.path.isabs(m) or ".." in m.replace("\\", "/").split("/"):
+                    continue
+                z.extract(m, dest)
+        os.remove(zpath)
+        return dest, tag
+    except Exception as e:  # noqa: BLE001
+        log(f"Couldn't get llama.cpp: {e}")
+        return None, None
+
+
+def find_in(folder: str, exe: str) -> str | None:
+    for dirpath, _, files in os.walk(folder):
+        if exe in files:
+            return os.path.join(dirpath, exe)
+    return None
+
+
+def split_status() -> dict:
+    sp = state["split"]
+    for role, p in list(_split_procs.items()):
+        if p.poll() is not None:
+            _split_procs.pop(role, None)
+            if role == "main" and sp["phase"] in ("loading", "running"):
+                sp.update(phase="error", error="llama.cpp stopped. If the helper's firewall asked, press Allow, then start again.")
+            if role == "helper" and sp["role"] == "helper":
+                sp.update(phase="off")
+    return {**sp, "lan_ip": state["hardware"].get("lan_ip"), "rpc_port": RPC_PORT,
+            "helper_on": "helper" in _split_procs}
+
+
+def stop_split(role: str) -> None:
+    p = _split_procs.pop(role, None)
+    if p and p.poll() is None:
+        p.terminate()
+    if state["split"]["role"] == role:
+        state["split"].update(role=None, phase="off", model=None, error=None, helpers=[])
+
+
+def start_helper(tag: str | None) -> dict:
+    """Helper machine: lend this computer's RAM to the GPU machine over the home network."""
+    ip = state["hardware"].get("lan_ip") or lan_ip()
+    if not ip:
+        return {"ok": False, "error": "This computer isn't on a home network (no local address)."}
+    if "helper" in _split_procs and _split_procs["helper"].poll() is None:
+        return {"ok": True, "host": ip, "port": RPC_PORT}
+    folder, tag = ensure_llama("cpu", tag)
+    exe = folder and find_in(folder, "rpc-server.exe")
+    if not exe:
+        return {"ok": False, "error": "llama.cpp's rpc-server isn't available on this computer."}
+    # Bound to the home-network address only (never the internet). No password: home Wi-Fi only.
+    _split_procs["helper"] = subprocess.Popen([exe, "-H", ip, "-p", str(RPC_PORT)],
+                                              creationflags=0x08000000 if IS_WIN else 0)
+    state["split"].update(role="helper", phase="running", error=None, model=None)
+    log(f"Lending RAM to the RTX 5080 machine at {ip}:{RPC_PORT} (llama.cpp {tag})")
+    return {"ok": True, "host": ip, "port": RPC_PORT, "tag": tag}
+
+
+def start_main(model: str, helpers: list[str], ctx: int = 8192) -> dict:
+    """GPU machine: run one model across the RTX 5080 and the helpers' RAM."""
+    if not re.fullmatch(r"[\w./:-]{1,80}", model or ""):
+        return {"ok": False, "error": "Pick a model."}
+    m = re.search(r":(\d+(?:\.\d+)?)b\b", model.lower())
+    if m and float(m.group(1)) > SPLIT_MAX_B:
+        return {"ok": False, "error": f"Up to {SPLIT_MAX_B}B models can be split."}
+    good = [h for h in helpers if re.fullmatch(r"[\d.]+:\d{2,5}", h) and is_private_ip(h.split(":")[0])]
+    if not good:
+        return {"ok": False, "error": "No helper machine on your home network."}
+    blob = ollama_blob(model)
+    if not blob:
+        return {"ok": False, "error": f"{model} isn't downloaded on this machine yet. Get it in Models first."}
+    stop_split("main")
+    sp = state["split"]
+    sp.update(role="main", phase="loading", model=model, error=None, helpers=good)
+
+    def run():
+        folder, tag = ensure_llama("gpu", sp.get("tag"))
+        exe = folder and find_in(folder, "llama-server.exe")
+        if not exe:
+            sp.update(phase="error", error="Couldn't get llama.cpp on this machine (needs internet once).")
+            return
+        sp["tag"] = tag
+        _split_procs["main"] = subprocess.Popen(
+            [exe, "-m", blob, "--rpc", ",".join(good), "-ngl", "999", "-c", str(ctx), "--jinja",
+             "--host", "127.0.0.1", "--port", str(SPLIT_PORT)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 if IS_WIN else 0)
+        log(f"Splitting {model} across the RTX 5080 and {', '.join(good)}")
+        for _ in range(900):
+            if sp["phase"] != "loading" or "main" not in _split_procs:
+                return
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{SPLIT_PORT}/health", timeout=3) as r:
+                    if r.status == 200:
+                        sp["phase"] = "running"
+                        log(f"{model} is ready across both machines")
+                        return
+            except Exception:  # noqa: BLE001
+                pass
+            if _split_procs["main"].poll() is not None:
+                sp.update(phase="error", error="llama.cpp stopped while loading: the helper may be off or its firewall blocked it.")
+                return
+            time.sleep(2)
+        sp.update(phase="error", error="Loading took over 30 minutes.")
+    threading.Thread(target=run, daemon=True).start()
+    return {"ok": True}
+
+
+def ollama_to_openai(body: dict, generate: bool) -> dict:
+    """Ollama /api/chat or /api/generate request -> llama-server's /v1/chat/completions."""
+    msgs = body.get("messages") or []
+    if generate:
+        msgs = ([{"role": "system", "content": body["system"]}] if body.get("system") else []) + \
+               [{"role": "user", "content": str(body.get("prompt", ""))}]
+    out: dict = {"messages": [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in msgs],
+                 "stream": body.get("stream", True) is not False}
+    opts = body.get("options") or {}
+    for k_in, k_out in (("temperature", "temperature"), ("top_p", "top_p"), ("num_predict", "max_tokens"), ("seed", "seed")):
+        if k_in in opts:
+            out[k_out] = opts[k_in]
+    if body.get("format") == "json":
+        out["response_format"] = {"type": "json_object"}
+    return out
+
+
+def openai_piece_to_ollama(piece: str, model: str, generate: bool, done: bool) -> bytes:
+    msg = {"model": model, "done": done}
+    if generate:
+        msg["response"] = piece
+    else:
+        msg["message"] = {"role": "assistant", "content": piece}
+    return (json.dumps(msg) + "\n").encode()
+
+
+def model_too_big(name: str, limit: float | None = None) -> bool:
     m = re.search(r":(\d+(?:\.\d+)?)b\b", name.lower())
-    return bool(m and float(m.group(1)) > MAX_PARAMS_B)
+    return bool(m and float(m.group(1)) > (MAX_PARAMS_B if limit is None else limit))
 
 
 def machine_id(hw: dict) -> str:
@@ -834,6 +1178,7 @@ def status_body() -> dict:
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
             "beast": state["tier"] == "ultra",
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
+            "remote_note": state["remote_note"], "split": split_status(),
             "last_model_update": state["last_update"], "log": state["log"][-15:],
             "self_repair": repair.readiness() if repair else None}
 
@@ -851,6 +1196,7 @@ def internet(cfg: dict) -> bool:
 
 def register(cfg: dict) -> None:
     if not cfg.get("drive_key") or not state["public_url"]:
+        state["remote_note"] = "not_paired" if not cfg.get("drive_key") else "tunnel_starting"
         if not cfg.get("drive_key"):
             log("Not paired yet: Setup Guide -> Drive kit -> Pair this drive (remote access stays off)")
         return
@@ -862,8 +1208,10 @@ def register(cfg: dict) -> None:
         with urllib.request.urlopen(req, timeout=10) as r:
             ok = json.load(r) is True
         state["registered"] = ok
-        log("Remote access ON: the studio can reach this drive from any device" if ok else "Pairing key rejected: pair the drive again")
+        state["remote_note"] = "" if ok else "key_rejected"
+        log("Remote access ON: the studio can reach this drive from any device" if ok else "Pairing key rejected: pair this machine again")
     except Exception as e:  # noqa: BLE001
+        state["remote_note"] = "register_failed"
         log(f"Registration failed: {e}")
 
 

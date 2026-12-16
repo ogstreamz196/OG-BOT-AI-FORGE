@@ -340,5 +340,99 @@ class SelfRepairEndToEnd(unittest.TestCase):
             self.assertEqual(r.revert("deadbeef"), "nothing to undo")
 
 
+class PairAndSplitTests(unittest.TestCase):
+    def serve(self, cfg):
+        from http.server import ThreadingHTTPServer
+        import threading as T
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), ogds.make_handler(cfg))
+        T.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def post(self, port, path, body, headers=None):
+        import http.client, json as J
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("POST", path, J.dumps(body), {"Content-Type": "application/json", **(headers or {})})
+        r = c.getresponse()
+        return r.status, r.read()
+
+    def test_pair_saves_this_machines_key_locally_only(self):
+        import tempfile, json as J
+        with tempfile.TemporaryDirectory() as d:
+            old = ogds.HERE; ogds.HERE = d
+            try:
+                cfg = dict(ogds.DEFAULT_CONFIG)
+                port = self.serve(cfg)
+                key = "a" * 64
+                self.assertEqual(self.post(port, "/og/pair", {"drive_key": key}, {"Cf-Ray": "x"})[0], 403)
+                self.assertEqual(self.post(port, "/og/pair", {"drive_key": key}, {"Origin": "https://evil.example"})[0], 403)
+                self.assertEqual(self.post(port, "/og/pair", {"drive_key": "short"})[0], 400)
+                self.assertEqual(self.post(port, "/og/pair", {"drive_key": key})[0], 200)
+                self.assertEqual(cfg["drive_key"], key)
+                self.assertEqual(J.load(open(os.path.join(d, "og-drive.json")))["drive_key"], key)
+            finally:
+                ogds.HERE = old
+
+    def test_finds_ollamas_gguf(self):
+        import tempfile, json as J
+        with tempfile.TemporaryDirectory() as d:
+            man = os.path.join(d, "manifests", "registry.ollama.ai", "library", "qwen2.5-coder")
+            os.makedirs(man); os.makedirs(os.path.join(d, "blobs"))
+            J.dump({"layers": [{"mediaType": "application/vnd.ollama.image.template", "digest": "sha256:t"},
+                               {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:abc"}]},
+                   open(os.path.join(man, "32b"), "w"))
+            open(os.path.join(d, "blobs", "sha256-abc"), "w").write("gguf")
+            self.assertEqual(ogds.ollama_blob("qwen2.5-coder:32b", d), os.path.join(d, "blobs", "sha256-abc"))
+            self.assertIsNone(ogds.ollama_blob("qwen2.5-coder:7b", d))
+            self.assertIsNone(ogds.ollama_blob("../../x:1", d))
+
+    def test_picks_windows_builds(self):
+        assets = [{"name": "llama-b1-bin-win-cuda-12.4-x64.zip"}, {"name": "llama-b1-bin-win-vulkan-x64.zip"},
+                  {"name": "llama-b1-bin-win-cpu-x64.zip"}, {"name": "llama-b1-bin-ubuntu-x64.zip"}]
+        self.assertEqual(ogds.pick_llama_asset(assets, "gpu")["name"], "llama-b1-bin-win-vulkan-x64.zip")
+        self.assertEqual(ogds.pick_llama_asset(assets, "cpu")["name"], "llama-b1-bin-win-cpu-x64.zip")
+
+    def test_split_start_checks(self):
+        self.assertFalse(ogds.start_main("qwen2.5:72b", ["192.168.1.5:50052"])["ok"])
+        self.assertFalse(ogds.start_main("qwen2.5-coder:32b", ["8.8.8.8:50052"])["ok"])
+        self.assertTrue(ogds.model_too_big("qwen2.5-coder:32b"))
+        self.assertFalse(ogds.model_too_big("qwen2.5-coder:32b", ogds.SPLIT_MAX_B))
+        self.assertTrue(ogds.is_private_ip("192.168.0.20") and not ogds.is_private_ip("100.1.2.3"))
+
+    def test_chat_bridge_translates_both_ways(self):
+        import json as J, threading as T
+        from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+        seen = []
+
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                seen.append(J.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                for w in ("Hel", "lo"):
+                    self.wfile.write(f"data: {J.dumps({'choices': [{'delta': {'content': w}}]})}\n\n".encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        T.Thread(target=fake.serve_forever, daemon=True).start()
+        old = ogds.SPLIT_PORT; ogds.SPLIT_PORT = fake.server_address[1]
+        ogds.state["split"].update(phase="running", model="qwen2.5-coder:32b", role="main")
+        try:
+            port = self.serve(dict(ogds.DEFAULT_CONFIG))
+            code, body = self.post(port, "/split/api/chat", {"model": "x", "messages": [{"role": "user", "content": "hi"}], "options": {"temperature": 0.2}})
+            lines = [J.loads(l) for l in body.decode().splitlines() if l.strip()]
+            self.assertEqual(code, 200)
+            self.assertEqual("".join(l["message"]["content"] for l in lines), "Hello")
+            self.assertTrue(lines[-1]["done"])
+            self.assertEqual(seen[0]["temperature"], 0.2)
+            self.assertEqual(seen[0]["messages"][0]["content"], "hi")
+            code, body = self.post(port, "/split/api/generate", {"prompt": "yo", "system": "be brief"})
+            self.assertEqual("".join(J.loads(l)["response"] for l in body.decode().splitlines() if l.strip()), "Hello")
+            self.assertEqual(seen[1]["messages"][0]["role"], "system")
+        finally:
+            ogds.SPLIT_PORT = old
+            ogds.state["split"].update(phase="off", model=None, role=None)
+            fake.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

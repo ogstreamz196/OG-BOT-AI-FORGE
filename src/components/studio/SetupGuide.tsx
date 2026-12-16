@@ -24,7 +24,7 @@ import { useEngineStatus } from "@/lib/engine-status";
 import { useModels } from "@/lib/models";
 import { sameTag } from "@/lib/model-manager";
 import { cn } from "@/lib/utils";
-import { driveLink, useDriveLink } from "@/lib/drive-link";
+import { driveLink, machineOf, useDriveLink } from "@/lib/drive-link";
 import { devAuth } from "@/lib/dev-auth";
 import { saveText } from "@/lib/drive-setup";
 import { DriveSetupButton } from "./DriveSetupButton";
@@ -197,7 +197,8 @@ function PairDrive() {
   const [ghToken, setGhToken] = useState("");
   const pair = async () => {
     setMsg("Creating a pairing key…");
-    const r = await driveLink.pair();
+    // Paired on this computer: give it its own key so the other machine keeps working.
+    const r = await driveLink.pair(d.mode === "local" && d.status ? machineOf(d.status.hardware) : undefined);
     setNeedsGoogle(!r.ok && !!r.needsGoogle);
     if (!r.ok) return setMsg(r.message);
     saveFile(

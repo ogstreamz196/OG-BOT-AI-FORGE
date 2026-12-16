@@ -28,6 +28,20 @@ export type DriveHardware = {
   max_params_b?: number;
   /** From kit 1.4.0: which computer this is ("intel" or "pocket"). */
   machine?: string;
+  /** From kit 1.7.0: its address on the home network (for the model split). */
+  lan_ip?: string | null;
+};
+/** Kit 1.7.0: one model split across machines with llama.cpp. */
+export type SplitState = {
+  role: "main" | "helper" | null;
+  phase: "off" | "loading" | "running" | "error";
+  model: string | null;
+  error: string | null;
+  helpers: string[];
+  lan_ip?: string | null;
+  rpc_port?: number;
+  helper_on?: boolean;
+  tag?: string;
 };
 export type DriveStatus = {
   ok: boolean;
@@ -38,6 +52,9 @@ export type DriveStatus = {
   online: boolean;
   public_url: string | null;
   registered: boolean;
+  /** Kit 1.7.0: why other machines can't see this one ("not_paired", "key_rejected", ...). */
+  remote_note?: string;
+  split?: SplitState;
   log?: string[];
   /** Present from kit 1.1.0: what OG BOT's self-repair still needs. */
   self_repair?: { git: boolean; bun: boolean; token: boolean; clone: boolean; repo?: string };
@@ -65,7 +82,10 @@ export type DriveLink = {
   machines?: Machine[];
   /** The other machine that answered, so it can share the work (chat and code while the GPU renders). */
   helper?: { id: MachineId; base: string; remote: boolean } | null;
+  /** Every machine that answered, with its address and report. */
+  peers?: Peer[];
 };
+export type Peer = { id: MachineId; base: string; remote: boolean; status: DriveStatus };
 
 export const MACHINE_LABEL: Record<MachineId, string> = {
   intel: "Intel PC",
@@ -284,6 +304,7 @@ export async function resolveDrive(): Promise<DriveLink> {
   const best = pickBest(found);
   const other = best ? found.find((f) => f.id !== best.id) : undefined;
   const helper = other ? { id: other.id, base: other.base, remote: !other.here } : null;
+  const peers: Peer[] = found.map((f) => ({ id: f.id, base: f.base, remote: !f.here, status: f.status }));
   if (best) {
     const where = best.here ? "this computer" : MACHINE_LABEL[best.id];
     return set({
@@ -293,6 +314,7 @@ export async function resolveDrive(): Promise<DriveLink> {
       message: `AI running on ${where}${best.id === "pocket" && machines[1]!.gpu ? " + RTX 5080" : ""}`,
       machines,
       helper,
+      peers,
     });
   }
   // 3. Plain local Ollama without the drive server.
@@ -328,6 +350,9 @@ export function installDriveFetch() {
   original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    // One big model split across both machines: chat and code go to it when switched on.
+    const split = typeof input === "string" || input instanceof URL ? splitUrl(url, link, splitInUse()) : null;
+    if (split) return fetchWithAuth(split.url, init, split.remote);
     // The RTX 5080 is rendering: chat and code run on the Intel PC at the same time.
     const shared = typeof input === "string" || input instanceof URL ? shareUrl(url, link, isGpuBusy()) : null;
     if (shared && link.helper) {
@@ -358,6 +383,100 @@ export function installDriveFetch() {
   };
 }
 
+async function fetchWithAuth(url: string, init: RequestInit | undefined, remote: boolean) {
+  const headers = new Headers(init?.headers);
+  if (remote) {
+    const token = await accessToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+  }
+  return origFetch()(url, { ...init, headers });
+}
+
+/** Call one machine's drive server (signed in when it's reached over the internet). */
+export function peerFetch(peer: Pick<Peer, "base" | "remote">, path: string, init?: RequestInit) {
+  return fetchWithAuth(`${peer.base}${path}`, init, peer.remote);
+}
+
+// ── the split model: on/off for chat and code (kept on this device) ──
+const SPLIT_KEY = "og.split.use";
+const splitListeners = new Set<() => void>();
+export function splitInUse(): boolean {
+  try {
+    return localStorage.getItem(SPLIT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function setSplitInUse(on: boolean) {
+  try {
+    localStorage.setItem(SPLIT_KEY, on ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
+  splitListeners.forEach((l) => l());
+}
+export function useSplitInUse() {
+  return useSyncExternalStore(
+    (l) => (splitListeners.add(l), () => splitListeners.delete(l)),
+    splitInUse,
+    () => false,
+  );
+}
+
+/** The machine running the split model, if any. */
+export function splitHost(l: Pick<DriveLink, "peers">): Peer | null {
+  return l.peers?.find((p) => p.status.split?.role === "main" && p.status.split.phase === "running") ?? null;
+}
+
+/** Chat/generate calls go to the split model while it runs and is switched on. Pure + tested. */
+export function splitUrl(
+  url: string,
+  l: Pick<DriveLink, "mode" | "base" | "peers">,
+  use: boolean,
+): { url: string; remote: boolean } | null {
+  if (!use || !(l.mode === "local" || l.mode === "remote") || !l.base) return null;
+  const host = splitHost(l);
+  const from = `${l.base}/ollama/`;
+  if (!host || !url.startsWith(from) || !/\/api\/(chat|generate)(\?|$)/.test(url)) return null;
+  return { url: `${host.base}/split/${url.slice(from.length)}`, remote: host.remote };
+}
+
+/** What other machines need to see this one, in plain words (null when it's fine). */
+export function visibilityProblem(s: DriveStatus | null | undefined): string | null {
+  if (!s || s.registered) return null;
+  if (!s.online) return "This computer is offline, so your other machines can't reach it.";
+  switch (s.remote_note) {
+    case "key_rejected":
+      return "Its pairing key was replaced (another machine was paired after it), so your other machines can't see it.";
+    case "not_paired":
+      return "This computer isn't paired, so your other machines can't see it.";
+    case "register_failed":
+      return "It couldn't tell your other machines where it is. It retries on its own.";
+    case undefined:
+      return "Your other machines can't see this computer. Run the 1-click setup on it to update the kit, then press Pair here.";
+    default:
+      return s.public_url ? null : "Opening its secure link… (takes up to a minute)";
+  }
+}
+
+/** One click: give THIS computer its own pairing key and hand it to its drive server. */
+export async function pairThisComputer(machine: MachineId): Promise<{ ok: boolean; message: string }> {
+  const r = await driveLink.pair(machine);
+  if (!r.ok) return { ok: false, message: r.message };
+  try {
+    const res = await origFetch()(`${LOCAL_DRIVE}/og/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ drive_key: r.key }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch {
+    return { ok: false, message: "This computer's kit is too old to pair in one click: run the 1-click setup, then press this again." };
+  }
+  setTimeout(() => void resolveDrive(), 4000);
+  return { ok: true, message: `${MACHINE_LABEL[machine]} paired. Your other machines see it within a minute.` };
+}
+
 let started = false;
 /** Start once per page: find the drive now, then every 30 s and whenever the network changes. */
 export function startDriveLink() {
@@ -377,7 +496,7 @@ export const driveLink = {
     return () => listeners.delete(l);
   },
   /** Make a new pairing key (D.EV only) for the drive's og-drive.json. */
-  async pair(): Promise<
+  async pair(machine?: MachineId): Promise<
     { ok: true; key: string } | { ok: false; message: string; needsGoogle?: boolean }
   > {
     if (!supabase) return { ok: false, message: "Sign-in backend not configured" };
@@ -390,7 +509,10 @@ export const driveLink = {
         message:
           "Pairing needs your D.EV Google sign-in (the offline code can't pair). Sign in with Google, then press Pair again.",
       };
-    const { data, error } = await supabase.rpc("create_drive_key");
+    // Each machine has its own key, so pairing one never cancels the other.
+    const { data, error } = machine
+      ? await supabase.rpc("create_drive_key", { p_machine: machine })
+      : await supabase.rpc("create_drive_key");
     if (error || typeof data !== "string")
       return { ok: false, message: error?.message ?? "Sign in with a D.EV Google account first" };
     return { ok: true, key: data };
