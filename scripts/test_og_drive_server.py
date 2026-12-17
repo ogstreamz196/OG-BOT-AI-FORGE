@@ -776,6 +776,37 @@ class PocketHomeTests(unittest.TestCase):
         self.assertTrue(ogds.home_dir({}).endswith(os.path.join("OFFLINE FORGE", "OG BOT")))
 
 
+class SmoothModeTests(unittest.TestCase):
+    """Kit 1.9.6: the Intel PC (no graphics card, 8 threads) runs small, fast models."""
+
+    def test_only_small_cpu_only_machines(self):
+        self.assertTrue(ogds.smooth_mode([], 8))
+        self.assertFalse(ogds.smooth_mode([], 24))  # the Pocket 4 has the power for more
+        self.assertFalse(ogds.smooth_mode([{"name": "RTX 5080", "vram_gb": 16}], 8))
+        self.assertFalse(ogds.smooth_mode([], None))
+
+    def test_missing_models_and_the_engine_model(self):
+        self.assertIn("qwen2.5:1.5b", ogds.SMOOTH)  # the signal engine's model, shared
+        self.assertTrue(all(not ogds.model_too_big(m) for m in ogds.SMOOTH))
+        self.assertEqual(ogds.smooth_missing(["llama3.2:3b", "phi4-mini:latest"]),
+                         [m for m in ogds.SMOOTH if m not in ("llama3.2:3b", "phi4-mini")])
+        self.assertEqual(ogds.smooth_missing([m if ":" in m else m + ":latest" for m in ogds.SMOOTH]), [])
+
+    def test_engine_status_passes_only_safe_fields(self):
+        import tempfile, json as _j
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, "status.json")
+        with open(p, "w", encoding="utf-8") as f:
+            _j.dump({"at": "2026-12-17T06:00:00Z", "version": "v9", "paused": False, "scan": {"ok": True},
+                     "ai": {"ok": True, "model": "qwen2.5:1.5b"}, "engineKey": "SECRET", "env": {"K": "x"}}, f)
+        live = ogds.engine_live(p)
+        self.assertEqual(live["version"], "v9")
+        self.assertNotIn("engineKey", live)
+        self.assertNotIn("env", live)
+        self.assertIsNone(ogds.engine_live(os.path.join(d, "none.json")))
+
+
 class CustomNodeTests(unittest.TestCase):
     def test_github_urls(self):
         self.assertEqual(ogds.github_zip("https://github.com/Comfy-Org/ComfyUI-Manager.git"),

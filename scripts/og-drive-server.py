@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.5"
+VERSION = "1.9.6"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -63,6 +63,18 @@ ROSTER = {
     "handheld": CORE + ["qwen2.5-coder:7b", "qwen2.5:7b", "deepseek-r1:8b", "hermes3:8b", "nomic-embed-text:latest"],
 }
 MAX_PARAMS_B = 14
+# Kit 1.9.6 (the owner, 2026-12-17: "install the smooth models on Intel"): a computer with no graphics card and a
+# small processor (the Intel PC: 4 cores / 8 threads, 24 GB) runs 3-4B models smoothly and 14B at a crawl. It gets
+# these by itself, and tells the studio to auto-pick only up to SMOOTH_MAX_B. qwen2.5:1.5b is the OG SIGNAL ENGINE's
+# model, so the engine can use this Ollama instead of running its own.
+SMOOTH = ["qwen2.5-coder:3b", "qwen3:4b", "phi4-mini", "llama3.2:3b", "qwen2.5:3b", "gemma3:4b", "qwen2.5:1.5b"]
+SMOOTH_MAX_B = 4
+SMOOTH_THREADS = 8  # this many processor threads or fewer, with no NVIDIA card = smooth mode
+
+
+def smooth_mode(gpus: list[dict], threads: int | None) -> bool:
+    """CPU-only with a small processor: keep the AI to small, fast models. Pure + tested."""
+    return not gpus and bool(threads) and threads <= SMOOTH_THREADS
 
 ALLOWED_ORIGINS = re.compile(
     r"^(https://offline\.ogbot\.co\.uk|https://[a-z0-9-]+\.lovable\.app|http://(localhost|127\.0\.0\.1)(:\d+)?)$"
@@ -165,7 +177,9 @@ def scan_hardware(quiet: bool = False) -> dict:
         "ram_gb": ram_gb(),
         "os": platform.platform(),
         "tier": tier,
-        "max_params_b": MAX_PARAMS_B,
+        "max_params_b": SMOOTH_MAX_B if smooth_mode(gpus, os.cpu_count()) else MAX_PARAMS_B,
+        "smooth": smooth_mode(gpus, os.cpu_count()),
+        "cpu_threads": os.cpu_count(),
         "media_render": tier == "ultra",
         "scanned_at": int(time.time()),
     }
@@ -892,8 +906,25 @@ def apps_status() -> dict:
         "copier": {"installed": bool(copier_ok or starter or os.path.exists(COPIER_LINK)), "running": copier_ok,
                    "keep_on": s.get("copier_keep", True)},
         "engine": {"installed": engine in ("running", "ready"), "running": engine == "running",
-                   "keep_on": s.get("engine_keep", True)},
+                   "keep_on": s.get("engine_keep", True), "live": engine_live()},
     }
+
+
+ENGINE_STATUS = os.path.join(os.environ.get("ProgramData") or os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "ProgramData"), "OG-SIGNAL-ENGINE", "status.json")
+ENGINE_FIELDS = ("at", "version", "paused", "scan", "watch", "ai", "gpu", "host")
+
+
+def engine_live(path: str = ENGINE_STATUS) -> dict | None:
+    """What the OG SIGNAL ENGINE says about itself (it writes this file every 30 s, OG BOT 2026-12-17): last scan,
+    trade watch, its AI seats. Only these fields pass, so nothing private ever leaves the PC. Pure-ish + tested."""
+    try:
+        if os.path.getsize(path) > 64_000:
+            return None
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return {k: data[k] for k in ENGINE_FIELDS if isinstance(data, dict) and k in data}
 
 
 def start_app(app: str) -> dict:
@@ -1336,7 +1367,8 @@ def machine_id(hw: dict) -> str:
 
 def status_body() -> dict:
     return {"ok": True, "version": VERSION, "hardware": state["hardware"], "tier": state["tier"],
-            "roster": ROSTER[state["tier"]],
+            "roster": SMOOTH if state["hardware"].get("smooth") else ROSTER[state["tier"]],
+            "smooth_models": state.get("smooth_pull"),
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
             "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
@@ -1518,6 +1550,48 @@ class AdoptedTunnel:
                            creationflags=0x08000000)
 
 
+def smooth_missing(installed: list[str]) -> list[str]:
+    """The smooth models this computer doesn't have yet. Pure + tested."""
+    norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
+    have = {norm(i) for i in installed}
+    return [m for m in SMOOTH if norm(m) not in have]
+
+
+def smooth_loop() -> None:
+    """Smooth mode (kit 1.9.6): download the small, fast models once Ollama is up and the internet is there.
+    Tries again every hour for any that failed; stops when all are in. Progress in /og/status smooth_models."""
+    time.sleep(90)
+    while True:
+        if not state["hardware"].get("smooth"):
+            return
+        if state["online"] and port_open(OLLAMA_PORT):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
+                    installed = [m["name"] for m in json.load(r).get("models", [])]
+            except Exception:  # noqa: BLE001
+                installed = None
+            if installed is not None:
+                todo = smooth_missing(installed)
+                if not todo:
+                    state["smooth_pull"] = {"done": len(SMOOTH), "of": len(SMOOTH), "model": None, "ok": True}
+                    return
+                failed = 0
+                for n, m in enumerate(todo):
+                    state["smooth_pull"] = {"done": len(SMOOTH) - len(todo) + n, "of": len(SMOOTH), "model": m, "ok": False}
+                    log(f"Smooth mode: downloading {m}")
+                    try:
+                        req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/pull", method="POST",
+                                                     data=json.dumps({"model": m, "stream": False}).encode(),
+                                                     headers={"Content-Type": "application/json"})
+                        urllib.request.urlopen(req, timeout=3 * 3600).read()
+                    except Exception as e:  # noqa: BLE001
+                        failed += 1
+                        log(f"Smooth mode: {m} didn't download ({e}); trying again within the hour")
+                if not failed:
+                    continue  # re-check: all in now
+        time.sleep(3600)
+
+
 def update_models() -> None:
     """Weekly, when online: re-pull installed roster models (only changed layers download)."""
     marker = os.path.join(HERE, "logs", "last-model-update")
@@ -1533,7 +1607,7 @@ def update_models() -> None:
     except Exception:  # noqa: BLE001
         return
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
-    todo = [m for m in dict.fromkeys(ROSTER["ultra"] + ROSTER["handheld"]) if norm(m) in {norm(i) for i in installed} and not model_too_big(m)]
+    todo = [m for m in dict.fromkeys(ROSTER["ultra"] + ROSTER["handheld"] + SMOOTH) if norm(m) in {norm(i) for i in installed} and not model_too_big(m)]
     log(f"Weekly model refresh: {len(todo)} roster models")
     for m in todo:
         try:
@@ -2389,6 +2463,7 @@ def main() -> None:
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
     threading.Thread(target=apps_keeper_loop, daemon=True).start()
     threading.Thread(target=home_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=smooth_loop, daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     log(f"Studio link: http://127.0.0.1:{PORT}/og/status")

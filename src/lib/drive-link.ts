@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { connectors } from "./connectors";
+import { setAutoCap } from "./orchestrator";
 
 /**
  * Drive link: the website is only the front end; the AI runs on the drive.
@@ -53,7 +54,18 @@ export type DriveStatus = {
   /** Present from kit 1.1.0: what OG BOT's self-repair still needs. */
   self_repair?: { git: boolean; bun: boolean; token: boolean; clone: boolean; repo?: string };
 };
-export type OgBotApp = { installed: boolean; running: boolean; keep_on: boolean };
+/** What the OG SIGNAL ENGINE says about itself (its own status file, secrets left out). */
+export type EngineLive = {
+  at?: string;
+  version?: string;
+  paused?: boolean;
+  scan?: unknown;
+  watch?: unknown;
+  ai?: { model?: string; ms?: number; ok?: boolean; source?: string; url?: string } | null;
+  gpu?: { url?: string; model?: string; ok?: boolean } | null;
+  host?: string;
+};
+export type OgBotApp = { installed: boolean; running: boolean; keep_on: boolean; live?: EngineLive | null };
 export type OgBotApps = { supported: boolean; copier: OgBotApp; engine: OgBotApp };
 export type DriveMode = "checking" | "local" | "remote" | "direct" | "none";
 /** One of the owner's computers, reported on its own. */
@@ -227,6 +239,7 @@ let link: DriveLink = INITIAL_LINK;
 const listeners = new Set<() => void>();
 function set(next: DriveLink): DriveLink {
   link = next;
+  setAutoCap(next.status?.hardware?.max_params_b);
   applyRoutes(next);
   listeners.forEach((l) => l());
   return next;

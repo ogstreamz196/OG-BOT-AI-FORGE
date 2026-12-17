@@ -103,7 +103,13 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   running from the drive and starts the watcher (home mode). Kit 1.9.5: that command comes from `switch_command` (one template;
   1.9.1-1.9.4 built it with a stray `}` so PowerShell never ran it and the Pocket stayed on the drive), and a drive server that
   starts with the move already done (`handover_due`: home.txt + the home's launch-hub.bat) hands over 2 min after start.
-  Clients closing a connection early no longer print tracebacks (`QuietServer`, `CLIENT_GONE`). Progress rides in `diag.move_home` of the
+  Clients closing a connection early no longer print tracebacks (`QuietServer`, `CLIENT_GONE`).
+  Kit 1.9.6 (smooth models): a machine with no GPU and 8 or fewer CPU threads (the Intel) is in `smooth_mode`; it reports
+  `hardware.max_params_b` 4 and the `SMOOTH` roster, and `smooth_loop` pulls those models by itself (progress in
+  `smooth_models`). The studio reads `max_params_b` (`setAutoCap` in orchestrator.ts) so `pickModel`/`pickRouter` stay at
+  4B there, falling back to bigger models only while the small ones download. `/og/apps` → `engine.live` is the OG SIGNAL
+  ENGINE's own `%ProgramData%\OG-SIGNAL-ENGINE\status.json`, filtered to `ENGINE_FIELDS` (never keys); Settings → Machines
+  shows it under the engine row (`engineLine`). Progress rides in `diag.move_home` of the
   heartbeat (drive_endpoints); kit 1.9.3 adds MB copied and MB/s within a file every 15 s (`copy_whole` progress),
   and Settings → Machines shows it (`moveNote`, with "no news for …" when it stalls). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs

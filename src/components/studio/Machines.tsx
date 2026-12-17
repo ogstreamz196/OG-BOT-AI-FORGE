@@ -15,6 +15,7 @@ import {
   visibilityProblem,
   type Machine,
   type OgBotApps,
+  type EngineLive,
   type Peer,
 } from "@/lib/drive-link";
 
@@ -254,6 +255,31 @@ const APP_LABEL = { engine: "OG SIGNAL ENGINE", copier: "Copy bot (OG SIGNAL BOT
  * OG BOT's trading apps on your PCs (kit 1.8.7+): live status, turn on remotely, keep them on.
  * The drive kit restarts either one within 2 minutes when it stops, unless you stopped it here.
  */
+/** One line about the signal engine: version, scanning, and which AI it is thinking with. */
+export function engineLine(live: EngineLive, now = Date.now()): string {
+  const bits: string[] = [];
+  if (live.version) bits.push(`v${live.version}`);
+  bits.push(live.paused ? "paused" : "scanning");
+  const ai = live.ai;
+  if (ai && ai.model) {
+    const where = ai.source === "forge" ? "sharing the Forge's AI" : "its own AI";
+    bits.push(`${where} (${ai.model}${typeof ai.ms === "number" ? `, ${(ai.ms / 1000).toFixed(1)}s` : ""})`);
+  } else bits.push("no local AI yet");
+  if (live.gpu?.ok) bits.push("GPU seat on");
+  if (live.at) {
+    const t = Date.parse(live.at);
+    if (!Number.isNaN(t)) {
+      const s = Math.max(0, Math.round((now - t) / 1000));
+      bits.push(s < 90 ? "seen just now" : s < 3600 ? `seen ${Math.round(s / 60)} min ago` : `seen ${Math.round(s / 3600)} h ago`);
+    }
+  }
+  return bits.join(" · ");
+}
+
+function EngineLine({ live }: { live: EngineLive }) {
+  return <p className="w-full text-[11px] text-muted-foreground">{engineLine(live)}</p>;
+}
+
 export function OgBotAppsPanel() {
   const d = useDriveLink();
   const [apps, setApps] = useState<Record<string, OgBotApps>>({});
@@ -342,6 +368,7 @@ export function OgBotAppsPanel() {
                   Keep on
                 </label>
               </span>
+              {app === "engine" && s.live && <EngineLine live={s.live} />}
             </li>
           );
         })}

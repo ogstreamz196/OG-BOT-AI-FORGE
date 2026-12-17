@@ -81,8 +81,14 @@ describe("owner's Ollama models are in the catalog", () => {
       "llama3.2-vision:11b",
       "llama3.2:3b",
       "nomic-embed-text:latest",
+      // Smooth models for the Intel (no GPU): small enough to answer quickly on its CPU.
+      "qwen2.5-coder:3b",
+      "qwen3:4b",
+      "gemma3:4b",
+      "qwen2.5:3b",
+      "qwen2.5:1.5b",
     ];
-    expect(tags.filter((t) => t.includes(":"))).toEqual(RIG);
+    expect([...tags.filter((t) => t.includes(":"))].sort()).toEqual([...RIG].sort());
     expect(MODEL_CATALOG.every((m) => m.vram <= 16)).toBe(true);
   });
 });

@@ -22,6 +22,9 @@ _Nothing right now._
   3 of 9"). If nothing starts within 2 minutes, double-click **OG BOT AI MODE** on its desktop.
 - **[you] Dock the RTX 5080 when you want images/video**: the app turns **gold / BEAST MODE**. Undocked Pocket = **red/blue
   silver / LAPTOP MODE**.
+- **Intel PC now uses smooth AI models (kit 1.9.6)**: it downloads qwen2.5-coder:3b, qwen3:4b, phi4-mini, llama3.2:3b,
+  qwen2.5:3b, gemma3:4b and qwen2.5:1.5b by itself (about 15 GB) and the studio picks only these on it, so answers come fast.
+  Settings → Machines also shows the **OG SIGNAL ENGINE** line (scanning/paused, which AI it's using, last seen).
 - **[you, optional] Check the drive's health** (CrystalDiskInfo): it read one model at 0.4 MB/s. Once E: works without it,
   you can wipe the drive's copy.
 

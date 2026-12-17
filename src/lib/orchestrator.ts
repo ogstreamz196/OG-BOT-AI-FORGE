@@ -27,6 +27,7 @@ const PREFS: Record<TaskKind, string[]> = {
   code: [
     "qwen2.5-coder:14b",
     "qwen2.5-coder:7b",
+    "qwen2.5-coder:3b",
     "qwen2.5-coder",
     "qwen2.5:14b",
     "qwen2.5:7b",
@@ -36,6 +37,8 @@ const PREFS: Record<TaskKind, string[]> = {
     "deepseek-r1:14b",
     "phi4:14b",
     "deepseek-r1:8b",
+    "qwen3:4b",
+    "phi4-mini",
     "deepseek-r1",
     "phi4",
     "qwen2.5:14b",
@@ -49,9 +52,14 @@ const PREFS: Record<TaskKind, string[]> = {
     "phi4:14b",
     "qwen2.5-coder:14b",
     "mistral-nemo:12b",
+    "qwen3:4b",
+    "gemma3:4b",
+    "phi4-mini",
   ],
   chat: [
     "llama3.2:3b",
+    "qwen3:4b",
+    "gemma3:4b",
     "qwen2.5:7b",
     "dolphin3:8b",
     "hermes3:8b",
@@ -100,8 +108,23 @@ export function overLimit(tag: string): boolean {
   return !!m && Number(m[1]) > MAX_PARAMS_B;
 }
 
+/**
+ * The size the machine in use runs smoothly (its drive server's hardware.max_params_b, kit 1.9.6): the Intel PC
+ * says 4, so automatic picks stay on its small, fast models. Picking a bigger one by hand still works.
+ */
+let autoCap = MAX_PARAMS_B;
+export function setAutoCap(n?: number | null): void {
+  autoCap = n && n > 0 ? Math.min(n, MAX_PARAMS_B) : MAX_PARAMS_B;
+}
+export function overAutoCap(tag: string, cap = autoCap): boolean {
+  const m = tag.toLowerCase().match(/:(\d+(?:\.\d+)?)b\b/);
+  return !!m && Number(m[1]) > cap;
+}
+
 export function pickModel(kind: TaskKind, all: string[]): string | null {
-  const installed = all.filter((m) => !overLimit(m));
+  const fit = all.filter((m) => !overLimit(m) && !overAutoCap(m));
+  // Nothing small enough installed yet (smooth models still downloading): use what there is.
+  const installed = fit.length ? fit : all.filter((m) => !overLimit(m));
   if (installed.length === 0) return null;
   for (const pref of PREFS[kind]) {
     const hit = installed.find((m) => m === pref) ?? installed.find((m) => m.startsWith(pref));
@@ -112,7 +135,9 @@ export function pickModel(kind: TaskKind, all: string[]): string | null {
 }
 
 /** Choose the dispatcher/router model: a small fast model, never an embeddings model. */
-export function pickRouter(installed: string[]): string | null {
+export function pickRouter(all: string[]): string | null {
+  const fit = all.filter((m) => !overAutoCap(m));
+  const installed = fit.length ? fit : all;
   if (installed.length === 0) return null;
   for (const pref of ROUTER_PREFS) {
     const hit = installed.find((m) => m === pref) ?? installed.find((m) => m.startsWith(pref));
