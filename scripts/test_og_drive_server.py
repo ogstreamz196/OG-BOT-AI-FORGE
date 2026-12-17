@@ -580,6 +580,12 @@ class TunnelSelfCheckTests(unittest.TestCase):
         self.assertEqual(step(since, 9999.0, False, 0), (None, False))  # public DNS knows it: keep it
         self.assertEqual(step(since, 9999.0, False, -1), (None, False))  # couldn't ask: keep it
 
+    def test_disconnected_tunnel_is_not_called_working(self):
+        self.assertTrue(ogds.tunnel_ok_from(401, 0))
+        self.assertFalse(ogds.tunnel_ok_from(530, 0))  # Cloudflare knows the name but can't reach the PC
+        self.assertTrue(ogds.tunnel_ok_from(None, 0))  # only this PC's DNS is behind
+        self.assertFalse(ogds.tunnel_ok_from(None, 3))
+
     def test_public_dns_status(self):
         import io, json as _j
         seen = []
@@ -689,6 +695,38 @@ class PocketHomeTests(unittest.TestCase):
             ogds.copy_whole(s_, d_)
         self.assertTrue(os.path.isfile(ogds.model_manifest(os.path.join(dst, "ollama", "models"), "qwen2.5-coder:14b")))
         self.assertFalse(any(f.endswith(".part") for _, _, fs in os.walk(dst) for f in fs))
+
+    def test_models_download_fresh_instead_of_copying(self):
+        import tempfile
+        src, dst = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        self.addCleanup(shutil.rmtree, dst, True)
+        self.make_model(os.path.join(src, "ollama", "models"), "qwen2.5-coder:14b")
+        self.make_model(os.path.join(src, "ollama", "models"), "phi4:14b")
+        pairs, found, _ = ogds.plan_model_copy(src, dst, copy_ollama=False)
+        self.assertEqual(pairs, [])  # nothing read off the drive
+        self.assertEqual(sorted(found), ["phi4:14b", "qwen2.5-coder:14b"])
+        self.assertEqual(ogds.models_size(os.path.join(src, "ollama", "models"), found), 40)
+        pulls = ogds.pull_list(found, found, lambda m: m == "llama3.2:3b")
+        self.assertEqual(pulls, [m for m in ogds.CORE if m != "llama3.2:3b"] + ["phi4:14b"])
+        # Copying (opt-in): only the CORE ones the drive lacked are downloaded.
+        self.assertEqual(ogds.pull_list([], found, lambda m: False), [m for m in ogds.CORE if m != "qwen2.5-coder:14b"])
+
+    def test_slow_file_is_given_up(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        src, dst = os.path.join(d, "big.safetensors"), os.path.join(d, "out", "big.safetensors")
+        open(src, "wb").write(b"z" * (40 * 1024 * 1024))
+        with self.assertRaises(ogds.SlowCopy):
+            ogds.copy_whole(src, dst, slow_after_s=0, slow_mb_s=10**9)
+        self.assertFalse(os.path.exists(dst) or os.path.exists(dst + ".part"))
+        ogds.copy_whole(src, dst, slow_after_s=0, slow_mb_s=0)  # fast enough: copied
+        self.assertEqual(os.path.getsize(dst), 40 * 1024 * 1024)
+        ogds.remove_parts(os.path.join(d, "out"))
+        open(os.path.join(d, "out", "x.part"), "w").write("half")
+        ogds.remove_parts(os.path.join(d, "out"))
+        self.assertEqual(os.listdir(os.path.join(d, "out")), ["big.safetensors"])
 
     def test_copy_reports_progress(self):
         import tempfile

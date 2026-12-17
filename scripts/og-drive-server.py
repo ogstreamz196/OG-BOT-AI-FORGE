@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.3"
+VERSION = "1.9.4"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1546,15 +1546,30 @@ TUNNEL_GRACE_S = 600  # a new quick tunnel's address can take minutes to show up
 def tunnel_alive(url: str, opener=None) -> bool:
     """Ask this machine's own public address for its status from the internet side. A 401 (sign in
     first) means the tunnel reaches this server; a DNS failure, 530 or 502 means it doesn't. Pure-ish + tested."""
+    code = tunnel_probe(url, opener)
+    return code is not None and (code < 500 or code in (401, 403))
+
+
+def tunnel_probe(url: str, opener=None) -> int | None:
+    """The HTTP status this machine's public address gives, or None when it couldn't be reached at all
+    (often only this PC's DNS still caching "not found")."""
     opener = opener or urllib.request.urlopen
     try:
         with opener(urllib.request.Request(f"{url}/og/status", headers={"User-Agent": "og-drive-selfcheck"}),
                     timeout=15) as r:
-            return r.status < 500
+            return r.status
     except urllib.error.HTTPError as e:
-        return e.code in (401, 403)
+        return e.code
     except Exception:  # noqa: BLE001
-        return False
+        return None
+
+
+def tunnel_ok_from(code: int | None, dns_status: int) -> bool:
+    """Kit 1.9.4: 1.9.3 called the address working whenever public DNS knew the name, even while Cloudflare
+    answered 530 (tunnel disconnected). Public DNS only stands in when this PC couldn't connect at all. Pure."""
+    if code is not None:
+        return code < 500
+    return dns_status == 0
 
 
 TUNNEL_DEAD_S = 30 * 60  # a new address reaches DNS in under 10 minutes; gone for 30 = Cloudflare dropped it
@@ -1743,7 +1758,7 @@ def online_loop(cfg: dict) -> None:
             next_probe = time.time() + 300
             dns = public_dns_status(state["public_url"])
             # This PC's own DNS can cache "not found" for a while: trust public DNS saying the name exists.
-            ok = tunnel_alive(state["public_url"]) or dns == 0
+            ok = tunnel_ok_from(tunnel_probe(state["public_url"]), dns)
             if ok != state.get("tunnel_ok"):
                 log("Internet address works" if ok else f"Internet address not reachable yet: {state['public_url']}")
             state["tunnel_ok"], state["tunnel_dns"] = ok, dns
@@ -1858,10 +1873,11 @@ def manifest_blobs(path: str) -> list[str]:
     return [d.replace(":", "-") for d in digests if d]
 
 
-def plan_model_copy(src: str, dst: str) -> tuple[list[tuple[str, str]], list[str], list[str]]:
+def plan_model_copy(src: str, dst: str, copy_ollama: bool = True) -> tuple[list[tuple[str, str]], list[str], list[str]]:
     """(files to copy, roster models found complete on the drive, image files found). Only what OG BOT
     uses and what fits: the roster (both tiers, <=14B) and IMAGE_FILES. Each manifest comes after its
-    blobs, so a model only shows up once all of it is there."""
+    blobs, so a model only shows up once all of it is there. copy_ollama=False (kit 1.9.4 default): the
+    AI models are listed in `found` but not copied; the new home downloads them fresh instead."""
     pairs: list[tuple[str, str]] = []
     found: list[str] = []
     s_m, d_m = os.path.join(src, "ollama", "models"), os.path.join(dst, "ollama", "models")
@@ -1875,8 +1891,9 @@ def plan_model_copy(src: str, dst: str) -> tuple[list[tuple[str, str]], list[str
             continue
         if not all(os.path.isfile(b) for b in blobs):
             continue  # half a model: it downloads fresh instead
-        pairs += [(b, os.path.join(d_m, "blobs", os.path.basename(b))) for b in blobs]
-        pairs.append((mf, model_manifest(d_m, name)))
+        if copy_ollama:
+            pairs += [(b, os.path.join(d_m, "blobs", os.path.basename(b))) for b in blobs]
+            pairs.append((mf, model_manifest(d_m, name)))
         found.append(name)
     images: list[str] = []
     s_c = os.path.join(src, "ComfyUI_windows_portable", "ComfyUI", "models")
@@ -1891,7 +1908,16 @@ def plan_model_copy(src: str, dst: str) -> tuple[list[tuple[str, str]], list[str
     return pairs, found, images
 
 
-def copy_whole(src: str, dst: str, progress=None, every_s: float = 15.0) -> None:
+class SlowCopy(Exception):
+    """The drive reads this file too slowly (damaged spots or a slow link): get it another way."""
+
+
+SLOW_COPY_AFTER_S = 180     # judge a file's speed after 3 minutes
+SLOW_COPY_MB_S = 2.0        # the Pocket read one model at 0.4 MB/s for hours (kit 1.9.4)
+
+
+def copy_whole(src: str, dst: str, progress=None, every_s: float = 15.0,
+               slow_after_s: float | None = None, slow_mb_s: float = SLOW_COPY_MB_S) -> None:
     """Copy to <dst>.part and rename when complete; skip a file already there with the same size.
     progress(copied_bytes, total_bytes, bytes_per_s) is called every `every_s` seconds (kit 1.9.3: a 5-hour
     copy showed no sign of life, so the studio couldn't tell slow from stuck)."""
@@ -1912,6 +1938,15 @@ def copy_whole(src: str, dst: str, progress=None, every_s: float = 15.0) -> None
             if progress and now - last >= every_s:
                 last = now
                 progress(copied, total, copied / max(now - t0, 0.001))
+            if slow_after_s is not None and now - t0 >= slow_after_s \
+                    and copied / (now - t0) < slow_mb_s * 1024**2 and copied < total:
+                break
+    if copied < total:
+        try:
+            os.remove(dst + ".part")
+        except OSError:
+            pass
+        raise SlowCopy(f"{os.path.basename(src)}: {copied / max(time.time() - t0, 0.001) / 1024**2:.1f} MB/s")
     os.replace(dst + ".part", dst)
 
 
@@ -1950,13 +1985,46 @@ def move_stage(stage: str, **extra) -> None:
     log(f"Pocket 4 home: {stage}")
 
 
+def pull_list(fresh: list[str], found: list[str], on_home) -> list[str]:
+    """Models the new home downloads on its first start: the required CORE ones first (the ones the drive
+    lacked, or all of them when models aren't copied), then the drive's other roster models. Pure + tested."""
+    want = [m for m in CORE if m in fresh or m not in found] + [m for m in fresh if m not in CORE]
+    return [m for m in dict.fromkeys(want) if not on_home(m)]
+
+
+def models_size(models_dir: str, names: list[str]) -> int:
+    total = 0
+    for name in names:
+        try:
+            for b in manifest_blobs(model_manifest(models_dir, name)):
+                total += os.path.getsize(os.path.join(models_dir, "blobs", b))
+        except (OSError, ValueError):
+            pass
+    return total
+
+
+def remove_parts(folder: str) -> None:
+    try:
+        for f in os.listdir(folder):
+            if f.endswith(".part"):
+                os.remove(os.path.join(folder, f))
+    except OSError:
+        pass
+
+
 def move_home(cfg: dict, home: str, say=None) -> bool:
     """Fresh engines + only the models that are used and fit, then switch over. True when switched."""
     say = say or (lambda m: None)
     try:
-        pairs, found, images = plan_model_copy(ROOT, home)
+        # Kit 1.9.4 (the owner, 2026-12-17): the AI models download fresh on the new home instead of being
+        # copied off the drive (it read one at 0.4 MB/s for hours). "copy_models": true brings back copying.
+        copy_ollama = bool(cfg.get("copy_models", False))
+        pairs, found, images = plan_model_copy(ROOT, home, copy_ollama)
         todo = [(s, d) for s, d in pairs if not (os.path.exists(d) and os.path.getsize(d) == os.path.getsize(s))]
         need = sum(os.path.getsize(s) for s, _ in todo) + 8 * 1024**3  # + the fresh engines
+        if not copy_ollama:
+            need += models_size(os.path.join(ROOT, "ollama", "models"), found)  # downloaded later
+            remove_parts(os.path.join(home, "ollama", "models", "blobs"))  # half-copied leftovers
         os.makedirs(home, exist_ok=True)
         free = shutil.disk_usage(home).free
         say(f"AI models to bring: {', '.join(found) or 'none'}; image models: {len(images)}; "
@@ -1987,6 +2055,7 @@ def move_home(cfg: dict, home: str, say=None) -> bool:
             import zipfile
             with zipfile.ZipFile(os.path.join(dl, "ollama.zip")) as z:
                 z.extractall(os.path.join(home, "ollama", "bin"))
+        skipped: list[str] = []
         for i, (s, d) in enumerate(todo, 1):
             move_stage("copying models", done=i - 1, of=len(todo), file=os.path.basename(d))
             say(f"[{i}/{len(todo)}] {os.path.basename(d)} ({os.path.getsize(s) / 1024**3:.1f} GB)")
@@ -1996,15 +2065,21 @@ def move_home(cfg: dict, home: str, say=None) -> bool:
                 state["move_home"] = {"stage": "copying models", "at": int(time.time()), "done": i - 1,
                                       "of": len(todo), "file": os.path.basename(d), "file_started": started,
                                       "mb": c // 1024**2, "file_mb": t // 1024**2, "mb_s": round(bps / 1024**2, 1)}
-            copy_whole(s, d, report)
+            try:
+                copy_whole(s, d, report, slow_after_s=SLOW_COPY_AFTER_S)
+            except SlowCopy as e:
+                # Too slow to read off the drive: Z-Image downloads fresh on the home's first start
+                # (get-comfy-models.bat); other image files stay on the drive.
+                skipped.append(os.path.basename(d))
+                log(f"Pocket 4 home: skipped a slow file ({e})")
         move_stage("installing the kit")
         kit = os.path.join(home, "OG-BOT")
         os.makedirs(os.path.join(kit, "logs"), exist_ok=True)
         for name in KIT_FILES + ["og-drive.json"]:
             if os.path.exists(os.path.join(HERE, name)):
                 shutil.copyfile(os.path.join(HERE, name), os.path.join(kit, name))
-        missing = [m for m in CORE if m not in found
-                   and not os.path.isfile(model_manifest(os.path.join(home, "ollama", "models"), m))]
+        missing = pull_list(found if not copy_ollama else [], found,
+                            lambda m: os.path.isfile(model_manifest(os.path.join(home, "ollama", "models"), m)))
         with open(os.path.join(kit, "logs", "pull-these.txt"), "w", encoding="utf-8") as f:
             f.write("".join(m + "\n" for m in missing))
         os.makedirs(os.path.join(home, "ollama", "models"), exist_ok=True)
@@ -2070,21 +2145,35 @@ def pull_pending() -> None:
     if not os.path.exists(todo_file):
         return
     time.sleep(60)
-    try:
-        with open(todo_file, encoding="utf-8") as f:
-            todo = [ln.strip() for ln in f if ln.strip()]
-    except OSError:
-        return
-    for m in todo:
-        log(f"Downloading required model {m}")
+    # Kit 1.9.4: every AI model now downloads here, so keep going past one that fails and try the
+    # failed ones again every 10 minutes (it used to give up until the next start).
+    while True:
         try:
-            req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/pull", method="POST",
-                                         data=json.dumps({"model": m, "stream": False}).encode(),
-                                         headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=6 * 3600).read()
-        except Exception as e:  # noqa: BLE001
-            log(f"Download of {m} failed (tries again next start): {e}")
+            with open(todo_file, encoding="utf-8") as f:
+                todo = [ln.strip() for ln in f if ln.strip()]
+        except OSError:
             return
+        failed: list[str] = []
+        for n, m in enumerate(todo, 1):
+            log(f"Downloading model {m}")
+            state["move_home"] = {"stage": "downloading AI models", "at": int(time.time()),
+                                  "done": n - 1, "of": len(todo), "file": m}
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/pull", method="POST",
+                                             data=json.dumps({"model": m, "stream": False}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=6 * 3600).read()
+            except Exception as e:  # noqa: BLE001
+                log(f"Download of {m} failed (tries again in 10 minutes): {e}")
+                failed.append(m)
+        with open(todo_file, "w", encoding="utf-8") as f:
+            f.write("".join(m + "\n" for m in failed))
+        if not failed:
+            break
+        state["move_home"] = {"stage": "waiting", "at": int(time.time()),
+                              "error": f"{len(failed)} model download(s) failed, trying again in 10 minutes"}
+        time.sleep(600)
+    state["move_home"] = None
     models = os.path.join(ROOT, "ComfyUI_windows_portable", "ComfyUI", "models")
     if IS_WIN and not all(os.path.exists(os.path.join(models, s, n)) for s, n in REQUIRED_IMAGES):
         log("Downloading the Z-Image Turbo image models")

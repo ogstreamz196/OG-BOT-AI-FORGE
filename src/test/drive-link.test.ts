@@ -220,6 +220,11 @@ describe("moveNote (Pocket 4 moving to E:)", () => {
       "Moving to E: · copying models, file 2 of 97 · no news for 5 h",
     );
   });
+  it("shows the fresh model downloads", () => {
+    expect(moveNote({ stage: "downloading AI models", at, done: 2, of: 9, file: "phi4:14b" }, now)).toBe(
+      "On E: · downloading AI models, 3 of 9 (phi4:14b)",
+    );
+  });
   it("failed, waiting and nothing", () => {
     expect(moveNote({ stage: "failed", at, error: "disk full" }, now)).toMatch(/stopped: disk full/);
     expect(moveNote({ stage: "waiting", at, error: "needs 90 GB" }, now)).toMatch(/waiting · needs 90 GB/);

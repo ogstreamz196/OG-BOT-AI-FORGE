@@ -92,7 +92,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   Pocket 4 home (kit 1.9.1): on the Pocket, running from the drive, `home_loop` (2 min after start) runs
   `move_home`: newest ComfyUI portable (7z via tar, else 7-Zip) and Ollama zip downloaded fresh to
   `E:\\OFFLINE FORGE\\OG BOT` (`home_drive` in og-drive.json), then only the roster models (<=14B) and
-  `IMAGE_FILES` copied from the drive (`plan_model_copy`, `.part` then rename), kit + og-drive.json copied,
+  `IMAGE_FILES` copied from the drive (`plan_model_copy`, `.part` then rename). Kit 1.9.4 (the owner, 2026-12-17): AI models
+  are NOT copied (the drive read one at 0.4 MB/s for hours); `pull_list` puts every CORE model and the drive's other roster
+  models in `pull-these.txt` and the home's first start downloads them (`pull_pending` keeps going past failures and retries
+  every 10 min; opt back in with `"copy_models": true`). Image files still copy, but one slower than 2 MB/s after 3 min
+  is skipped (`SlowCopy`); Z-Image then downloads fresh. `tunnel_ok_from`: a 530 is never "working", kit + og-drive.json copied,
   missing CORE models listed in `logs/pull-these.txt` (the home's first start pulls them, then Z-Image via
   `get-comfy-models.bat <models dir>`). `switch_to_home` writes `%LOCALAPPDATA%\\OG-BOT\\home.txt`, the
   drive's `logs/home-moved`, the watcher vbs and desktop icon, then a detached PowerShell stops everything

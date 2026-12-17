@@ -99,6 +99,8 @@ export function moveNote(m: MoveHome | null | undefined, nowMs = Date.now()): st
         : "";
     return `Moving to E: · copying models, ${file}${mb}${stale}`;
   }
+  if (m.stage === "downloading AI models" && m.of)
+    return `On E: · downloading AI models, ${(m.done ?? 0) + 1} of ${m.of}${m.file ? ` (${m.file})` : ""}${stale}`;
   return `Moving to E: · ${m.stage}${stale}`;
 }
 export type DriveLink = {
