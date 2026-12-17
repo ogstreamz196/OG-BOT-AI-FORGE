@@ -841,5 +841,85 @@ class CustomNodeTests(unittest.TestCase):
         self.assertEqual(ogds.install_custom_nodes(src, dst, fetch=fake, pip=False), [])  # nothing twice
 
 
+class HomeLinkTests(unittest.TestCase):
+    def test_signed_requests_only(self):
+        key = "ab" * 32
+        h = ogds.lan_header(key, "GET", "/og/status", now=1000)
+        self.assertTrue(ogds.lan_check(key, h, "GET", "/og/status", now=1030))
+        self.assertFalse(ogds.lan_check(key, h, "POST", "/og/status", now=1030))   # other method
+        self.assertFalse(ogds.lan_check(key, h, "GET", "/og/apps", now=1030))      # other path
+        self.assertFalse(ogds.lan_check("cd" * 32, h, "GET", "/og/status", now=1030))  # other key
+        self.assertFalse(ogds.lan_check(key, h, "GET", "/og/status", now=1000 + ogds.LAN_SKEW_S + 1))  # too old
+        self.assertFalse(ogds.lan_check(key, None, "GET", "/og/status"))
+        self.assertFalse(ogds.lan_check(key, "junk", "GET", "/og/status"))
+
+    def test_beacon_parsing(self):
+        b = ogds.beacon_body("intel", ["pocket"])
+        self.assertNotIn(b"key", b)  # the hello never carries a key
+        p = ogds.parse_beacon(b, "192.168.1.20", "pocket")
+        self.assertEqual((p["id"], p["ip"], p["port"], p["trusts"]), ("intel", "192.168.1.20", ogds.LAN_PORT, ["pocket"]))
+        self.assertIsNone(ogds.parse_beacon(b, "192.168.1.20", "intel"))  # our own hello
+        self.assertIsNone(ogds.parse_beacon(b"not json", "1.2.3.4", "pocket"))
+        self.assertIsNone(ogds.parse_beacon(b'{"og":"forge","id":"../x","port":1}', "1.2.3.4", "pocket"))
+        self.assertIsNone(ogds.parse_beacon(b'{"og":"other","id":"intel","port":1}', "1.2.3.4", "pocket"))
+
+    def test_home_addresses(self):
+        for ip in ("192.168.1.5", "10.0.0.2", "172.20.1.1"):
+            self.assertTrue(ogds.private_ip(ip), ip)
+        for ip in ("100.64.1.2", "127.0.0.1", "8.8.8.8", "172.32.0.1", "999.1.1.1", "evil.com", ""):
+            self.assertFalse(ogds.private_ip(ip), ip)
+        self.assertEqual(ogds.hello_targets({"intel": ["192.168.1.5", "8.8.8.8"], "x": "10.0.0.9"}),
+                         {"255.255.255.255", "192.168.1.5", "10.0.0.9"})
+
+    def test_key_file(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        try:
+            path = os.path.join(d, "og-lan.json")
+            a = ogds.lan_load(path)
+            self.assertRegex(a["key"], r"^[0-9a-f]{64}$")
+            self.assertEqual(ogds.lan_load(path)["key"], a["key"])  # kept
+            self.assertEqual((a["trust"], a["seen"]), ({}, {}))
+        finally:
+            shutil.rmtree(d)
+
+    def test_relay_through_home_door(self):
+        import threading, time, urllib.request, urllib.error, json as j
+        key = "ef" * 32
+        orig = ogds.lan_load
+        ogds.lan_load = lambda path=None: {"key": key, "trust": {"peer1": key}, "seen": {}}
+        try:
+            door = ogds.QuietServer(("127.0.0.1", 0), ogds.make_handler({}, lan=True))
+            front = ogds.QuietServer(("127.0.0.1", 0), ogds.make_handler({}, lan=False))
+            for srv in (door, front):
+                srv.daemon_threads = True
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+            dport, fport = door.server_address[1], front.server_address[1]
+            # Unsigned on the home door: refused.
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(f"http://127.0.0.1:{dport}/og/lan", timeout=5)
+            self.assertEqual(e.exception.code, 401)
+            # The key is never handed out over the home door, even signed.
+            req = urllib.request.Request(f"http://127.0.0.1:{dport}/og/lan/key",
+                                         headers={"X-OG-LAN": ogds.lan_header(key, "GET", "/og/lan/key")})
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(e.exception.code, 403)
+            # The studio asks its own server, which relays to the other machine, signed.
+            with ogds._lan_lock:
+                ogds.lan_peers["peer1"] = {"id": "peer1", "ip": "127.0.0.1", "port": dport, "kit": "x",
+                                           "trusts": [], "at": time.time()}
+            with urllib.request.urlopen(f"http://127.0.0.1:{fport}/lan/peer1/og/lan", timeout=5) as r:
+                self.assertIn("trusted", j.load(r))
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(f"http://127.0.0.1:{fport}/lan/nobody/og/lan", timeout=5)
+            self.assertEqual(e.exception.code, 502)
+            door.shutdown(); front.shutdown()
+        finally:
+            ogds.lan_load = orig
+            with ogds._lan_lock:
+                ogds.lan_peers.pop("peer1", None)
+
+
 if __name__ == "__main__":
     unittest.main()

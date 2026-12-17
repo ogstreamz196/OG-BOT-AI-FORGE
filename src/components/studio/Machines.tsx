@@ -38,6 +38,7 @@ export function machineRows(machines: Machine[] | undefined) {
       on: intel!.online,
       here: intel!.here,
       lastSeen: intel!.lastSeen,
+      via: intel!.via ?? null,
     },
     {
       key: "pocket",
@@ -45,6 +46,7 @@ export function machineRows(machines: Machine[] | undefined) {
       on: pocket!.online,
       here: pocket!.here,
       lastSeen: pocket!.lastSeen,
+      via: pocket!.via ?? null,
     },
     {
       key: "gpu",
@@ -52,6 +54,7 @@ export function machineRows(machines: Machine[] | undefined) {
       on: pocket!.online ? pocket!.gpu : pocket!.online === null ? null : false,
       here: false,
       lastSeen: null,
+      via: null as Machine["via"],
     },
   ];
 }
@@ -129,7 +132,11 @@ export function MachineList() {
                     ? busy
                       ? "on · running chat & code while the 5080 renders"
                       : "on · takes chat & code while the 5080 renders"
-                    : "on"
+                    : r.via === "wifi"
+                      ? "on · over home Wi-Fi"
+                      : r.via === "internet"
+                        ? "on · over the internet"
+                        : "on"
                 : r.key === "gpu"
                   ? "not docked"
                   : r.lastSeen

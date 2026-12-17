@@ -25,6 +25,10 @@ _Nothing right now._
 - **Intel PC now uses smooth AI models (kit 1.9.6)**: it downloads qwen2.5-coder:3b, qwen3:4b, phi4-mini, llama3.2:3b,
   qwen2.5:3b, gemma3:4b and qwen2.5:1.5b by itself (about 15 GB) and the studio picks only these on it, so answers come fast.
   Settings → Machines also shows the **OG SIGNAL ENGINE** line (scanning/paused, which AI it's using, last seen).
+- **Home Wi-Fi link (kit 1.9.7)**: the Intel and the Pocket now talk over your home Wi-Fi first, internet only as backup.
+  **[you, once]** If Windows asks whether to allow Python on private networks (on either PC), click **Allow**, and make
+  sure the Wi-Fi is set to **Private** in Windows. Then open the studio once while online so the two swap keys; Settings →
+  Machines shows "on · over home Wi-Fi".
 - **[you, optional] Check the drive's health** (CrystalDiskInfo): it read one model at 0.4 MB/s. Once E: works without it,
   you can wipe the drive's copy.
 

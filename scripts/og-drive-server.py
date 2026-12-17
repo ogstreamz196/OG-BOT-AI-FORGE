@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.6"
+VERSION = "1.9.7"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1085,7 +1085,7 @@ class QuietServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def make_handler(cfg: dict):
+def make_handler(cfg: dict, lan: bool = False):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = f"OG-BOT-Drive/{VERSION}"
@@ -1121,6 +1121,12 @@ def make_handler(cfg: dict):
             self.end_headers()
 
         def allowed(self) -> bool:
+            if lan:
+                # The home Wi-Fi door: only the other machine, signed with this machine's home key.
+                if lan_check(lan_load()["key"], self.headers.get("X-OG-LAN"), self.command, self.path):
+                    return True
+                self.reply(401, {"error": "not linked"})
+                return False
             if not is_remote(self.headers):
                 return True
             if not origin_allowed(self.headers.get("Origin")) and self.headers.get("Origin"):
@@ -1144,6 +1150,30 @@ def make_handler(cfg: dict):
 
         def route(self):
             path = urlsplit(self.path).path
+            if path == "/og/lan" and self.command == "GET":
+                if self.allowed():
+                    self.reply(200, lan_info())
+                return
+            if path == "/og/lan/trust" and self.command == "POST":
+                # From this computer's studio, a signed-in D.EV device, or (signed) the other machine itself.
+                if self.allowed():
+                    b = self.body_json()
+                    ok = lan_trust(str(b.get("id", "")), str(b.get("key", "")),
+                                   b.get("ips") if isinstance(b.get("ips"), list) else None)
+                    self.reply(200 if ok else 400, {"ok": ok})
+                return
+            if lan and (path == "/og/lan/key" or path == "/og/pair" or path.startswith("/lan/")):
+                self.reply(403, {"error": "not over the home network"})
+                return
+            if path == "/og/lan/key" and self.command == "GET":
+                if self.allowed():
+                    self.reply(200, {"id": lan_me(), "key": lan_load()["key"], "ips": local_ips()})
+                return
+            m = re.match(r"^/lan/([a-z0-9-]{1,32})(/.*)$", self.path)
+            if m:
+                if self.allowed():
+                    self.lan_relay(m.group(1), m.group(2))
+                return
             if path == "/og/projects/save" and self.command == "POST":
                 if self.allowed():
                     b = self.body_json()
@@ -1328,6 +1358,43 @@ def make_handler(cfg: dict):
             finally:
                 conn.close()
 
+        def lan_relay(self, pid: str, target: str):
+            """Pass a studio call on to the other machine over the home Wi-Fi."""
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else None
+            peer, key = lan_peer(pid), lan_load()["trust"].get(pid)
+            if not peer or not key:
+                self.reply(502, {"error": f"{pid} is not on the home Wi-Fi right now" if not peer else f"{pid} is not linked yet"})
+                return
+            try:
+                conn = http.client.HTTPConnection(peer["ip"], peer["port"], timeout=900)
+                conn.request(self.command, target, body,
+                             {"Content-Type": self.headers.get("Content-Type", "application/json"),
+                              "X-OG-LAN": lan_header(key, self.command, target)})
+                resp = conn.getresponse()
+            except OSError:
+                with _lan_lock:
+                    lan_peers.pop(pid, None)  # gone: the studio falls back to the internet link
+                self.reply(502, {"error": f"{pid} didn't answer on the home Wi-Fi"})
+                return
+            self.send_response(resp.status)
+            self.cors()
+            self.send_header("Content-Type", resp.getheader("Content-Type", "application/octet-stream"))
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = resp.read1(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                    self.wfile.flush()
+                self.wfile.write(b"0\r\n\r\n")
+            except CLIENT_GONE:
+                pass
+            finally:
+                conn.close()
+
     return Handler
 
 
@@ -1375,6 +1442,7 @@ def status_body() -> dict:
             "beast": state["tier"] == "ultra",
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
+            "home_link": {"port": LAN_PORT, "peers": [p["id"] for p in lan_live()]},
             "kit": {"auto_update": True, "latest": state.get("kit_latest"), "checked_at": state.get("kit_checked_at")},
             "last_model_update": state["last_update"], "log": state["log"][-15:],
             "self_repair": repair.readiness() if repair else None}
@@ -1780,12 +1848,13 @@ def restart_self() -> None:
     machine went offline after updating. The new server retries the port until this one is gone."""
     try:
         # The tunnel keeps running: the new server reuses it (same address, no DNS wait).
-        s = _running.get("server")
-        if s:
-            try:
-                s.socket.close()  # free the port now; open connections die with this process
-            except OSError:
-                pass
+        for name in ("server", "lan"):
+            s = _running.get(name)
+            if s:
+                try:
+                    s.socket.close()  # free the port now; open connections die with this process
+                except OSError:
+                    pass
     finally:
         me = os.path.join(HERE, "og-drive-server.py")
         try:
@@ -1795,6 +1864,282 @@ def restart_self() -> None:
                 subprocess.Popen([sys.executable, me], cwd=HERE)
         finally:
             os._exit(0)
+
+
+# ── 5c. home Wi-Fi link (kit 1.9.7) ────────────────────────────────────────────
+# The owner, 2026-12-17: "Make the Pocket and Intel connect over home Wi-Fi without internet as primary
+# connection." Each drive server says hello on the home network (UDP broadcast, no secrets in it) and opens a
+# second door on LAN_PORT that only answers requests signed with its own home key (HMAC, LAN_SKEW_S window).
+# The studio never talks to the other machine's address itself (an https page can't call plain http on the
+# network): it asks its own drive server, which relays /lan/<id>/... to the other one. Keys are swapped once,
+# while online, by the signed-in studio (/og/lan/key + /og/lan/trust); after that a machine that trusts the other
+# sends its own key across by itself. Off with "home_link": false.
+LAN_PORT = 11501
+LAN_BEACON_PORT = 11502
+LAN_FILE = os.path.join(HERE, "og-lan.json")
+LAN_PEER_TTL_S = 90
+LAN_SKEW_S = 120
+LAN_BEACON_S = 20
+LAN_ID = re.compile(r"[a-z0-9-]{1,32}")
+LAN_KEY = re.compile(r"[0-9a-f]{64}")
+lan_peers: dict[str, dict] = {}
+_lan_lock = threading.Lock()
+
+
+def lan_load(path: str = LAN_FILE) -> dict:
+    """This machine's home key and the keys of the machines it trusts (made on first use)."""
+    import secrets
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:  # noqa: BLE001
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    changed = False
+    if not LAN_KEY.fullmatch(str(d.get("key", ""))):
+        d["key"], changed = secrets.token_hex(32), True
+    if not isinstance(d.get("trust"), dict):
+        d["trust"], changed = {}, True
+    if not isinstance(d.get("seen"), dict):
+        d["seen"], changed = {}, True
+    if changed:
+        lan_save(d, path)
+    return d
+
+
+def lan_save(d: dict, path: str = LAN_FILE) -> None:
+    tmp = path + ".part"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=2)
+    os.replace(tmp, path)
+
+
+def lan_sign(key: str, ts: int, method: str, path: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(bytes.fromhex(key), f"{ts}\n{method.upper()}\n{path}".encode(), hashlib.sha256).hexdigest()
+
+
+def lan_header(key: str, method: str, path: str, now: float | None = None) -> str:
+    ts = int(now if now is not None else time.time())
+    return f"{ts}.{lan_sign(key, ts, method, path)}"
+
+
+def lan_check(key: str, header: str | None, method: str, path: str, now: float | None = None) -> bool:
+    """A request on the home door is signed with this machine's key, recently. Pure + tested."""
+    import hmac
+    try:
+        ts_s, sig = str(header or "").split(".", 1)
+        ts = int(ts_s)
+    except ValueError:
+        return False
+    if abs((now if now is not None else time.time()) - ts) > LAN_SKEW_S:
+        return False
+    return hmac.compare_digest(sig, lan_sign(key, ts, method, path))
+
+
+def beacon_body(me: str, trusts: list[str]) -> bytes:
+    return json.dumps({"og": "forge", "v": 1, "id": me, "port": LAN_PORT, "kit": VERSION,
+                       "trusts": sorted(trusts)[:8]}).encode()
+
+
+def parse_beacon(data: bytes, ip: str, me: str) -> dict | None:
+    """Another OG BOT drive server's hello, or None. Pure + tested."""
+    try:
+        b = json.loads(data[:2048].decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(b, dict) or b.get("og") != "forge":
+        return None
+    pid, port = str(b.get("id", "")), b.get("port")
+    if not LAN_ID.fullmatch(pid) or pid == me or not isinstance(port, int) or not 1 <= port <= 65535:
+        return None
+    trusts = [t for t in (b.get("trusts") or []) if isinstance(t, str) and LAN_ID.fullmatch(t)][:8]
+    return {"id": pid, "ip": ip, "port": port, "kit": str(b.get("kit", ""))[:16], "trusts": trusts}
+
+
+def lan_live(now: float | None = None) -> list[dict]:
+    t = now if now is not None else time.time()
+    with _lan_lock:
+        return [dict(p) for p in lan_peers.values() if t - p.get("at", 0) <= LAN_PEER_TTL_S]
+
+
+def lan_peer(pid: str) -> dict | None:
+    return next((p for p in lan_live() if p["id"] == pid), None)
+
+
+def lan_me() -> str:
+    return machine_id(state.get("hardware") or {})
+
+
+def private_ip(ip: str) -> bool:
+    """A home-network IPv4 address (not loopback, not Tailscale's 100.x). Pure + tested."""
+    m = re.fullmatch(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})", ip or "")
+    if not m or any(int(x) > 255 for x in m.groups()):
+        return False
+    a, b = int(m.group(1)), int(m.group(2))
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
+def local_ips() -> list[str]:
+    ips: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    try:  # the address used to reach the network (no packet is sent)
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.168.255.255", 1))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    return sorted(ip for ip in ips if private_ip(ip))[:6]
+
+
+def lan_info() -> dict:
+    d = lan_load()
+    return {"id": lan_me(), "port": LAN_PORT, "trusted": sorted(d["trust"]), "ips": local_ips(),
+            "peers": [{"id": p["id"], "ip": p["ip"], "kit": p["kit"], "age_s": int(time.time() - p["at"]),
+                       "trusted": p["id"] in d["trust"]} for p in lan_live()]}
+
+
+def lan_trust(pid: str, key: str, ips: list | None = None) -> bool:
+    if not LAN_ID.fullmatch(pid or "") or not LAN_KEY.fullmatch(key or "") or pid == lan_me():
+        return False
+    good = [ip for ip in (ips or []) if isinstance(ip, str) and private_ip(ip)][:6]
+    with _lan_lock:
+        d = lan_load()
+        changed = False
+        if d["trust"].get(pid) != key:
+            d["trust"][pid], changed = key, True
+            log(f"Home Wi-Fi: now linked with {pid}")
+        if good and d["seen"].get(pid) != good:
+            d["seen"][pid], changed = good, True  # say hello straight to it too, if broadcasts don't get through
+        if changed:
+            lan_save(d)
+    return True
+
+
+def hello_targets(seen: dict) -> set[str]:
+    """Where hellos go: the broadcast address and every address we know for the other machines. Pure + tested."""
+    out = {"255.255.255.255"}
+    for v in seen.values():
+        for ip in (v if isinstance(v, list) else [v]):
+            if isinstance(ip, str) and private_ip(ip):
+                out.add(ip)
+    return out
+
+
+def lan_request(peer: dict, key: str, method: str, path: str, body: bytes | None = None, timeout: float = 8):
+    conn = http.client.HTTPConnection(peer["ip"], peer["port"], timeout=timeout)
+    conn.request(method, path, body, {"Content-Type": "application/json", "X-OG-LAN": lan_header(key, method, path)})
+    return conn, conn.getresponse()
+
+
+def lan_open_firewall() -> None:
+    """Allow the home link on private networks (needs admin; otherwise Windows asks once: click Allow)."""
+    if not IS_WIN:
+        return
+    ok = True
+    for proto, port in (("TCP", LAN_PORT), ("UDP", LAN_BEACON_PORT)):
+        r = subprocess.run(["netsh", "advfirewall", "firewall", "add", "rule", f"name=OG BOT home link {proto}",
+                            "dir=in", "action=allow", f"protocol={proto}", f"localport={port}",
+                            "profile=private,domain", "remoteip=localsubnet"],
+                           capture_output=True, timeout=30, creationflags=0x08000000)
+        ok = ok and r.returncode == 0
+    if not ok:
+        log("Home Wi-Fi: if Windows asks about Python on private networks, click Allow")
+
+
+def lan_beacon_loop(cfg: dict) -> None:
+    """Say hello on the home network every LAN_BEACON_S, and hear the other machine's hello."""
+    def listen():
+        while True:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind(("", LAN_BEACON_PORT))
+                while True:
+                    data, (ip, _) = s.recvfrom(4096)
+                    p = parse_beacon(data, ip, lan_me())
+                    if not p:
+                        continue
+                    p["at"] = time.time()
+                    with _lan_lock:
+                        new = p["id"] not in lan_peers or lan_peers[p["id"]]["ip"] != ip
+                        lan_peers[p["id"]] = p
+                    if new:
+                        log(f"Home Wi-Fi: found {p['id']} at {ip}")
+                        try:
+                            with _lan_lock:
+                                d = lan_load()
+                                d["seen"][p["id"]] = ip
+                                lan_save(d)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    lan_push_key(p)
+            except Exception as e:  # noqa: BLE001
+                log(f"Home Wi-Fi listener: {e}")
+                time.sleep(30)
+
+    threading.Thread(target=listen, daemon=True).start()
+    while True:
+        try:
+            d = lan_load()
+            body = beacon_body(lan_me(), list(d["trust"]))
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            for ip in hello_targets(d["seen"]):
+                try:
+                    s.sendto(body, (ip, LAN_BEACON_PORT))
+                except OSError:
+                    pass
+            s.close()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(LAN_BEACON_S)
+
+
+_pushed: dict[str, float] = {}
+
+
+def lan_push_key(peer: dict) -> None:
+    """We trust that machine but it doesn't know our key yet: send it across, signed with its key."""
+    me = lan_me()
+    if me in peer.get("trusts", []) or time.time() - _pushed.get(peer["id"], 0) < 300:
+        return
+    key = lan_load()["trust"].get(peer["id"])
+    if not key:
+        return
+    _pushed[peer["id"]] = time.time()
+
+    def go():
+        try:
+            body = json.dumps({"id": me, "key": lan_load()["key"], "ips": local_ips()}).encode()
+            conn, r = lan_request(peer, key, "POST", "/og/lan/trust", body)
+            r.read()
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=go, daemon=True).start()
+
+
+def lan_door_loop(cfg: dict) -> None:
+    """The second door, for the other machine on the home network (signed requests only)."""
+    lan_open_firewall()
+    while True:
+        try:
+            server = QuietServer(("0.0.0.0", LAN_PORT), make_handler(cfg, lan=True))
+            server.daemon_threads = True
+            server.block_on_close = False
+            _running["lan"] = server
+            log(f"Home Wi-Fi link on port {LAN_PORT}")
+            server.serve_forever()
+        except OSError:
+            time.sleep(15)
 
 
 def bind_server(handler, tries: int = 30, wait_s: float = 1.0):
@@ -2466,6 +2811,9 @@ def main() -> None:
     threading.Thread(target=smooth_loop, daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
+    if cfg.get("home_link", True):
+        threading.Thread(target=lan_door_loop, args=(cfg,), daemon=True).start()
+        threading.Thread(target=lan_beacon_loop, args=(cfg,), daemon=True).start()
     log(f"Studio link: http://127.0.0.1:{PORT}/og/status")
     server.serve_forever()
 

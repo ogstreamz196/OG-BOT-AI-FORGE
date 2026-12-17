@@ -109,7 +109,18 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `smooth_models`). The studio reads `max_params_b` (`setAutoCap` in orchestrator.ts) so `pickModel`/`pickRouter` stay at
   4B there, falling back to bigger models only while the small ones download. `/og/apps` → `engine.live` is the OG SIGNAL
   ENGINE's own `%ProgramData%\OG-SIGNAL-ENGINE\status.json`, filtered to `ENGINE_FIELDS` (never keys); Settings → Machines
-  shows it under the engine row (`engineLine`). Progress rides in `diag.move_home` of the
+  shows it under the engine row (`engineLine`).
+  Kit 1.9.7 home Wi-Fi link (the owner, 2026-12-17: "Make the Pocket and Intel connect over home Wi-Fi without internet
+  as primary connection"): each drive server says hello by UDP broadcast on 11502 (`beacon_body`, no secrets; also sent
+  straight to the addresses in `og-lan.json` `seen`) and opens a second door on 0.0.0.0:11501 (`make_handler(cfg, lan=True)`)
+  that only answers requests signed with its own home key (`X-OG-LAN` = ts.HMAC-SHA256 of ts/method/path, `lan_check`,
+  120 s window) and never hands out keys or pairs. The studio can't call another machine's http address from the https site,
+  so it asks its own server: `/lan/<id>/...` is relayed, signed (`lan_relay`). `resolveDrive` tries `/og/lan` peers first
+  (`Found.lan`, `via` "wifi") and skips the tunnel for them; tunnels stay the fallback and the route for the phone. Keys
+  (`og-lan.json` next to og-drive.json: key, trust, seen) are swapped once while online by the signed-in studio
+  (`linkHomeWifi`, `lanTrustPlan`: `/og/lan/key` from one, `/og/lan/trust` to the other, with its home addresses); once one
+  machine trusts the other it sends its own key across by itself (`lan_push_key`). Windows firewall: the server tries a
+  netsh rule (private networks, local subnet); otherwise Windows asks once to allow Python. Off with `"home_link": false`. Progress rides in `diag.move_home` of the
   heartbeat (drive_endpoints); kit 1.9.3 adds MB copied and MB/s within a file every 15 s (`copy_whole` progress),
   and Settings → Machines shows it (`moveNote`, with "no news for …" when it stalls). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs

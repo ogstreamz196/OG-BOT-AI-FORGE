@@ -46,6 +46,8 @@ export type DriveStatus = {
   online: boolean;
   public_url: string | null;
   registered: boolean;
+  /** Kit 1.9.7: the home Wi-Fi link (which other machines it can hear right now). */
+  home_link?: { port: number; peers: string[] };
   /** Kit 1.7.0: why other machines can't see this one ("not_paired", "key_rejected", ...). */
   remote_note?: string;
   /** Kit 1.8.0+: it updates itself from the app's repo (latest = newest it found). */
@@ -82,6 +84,8 @@ export type Machine = {
   lastSeen: string | null;
   /** Pocket 4 moving itself to E: (kit 1.9.1+), from the last heartbeat. */
   move?: MoveHome | null;
+  /** How the studio reaches it: this computer, the home Wi-Fi (kit 1.9.7) or the internet. */
+  via?: "here" | "wifi" | "internet" | null;
 };
 /** `hardware.diag.move_home` of a heartbeat (kit 1.9.3 adds MB progress within a file). */
 export type MoveHome = {
@@ -127,7 +131,7 @@ export type DriveLink = {
   /** Every machine that answered, with its address and report. */
   peers?: Peer[];
 };
-export type Peer = { id: MachineId; base: string; remote: boolean; status: DriveStatus };
+export type Peer = { id: MachineId; base: string; remote: boolean; status: DriveStatus; lan?: boolean };
 
 export const MACHINE_LABEL: Record<MachineId, string> = {
   intel: "Intel PC",
@@ -143,7 +147,9 @@ export function machineOf(hw: Partial<DriveHardware> | null | undefined): Machin
 const hasGpu = (hw: Partial<DriveHardware> | null | undefined) =>
   Boolean(hw && (hw.rtx5080 || hw.tier === "ultra"));
 
-type Found = { id: MachineId; base: string; status: DriveStatus; here: boolean };
+type Found = { id: MachineId; base: string; status: DriveStatus; here: boolean; lan?: boolean };
+/** Reached over the internet (needs the D.EV sign-in); this computer and the home Wi-Fi relay don't. */
+const viaInternet = (f: Pick<Found, "here" | "lan">) => !f.here && !f.lan;
 
 /** Both machines' rows, offline unless found. Pure + tested. */
 export function machinesFrom(
@@ -163,6 +169,7 @@ export function machinesFrom(
       gpu: id === "pocket" && (f ? hasGpu(f.status.hardware) || f.status.tier === "ultra" : false),
       lastSeen: f ? null : (last?.updated_at ?? null),
       move: last?.move ?? null,
+      via: f ? (f.here ? "here" : f.lan ? "wifi" : "internet") : null,
     };
   });
 }
@@ -325,6 +332,29 @@ export async function resolveDrive(): Promise<DriveLink> {
   } catch {
     /* not here */
   }
+  // 1b. The other machine over the home Wi-Fi, through this computer's drive server (kit 1.9.7). It comes
+  //     first, so the machines keep working together with no internet.
+  if (here) {
+    try {
+      const lan = await getJSON<LanInfo>(`${LOCAL_DRIVE}/og/lan`, {}, 2500);
+      await Promise.all(
+        lan.peers
+          .filter((p) => p.trusted)
+          .map(async (p) => {
+            const base = `${LOCAL_DRIVE}/lan/${p.id}`;
+            try {
+              const s = await getJSON<DriveStatus>(`${base}/og/status`, {}, 5000);
+              const sid = machineOf(s.hardware);
+              if (!found.some((f) => f.id === sid)) found.push({ id: sid, base, status: s, here: false, lan: true });
+            } catch {
+              /* heard on the Wi-Fi but not answering: the internet link is tried next */
+            }
+          }),
+      );
+    } catch {
+      /* kit older than 1.9.7 */
+    }
+  }
   // 2. Every machine that has registered (Intel PC, Pocket 4), checked side by side.
   const token = await accessToken();
   if (supabase && token) {
@@ -346,6 +376,7 @@ export async function resolveDrive(): Promise<DriveLink> {
               move: (row.hardware as { diag?: { move_home?: MoveHome | null } } | undefined)?.diag?.move_home ?? null,
             });
           if (!row.url || (here && row.url === here.public_url)) return;
+          if (found.some((f) => f.id === id && f.lan)) return; // already linked over the home Wi-Fi
           try {
             const s = await getJSON<DriveStatus>(
               `${row.url}/og/status`,
@@ -368,8 +399,15 @@ export async function resolveDrive(): Promise<DriveLink> {
   const order = offloadOrder(found);
   const best = order[0] ?? null;
   const other = order[1]; // next in the offload order: chat and code while the GPU renders, and failover
-  const helper = other ? { id: other.id, base: other.base, remote: !other.here } : null;
-  const peers: Peer[] = found.map((f) => ({ id: f.id, base: f.base, remote: !f.here, status: f.status }));
+  const helper = other ? { id: other.id, base: other.base, remote: viaInternet(other) } : null;
+  const peers: Peer[] = found.map((f) => ({
+    id: f.id,
+    base: f.base,
+    remote: viaInternet(f),
+    status: f.status,
+    ...(f.lan ? { lan: true } : {}),
+  }));
+  if (token && found.length > 1) void linkHomeWifi(found);
   if (best) {
     const where = best.here ? "this computer" : MACHINE_LABEL[best.id];
     return set({
@@ -404,6 +442,73 @@ export async function resolveDrive(): Promise<DriveLink> {
       : "Not found here. Sign in as D.EV to reach your machines remotely",
     machines,
   });
+}
+
+// ── home Wi-Fi link (kit 1.9.7) ──────────────────────────────────────────────
+export type LanInfo = {
+  id: string;
+  port: number;
+  trusted: string[];
+  peers: { id: string; ip: string; kit: string; age_s: number; trusted: boolean }[];
+};
+
+/**
+ * Which machine still needs which machine's home key: `to` must learn `from`'s key. Pure + tested.
+ * Only machines reached directly (here or over the internet) can hand out their key.
+ */
+export function lanTrustPlan(
+  infos: { id: string; trusted: string[]; canGiveKey: boolean }[],
+): { from: string; to: string }[] {
+  const plan: { from: string; to: string }[] = [];
+  for (const to of infos)
+    for (const from of infos)
+      if (from.id !== to.id && from.canGiveKey && !to.trusted.includes(from.id)) plan.push({ from: from.id, to: to.id });
+  return plan;
+}
+
+let linking = false;
+/**
+ * While online and signed in, swap the machines' home keys once, so they reach each other over the
+ * home Wi-Fi from then on, internet or not. After one side knows the other's key, the machines finish
+ * the swap between themselves.
+ */
+async function linkHomeWifi(found: Found[]) {
+  if (linking) return;
+  linking = true;
+  try {
+    const infos = (
+      await Promise.all(
+        found.map(async (f) => {
+          try {
+            const r = await fetchWithAuth(`${f.base}/og/lan`, undefined, viaInternet(f));
+            if (!r.ok) return null;
+            const i = (await r.json()) as LanInfo;
+            return { f, id: i.id, trusted: i.trusted ?? [], canGiveKey: !f.lan };
+          } catch {
+            return null;
+          }
+        }),
+      )
+    ).filter((x): x is NonNullable<typeof x> => Boolean(x));
+    for (const step of lanTrustPlan(infos)) {
+      const from = infos.find((i) => i.id === step.from)!.f;
+      const to = infos.find((i) => i.id === step.to)!.f;
+      try {
+        const k = await fetchWithAuth(`${from.base}/og/lan/key`, undefined, viaInternet(from));
+        if (!k.ok) continue;
+        const { id, key, ips } = (await k.json()) as { id: string; key: string; ips?: string[] };
+        await fetchWithAuth(
+          `${to.base}/og/lan/trust`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, key, ips }) },
+          viaInternet(to),
+        );
+      } catch {
+        /* next time */
+      }
+    }
+  } finally {
+    linking = false;
+  }
 }
 
 // ── auth header for remote calls (so every tool works unchanged) ────────────

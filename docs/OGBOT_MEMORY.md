@@ -118,4 +118,5 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 - Kit 1.9.4: the Pocket's move to E: no longer copies AI models off the drive; the new home downloads them fresh (`pull_list`, `pull_pending` retries). Slow image copies are skipped (`SlowCopy`).
 - Kit 1.9.5: build PowerShell from one template (`switch_command`), never from mixed f-strings; a test checks the braces match. The drive server hands over to the Pocket's E: home by itself (`handover_due`).
 - Kit 1.9.6: the Intel (no GPU, ≤8 threads) uses smooth ≤4B models (`SMOOTH`, `smooth_mode`, `smooth_loop` downloads them; studio caps picks with `setAutoCap`). The signal engine's status file shows in Settings → Machines (`engine_live`, `engineLine`); only the safe fields are read.
+- Kit 1.9.7: the Intel and Pocket reach each other over the home Wi-Fi first (`/lan/<id>` relay on the local drive server, signed with a home key on port 11501; hello on UDP 11502). Never let the home door hand out keys or relay further.
 - AI mode colours: intel blue, laptop red/blue + silver, docked gold (`aiMode`, `html[data-ai-mode]`, styles.css). Keep all three distinct.
