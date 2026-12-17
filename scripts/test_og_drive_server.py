@@ -921,5 +921,75 @@ class HomeLinkTests(unittest.TestCase):
                 ogds.lan_peers.pop("peer1", None)
 
 
+class ForgeSwitchTests(unittest.TestCase):
+    def test_off_until_restart(self):
+        self.assertTrue(ogds.forge_off_active(2000, 1000))       # switched off after the last start
+        self.assertFalse(ogds.forge_off_active(500, 1000))       # the computer restarted since: on again
+        self.assertFalse(ogds.forge_off_active(None, 1000))
+
+    def test_flag_and_503(self):
+        import tempfile, threading, urllib.request, urllib.error
+        d = tempfile.mkdtemp()
+        orig = ogds.forge_flag
+        ogds.forge_flag = lambda: os.path.join(d, "forge-off")
+        try:
+            self.assertFalse(ogds.forge_is_off())
+            with open(ogds.forge_flag(), "w") as f:
+                f.write(str(int(ogds.time.time())))
+            self.assertTrue(ogds.forge_is_off())
+            srv = ogds.QuietServer(("127.0.0.1", 0), ogds.make_handler({}))
+            srv.daemon_threads = True
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            port = srv.server_address[1]
+            # Game mode: AI calls get 503 so the studio moves them to the other machine.
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/ollama/api/tags", timeout=5)
+            self.assertEqual(e.exception.code, 503)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/og/forge", timeout=5) as r:
+                self.assertEqual(ogds.json.load(r), {"on": False})
+            srv.shutdown()
+            with open(ogds.forge_flag(), "w") as f:
+                f.write("5")  # written long before this computer started
+            self.assertFalse(ogds.forge_is_off())
+            self.assertFalse(os.path.exists(ogds.forge_flag()))
+        finally:
+            ogds.forge_flag = orig
+            shutil.rmtree(d)
+
+    def test_desktop_switches_script(self):
+        ps = ogds.switches_script(r"E:\OFFLINE FORGE\OG BOT\python\pythonw.exe",
+                                  r"E:\OFFLINE FORGE\OG BOT\OG-BOT\og-drive-server.py", r"E:\OFFLINE FORGE\OG BOT\OG-BOT")
+        for ph in ("@OLD@", "@PYW@", "@ME@", "@HERE@"):
+            self.assertNotIn(ph, ps)
+        for want in ("FORGE ON", "FORGE OFF", "--forge", "'OG BOT AI MODE.bat'", "'OG BOT AI OFF.bat'", "Ollama.lnk"):
+            self.assertIn(want, ps)
+        self.assertEqual(ps.count("{"), ps.count("}"))
+        self.assertEqual(ps.count("("), ps.count(")"))
+        self.assertIn("''", ogds.switches_script("C:\\it's\\p.exe", "m", "h"))  # quotes doubled for PowerShell
+
+    def test_old_stuff_only_when_home_has_models(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        env = {k: os.environ.get(k) for k in ("LOCALAPPDATA", "USERPROFILE")}
+        try:
+            os.environ["LOCALAPPDATA"] = os.path.join(d, "local")
+            os.environ["USERPROFILE"] = os.path.join(d, "user")
+            home = os.path.join(d, "E", "OFFLINE FORGE", "OG BOT")
+            old_kit = os.path.join(d, "local", "OG-BOT", "OFFLINE AI")
+            old_models = os.path.join(d, "user", ".ollama", "models")
+            os.makedirs(old_kit); os.makedirs(old_models); os.makedirs(home)
+            self.assertEqual(ogds.old_stuff(home), [old_kit])  # home has no models yet: keep the old ones
+            os.makedirs(os.path.join(home, "ollama", "models", "manifests", "registry.ollama.ai"))
+            self.assertEqual(ogds.old_stuff(home), [old_kit, old_models])
+            self.assertIsNone(ogds.old_local_kit(old_kit))  # never the folder it runs from
+        finally:
+            for k, v in env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            shutil.rmtree(d)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,6 +29,10 @@ _Nothing right now._
   **[you, once]** If Windows asks whether to allow Python on private networks (on either PC), click **Allow**, and make
   sure the Wi-Fi is set to **Private** in Windows. Then open the studio once while online so the two swap keys; Settings →
   Machines shows "on · over home Wi-Fi".
+- **FORGE ON / FORGE OFF (kit 1.9.8)**: on the Pocket 4's desktop. FORGE OFF stops the AI and frees the memory (and
+  the RTX 5080) for gaming; the Intel PC keeps doing the AI over the home Wi-Fi. FORGE ON (or a restart) brings it back.
+  Same buttons in Settings → Machines, also from your phone. The old "OG BOT AI MODE/AI OFF" icons and the old copy of
+  OG BOT on the Pocket are removed by themselves.
 - **[you, optional] Check the drive's health** (CrystalDiskInfo): it read one model at 0.4 MB/s. Once E: works without it,
   you can wipe the drive's copy.
 

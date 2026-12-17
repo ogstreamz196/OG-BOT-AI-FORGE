@@ -119,4 +119,5 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 - Kit 1.9.5: build PowerShell from one template (`switch_command`), never from mixed f-strings; a test checks the braces match. The drive server hands over to the Pocket's E: home by itself (`handover_due`).
 - Kit 1.9.6: the Intel (no GPU, ≤8 threads) uses smooth ≤4B models (`SMOOTH`, `smooth_mode`, `smooth_loop` downloads them; studio caps picks with `setAutoCap`). The signal engine's status file shows in Settings → Machines (`engine_live`, `engineLine`); only the safe fields are read.
 - Kit 1.9.7: the Intel and Pocket reach each other over the home Wi-Fi first (`/lan/<id>` relay on the local drive server, signed with a home key on port 11501; hello on UDP 11502). Never let the home door hand out keys or relay further.
+- Kit 1.9.8: Forge OFF (game mode) frees a computer: nothing may start Ollama/ComfyUI while `forge_is_off()`. Quick jobs (≤4B) and overflow go to the other machine only over the home Wi-Fi (`quickShareUrl`).
 - AI mode colours: intel blue, laptop red/blue + silver, docked gold (`aiMode`, `html[data-ai-mode]`, styles.css). Keep all three distinct.

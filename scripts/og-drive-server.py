@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.7"
+VERSION = "1.9.8"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -595,6 +595,8 @@ def restart_ollama(tier: str) -> None:
 
 
 def start_engines(tier: str) -> None:
+    if forge_is_off():
+        return  # Forge OFF (game mode): nothing starts until FORGE ON
     if port_open(OLLAMA_PORT):
         log("Ollama already running (restart it to apply the tier settings)")
     else:
@@ -729,6 +731,8 @@ def idle_loop(cfg: dict) -> None:
 def prepare_engine(kind: str) -> dict:
     """The studio opened a screen: switch the GPU/RAM over before the first request arrives.
     image -> unload the chat model (docked); chat -> drop idle image models and load the chat model."""
+    if forge_is_off():
+        return {"ok": False, "forge_off": True}
     if kind == "image":
         note_use(COMFY_PORT)
         if state["tier"] == "ultra":
@@ -813,7 +817,7 @@ def comfy_installed() -> bool:
 
 def comfy_keeper_tick() -> None:
     now = time.time()
-    if not comfy_installed():
+    if not comfy_installed() or forge_is_off():
         return
     if comfy_keeper_step(now, state["tier"], port_open(COMFY_PORT), comfy_keep) == "start":
         if comfy_keep.get("started_at"):
@@ -1021,6 +1025,8 @@ def pick_warm_model(installed: list[str], preferred: str = WARM_MODEL) -> str | 
 
 def warm_up(wait_s: int = 90) -> None:
     """Load the default coder into VRAM as soon as Ollama is up, so the first message doesn't wait for a load."""
+    if forge_is_off():
+        return
     deadline = time.time() + wait_s
     while not port_open(OLLAMA_PORT):
         if time.time() > deadline:
@@ -1150,6 +1156,14 @@ def make_handler(cfg: dict, lan: bool = False):
 
         def route(self):
             path = urlsplit(self.path).path
+            if path == "/og/forge":
+                # Forge ON / OFF (game mode): this computer's studio, the desktop switches, a signed-in D.EV device.
+                if self.allowed():
+                    if self.command == "POST":
+                        self.reply(200, set_forge(bool(self.body_json().get("on"))))
+                    else:
+                        self.reply(200, {"on": not forge_is_off()})
+                return
             if path == "/og/lan" and self.command == "GET":
                 if self.allowed():
                     self.reply(200, lan_info())
@@ -1314,6 +1328,10 @@ def make_handler(cfg: dict, lan: bool = False):
         def proxy(self, port: int, target: str):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
+            if forge_is_off():
+                # Game mode: say so (503), so the studio moves the call to the other machine.
+                self.reply(503, {"error": "Forge is off on this computer (game mode)", "forge_off": True})
+                return
             if port == OLLAMA_PORT and body and self.command == "POST" and target.startswith("/api/pull"):
                 try:
                     name = json.loads(body).get("model") or json.loads(body).get("name") or ""
@@ -1443,6 +1461,7 @@ def status_body() -> dict:
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
             "home_link": {"port": LAN_PORT, "peers": [p["id"] for p in lan_live()]},
+            "forge_off": forge_is_off(),
             "kit": {"auto_update": True, "latest": state.get("kit_latest"), "checked_at": state.get("kit_checked_at")},
             "last_model_update": state["last_update"], "log": state["log"][-15:],
             "self_repair": repair.readiness() if repair else None}
@@ -1866,6 +1885,226 @@ def restart_self() -> None:
             os._exit(0)
 
 
+# ── 5b. Forge ON / OFF (kit 1.9.8) ─────────────────────────────────────────────
+# The owner, 2026-12-17: "does closing the server on my laptop automatically free up my laptop ready for me to start
+# gaming?" (it didn't: the watcher restarted it and Ollama kept its model in memory), then "Build both" and "add 2
+# switch which is forge on n off on desktop". Forge OFF unloads every model, stops Ollama and ComfyUI, puts the power
+# plan back to Balanced and stops anything starting them again. The drive server itself stays up as a tiny relay so
+# the studio can use the Intel PC over the home Wi-Fi (and the phone can turn the Forge back on). It stays off until
+# FORGE ON (desktop, studio or phone) or the next restart of the computer.
+FORGE_OFF_NAME = "forge-off"
+
+
+def forge_flag() -> str:
+    base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "OG-BOT") if IS_WIN else os.path.join(HERE, "logs")
+    return os.path.join(base, FORGE_OFF_NAME)
+
+
+def boot_time() -> float:
+    """When this computer last started (0 when unknown)."""
+    try:
+        if IS_WIN:
+            ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+            return time.time() - ctypes.windll.kernel32.GetTickCount64() / 1000
+        with open("/proc/uptime", encoding="utf-8") as f:
+            return time.time() - float(f.read().split()[0])
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def forge_off_active(written_at: float | None, booted_at: float) -> bool:
+    """Forge OFF holds until the computer restarts. Pure + tested."""
+    return written_at is not None and written_at >= booted_at - 60
+
+
+def forge_is_off() -> bool:
+    try:
+        with open(forge_flag(), encoding="utf-8") as f:
+            written = float(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+    if forge_off_active(written, boot_time()):
+        return True
+    try:
+        os.remove(forge_flag())  # restarted since: the Forge is back on
+    except OSError:
+        pass
+    return False
+
+
+def stop_comfy() -> None:
+    if not IS_WIN:
+        return
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and "
+                    f"$_.CommandLine.Contains('main.py') -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith('{ROOT.replace(chr(39), chr(39) * 2)}') }} | "
+                    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                   capture_output=True, timeout=60, creationflags=0x08000000)
+
+
+def set_forge(on: bool) -> dict:
+    """Switch the Forge's AI on this computer on or off (game mode)."""
+    if not on:
+        os.makedirs(os.path.dirname(forge_flag()), exist_ok=True)
+        with open(forge_flag(), "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+        try:
+            free_ollama_vram("game mode")
+        except Exception:  # noqa: BLE001
+            pass
+        restart_ollama(state["tier"])  # stops the kit's Ollama (the signal engine's own one stays)
+        stop_comfy()
+        state["gpu_owner"] = None
+        set_power("handheld")
+        log("Forge OFF: AI stopped and memory freed. Ready for gaming. FORGE ON (desktop) turns it back on.")
+        return {"ok": True, "on": False}
+    try:
+        os.remove(forge_flag())
+    except OSError:
+        pass
+    try:
+        state["hardware"] = scan_hardware(quiet=True)
+        state["tier"] = state["hardware"]["tier"]
+    except Exception:  # noqa: BLE001
+        pass
+    set_power(state["tier"])
+    start_engines(state["tier"])
+    share_ai_if_docked(state["tier"])
+    threading.Thread(target=warm_up, daemon=True).start()
+    log("Forge ON: AI starting")
+    return {"ok": True, "on": True}
+
+
+def notify(text: str, title: str = "OFFLINE FORGE", seconds: int = 4) -> None:
+    """A small box that closes by itself (the desktop switches have no window)."""
+    if not IS_WIN:
+        print(text)
+        return
+    try:
+        ctypes.windll.user32.MessageBoxTimeoutW(0, text, title, 0x40 | 0x40000, 0, seconds * 1000)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def forge_cli(on: bool) -> None:
+    """FORGE ON / FORGE OFF on the desktop: ask the running drive server, else do it directly."""
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/og/forge", method="POST",
+                                     data=json.dumps({"on": on}).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            r.read()
+    except Exception:  # noqa: BLE001
+        if on:
+            try:
+                os.remove(forge_flag())
+            except OSError:
+                pass
+            launcher = os.path.join(HERE, "launch-hub.bat")
+            if IS_WIN and os.path.exists(launcher):
+                subprocess.Popen(["cmd", "/c", "start", "OG-BOT", "/min", launcher, "auto"], cwd=HERE,
+                                 creationflags=0x08000000)
+        else:
+            state["hardware"] = {}
+            set_forge(False)
+    notify("Forge ON: the AI is starting (about a minute)." if on else
+           "Forge OFF: AI stopped and memory freed. Ready for gaming.\nThe Intel PC still does the AI over your home Wi-Fi.")
+
+
+# Old things on the Pocket 4 (the owner, 2026-12-17: "get rid of all old stuff on pocket 4"): the first setup's desktop
+# .bat files (AI OFF never really stopped anything: the watcher started it again) and its own copy of the kit, plus
+# Ollama's own start-with-Windows link. Everything runs from the home (<games drive>\OFFLINE FORGE\OG BOT) now.
+OLD_DESKTOP = ["OG BOT AI MODE.bat", "OG BOT AI OFF.bat"]
+
+SWITCHES_PS = r"""$ErrorActionPreference = 'SilentlyContinue'
+$desks = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Desktop')) | Select-Object -Unique
+foreach ($d in $desks) { foreach ($n in @(@OLD@)) { Remove-Item -LiteralPath (Join-Path $d $n) -Force } }
+Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Ollama.lnk') -Force
+$w = New-Object -ComObject WScript.Shell
+$d = [Environment]::GetFolderPath('Desktop')
+foreach ($s in @(@('FORGE ON', 'on', 'imageres.dll,101'), @('FORGE OFF', 'off', 'shell32.dll,27'))) {
+  $l = $w.CreateShortcut((Join-Path $d ($s[0] + '.lnk')))
+  $l.TargetPath = '@PYW@'
+  $l.Arguments = '"@ME@" --forge ' + $s[1]
+  $l.WorkingDirectory = '@HERE@'
+  $l.IconLocation = $env:SystemRoot + '\System32\' + $s[2]
+  $l.Description = 'OFFLINE FORGE ' + $s[1]
+  $l.Save()
+}
+"""
+
+
+def switches_script(pyw: str, me: str, here: str) -> str:
+    """PowerShell that tidies the old desktop icons and makes FORGE ON / FORGE OFF. Pure + tested."""
+    q = lambda s: s.replace("'", "''")  # noqa: E731
+    old = ", ".join(f"'{q(n)}'" for n in OLD_DESKTOP)
+    return (SWITCHES_PS.replace("@OLD@", old).replace("@PYW@", q(pyw)).replace("@ME@", q(me))
+            .replace("@HERE@", q(here)))
+
+
+def old_local_kit(home_root: str) -> str | None:
+    """The first setup's own copy of the kit (option T), when the Pocket runs from its home instead. Pure + tested."""
+    old = os.path.join(os.environ.get("LOCALAPPDATA", ""), "OG-BOT", "OFFLINE AI")
+    if not os.environ.get("LOCALAPPDATA") or os.path.normcase(os.path.abspath(old)) == os.path.normcase(os.path.abspath(home_root)):
+        return None
+    return old
+
+
+def folder_size(path: str) -> int:
+    total = 0
+    for dirpath, _, files in os.walk(path):
+        for n in files:
+            try:
+                total += os.path.getsize(os.path.join(dirpath, n))
+            except OSError:
+                pass
+    return total
+
+
+def home_has_models(root: str) -> bool:
+    return os.path.isdir(os.path.join(root, "ollama", "models", "manifests", "registry.ollama.ai"))
+
+
+def old_stuff(root: str) -> list[str]:
+    """Folders left from before the Pocket ran from its home: the first setup's kit, and the default Ollama
+    model folder (the home keeps its own models), only once the home has its models. Pure-ish + tested."""
+    out = []
+    kit = old_local_kit(root)
+    if kit and os.path.isdir(kit):
+        out.append(kit)
+    default_models = os.path.join(os.environ.get("USERPROFILE", ""), ".ollama", "models")
+    if (os.environ.get("USERPROFILE") and home_has_models(root) and os.path.isdir(default_models)
+            and os.path.normcase(os.path.abspath(default_models)) != os.path.normcase(os.path.abspath(os.path.join(root, "ollama", "models")))):
+        out.append(default_models)
+    return out
+
+
+def pocket_tidy() -> None:
+    """Once per kit version on the Pocket 4 home: FORGE ON/OFF on the desktop, old stuff removed."""
+    if not IS_WIN or machine_id(state["hardware"]) != "pocket" or not is_home_root():
+        return
+    marker = os.path.join(HERE, "logs", f"tidy-{VERSION}")
+    if os.path.exists(marker):
+        return
+    time.sleep(30)
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.exists(pyw):
+        pyw = sys.executable
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                        switches_script(pyw, os.path.join(HERE, "og-drive-server.py"), HERE)],
+                       capture_output=True, timeout=120, creationflags=0x08000000)
+        log("Desktop: FORGE ON and FORGE OFF switches added; old OG BOT icons removed")
+    except Exception as e:  # noqa: BLE001
+        log(f"Desktop switches skipped: {e}")
+    for old in old_stuff(ROOT):
+        size = folder_size(old)
+        shutil.rmtree(old, ignore_errors=True)
+        log(f"Removed old OG BOT files ({old}, {size / 1024**3:.1f} GB freed)")
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write(str(int(time.time())))
+
+
 # ── 5c. home Wi-Fi link (kit 1.9.7) ────────────────────────────────────────────
 # The owner, 2026-12-17: "Make the Pocket and Intel connect over home Wi-Fi without internet as primary
 # connection." Each drive server says hello on the home network (UDP broadcast, no secrets in it) and opens a
@@ -2225,6 +2464,8 @@ def dock_loop(cfg: dict) -> None:
     shows the GPU live, and start ComfyUI as soon as it's docked."""
     while True:
         time.sleep(60)
+        if forge_is_off():
+            continue  # game mode: no hardware checks or restarts while you play
         try:
             hw = scan_hardware(quiet=True)
         except Exception as e:  # noqa: BLE001
@@ -2776,6 +3017,10 @@ def nodes_loop() -> None:
 def main() -> None:
     global repair
     cfg = load_config()
+    if "--forge" in sys.argv:  # the FORGE ON / FORGE OFF desktop switches
+        i = sys.argv.index("--forge")
+        forge_cli((sys.argv[i + 1] if len(sys.argv) > i + 1 else "on").lower() != "off")
+        return
     if "--move-home" in sys.argv:  # setup option P: the same move, in a window, without the machine check
         state["hardware"] = scan_hardware()
         home = home_dir(cfg)
@@ -2797,10 +3042,15 @@ def main() -> None:
     log(f"OG-BOT drive server {VERSION} · {ROOT}")
     state["hardware"] = scan_hardware()
     state["tier"] = state["hardware"]["tier"]
-    set_power(state["tier"])
-    start_engines(state["tier"])
-    share_ai_if_docked(state["tier"])
-    threading.Thread(target=warm_up, daemon=True).start()
+    if forge_is_off():
+        log("Forge is OFF (game mode): the AI stays off until FORGE ON or a restart")
+        set_power("handheld")
+    else:
+        set_power(state["tier"])
+        start_engines(state["tier"])
+        share_ai_if_docked(state["tier"])
+        threading.Thread(target=warm_up, daemon=True).start()
+    threading.Thread(target=pocket_tidy, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=idle_loop, args=(cfg,), daemon=True).start()

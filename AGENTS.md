@@ -120,7 +120,22 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   (`og-lan.json` next to og-drive.json: key, trust, seen) are swapped once while online by the signed-in studio
   (`linkHomeWifi`, `lanTrustPlan`: `/og/lan/key` from one, `/og/lan/trust` to the other, with its home addresses); once one
   machine trusts the other it sends its own key across by itself (`lan_push_key`). Windows firewall: the server tries a
-  netsh rule (private networks, local subnet); otherwise Windows asks once to allow Python. Off with `"home_link": false`. Progress rides in `diag.move_home` of the
+  netsh rule (private networks, local subnet); otherwise Windows asks once to allow Python. Off with `"home_link": false`.
+  Kit 1.9.8 Forge ON / OFF and quick jobs (the owner, 2026-12-17: "Build both but remember only make that happen when on
+  home network", "add 2 switch which is forge on n off on desktop so I can get rid of all old stuff on pocket 4"). Forge OFF
+  (game mode, `set_forge(False)`): flag `%LOCALAPPDATA%\OG-BOT\forge-off` (holds until FORGE ON or the computer restarts,
+  `forge_off_active`), unloads the models, stops the kit's Ollama and ComfyUI, power to Balanced; `start_engines`,
+  `dock_loop`, the ComfyUI keeper, `warm_up` and `prepare_engine` all do nothing while it's set, and `/ollama` `/comfy` answer
+  503 so the studio moves the call. The drive server stays up as a small relay (home Wi-Fi, tunnel, `/og/forge` to switch back).
+  Switches: `POST /og/forge {on}` (Settings → Machines → `ForgeSwitches`, phone included) and, on the Pocket 4 home,
+  desktop shortcuts FORGE ON / FORGE OFF (`pythonw og-drive-server.py --forge on|off`, `forge_cli`, a box that closes
+  itself). `pocket_tidy` (once per kit version on the Pocket home) makes them (`switches_script`), deletes the old
+  `OG BOT AI MODE.bat` / `OG BOT AI OFF.bat` and Ollama's Startup link, and removes `old_stuff`: the first setup's
+  `%LOCALAPPDATA%\OG-BOT\OFFLINE AI` and, once the home has its own models, the default `%USERPROFILE%\.ollama\models`.
+  Studio: `usableForAi` skips Forge-OFF machines, and while THIS computer is off only a machine on the home Wi-Fi gets work.
+  `quickShareUrl`: with the other machine on the home Wi-Fi (`helper.lan`, `helperModels` from its tags), chat calls on
+  models ≤4B (`QUICK_MAX_B`) go to it, and so does any call while this machine is already running one (`mainBusy`), when it
+  has that model. Never over the internet. Progress rides in `diag.move_home` of the
   heartbeat (drive_endpoints); kit 1.9.3 adds MB copied and MB/s within a file every 15 s (`copy_whole` progress),
   and Settings → Machines shows it (`moveNote`, with "no news for …" when it stalls). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs

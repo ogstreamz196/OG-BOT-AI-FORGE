@@ -39,6 +39,7 @@ export function machineRows(machines: Machine[] | undefined) {
       here: intel!.here,
       lastSeen: intel!.lastSeen,
       via: intel!.via ?? null,
+      forgeOff: Boolean(intel!.forgeOff),
     },
     {
       key: "pocket",
@@ -47,6 +48,7 @@ export function machineRows(machines: Machine[] | undefined) {
       here: pocket!.here,
       lastSeen: pocket!.lastSeen,
       via: pocket!.via ?? null,
+      forgeOff: Boolean(pocket!.forgeOff),
     },
     {
       key: "gpu",
@@ -55,6 +57,7 @@ export function machineRows(machines: Machine[] | undefined) {
       here: false,
       lastSeen: null,
       via: null as Machine["via"],
+      forgeOff: false,
     },
   ];
 }
@@ -125,7 +128,9 @@ export function MachineList() {
           <span className="text-muted-foreground">
             {r.on === null
               ? "checking…"
-              : r.on
+              : r.on && r.forgeOff
+                ? "Forge off · game mode (AI stopped, memory free)"
+                : r.on
                 ? r.key === "gpu"
                   ? "docked · BEAST MODE (High performance, 32k context, images & video on)"
                   : r.key === "intel" && sharing
@@ -285,6 +290,55 @@ export function engineLine(live: EngineLive, now = Date.now()): string {
 
 function EngineLine({ live }: { live: EngineLive }) {
   return <p className="w-full text-[11px] text-muted-foreground">{engineLine(live)}</p>;
+}
+
+/**
+ * Forge ON / OFF per machine (kit 1.9.8): Forge OFF frees the computer for gaming; the other machine does the
+ * AI over the home Wi-Fi. The same switches are on the Pocket 4's desktop.
+ */
+export function ForgeSwitches() {
+  const d = useDriveLink();
+  const [msg, setMsg] = useState<Record<string, string>>({});
+  const peers = (d.peers ?? []).filter((p) => typeof p.status.forge_off === "boolean");
+  if (!peers.length) return null;
+  const flip = async (p: Peer, on: boolean) => {
+    setMsg((m) => ({ ...m, [p.id]: on ? "Turning the Forge on…" : "Turning the Forge off…" }));
+    try {
+      const r = await peerFetch(p, "/og/forge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on }),
+      });
+      setMsg((m) => ({ ...m, [p.id]: r.ok ? (on ? "On: the AI is starting (about a minute)" : "Off: ready for gaming") : "That machine didn't answer" }));
+      void resolveDrive();
+    } catch {
+      setMsg((m) => ({ ...m, [p.id]: "That machine didn't answer" }));
+    }
+  };
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Forge on / off</p>
+      <ul className="space-y-1.5" aria-label="Forge switches">
+        {peers.map((p) => {
+          const off = Boolean(p.status.forge_off);
+          return (
+            <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2 text-xs">
+              <span className="flex items-center gap-2 text-foreground">
+                <span className={cn("h-2 w-2 rounded-full", off ? "bg-red-500" : "bg-emerald-400")} />
+                {MACHINE_LABEL[p.id]} · Forge {off ? "OFF (game mode)" : "ON"}
+              </span>
+              <span className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                {msg[p.id]}
+                <Btn variant="ghost" onClick={() => void flip(p, off)}>
+                  {off ? "Forge ON" : "Forge OFF"}
+                </Btn>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 export function OgBotAppsPanel() {

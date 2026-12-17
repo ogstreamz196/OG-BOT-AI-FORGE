@@ -48,6 +48,8 @@ export type DriveStatus = {
   registered: boolean;
   /** Kit 1.9.7: the home Wi-Fi link (which other machines it can hear right now). */
   home_link?: { port: number; peers: string[] };
+  /** Kit 1.9.8: Forge OFF (game mode) on that computer: no AI there until FORGE ON. */
+  forge_off?: boolean;
   /** Kit 1.7.0: why other machines can't see this one ("not_paired", "key_rejected", ...). */
   remote_note?: string;
   /** Kit 1.8.0+: it updates itself from the app's repo (latest = newest it found). */
@@ -86,6 +88,8 @@ export type Machine = {
   move?: MoveHome | null;
   /** How the studio reaches it: this computer, the home Wi-Fi (kit 1.9.7) or the internet. */
   via?: "here" | "wifi" | "internet" | null;
+  /** Forge OFF (game mode) on it (kit 1.9.8). */
+  forgeOff?: boolean;
 };
 /** `hardware.diag.move_home` of a heartbeat (kit 1.9.3 adds MB progress within a file). */
 export type MoveHome = {
@@ -127,7 +131,9 @@ export type DriveLink = {
   /** Intel PC and Pocket 4, each on its own (the RTX 5080 is the Pocket's dock). */
   machines?: Machine[];
   /** The other machine that answered, so it can share the work (chat and code while the GPU renders). */
-  helper?: { id: MachineId; base: string; remote: boolean } | null;
+  helper?: { id: MachineId; base: string; remote: boolean; lan?: boolean } | null;
+  /** The helper's installed models, when it's on the home Wi-Fi (quick jobs go there). */
+  helperModels?: string[];
   /** Every machine that answered, with its address and report. */
   peers?: Peer[];
 };
@@ -170,6 +176,7 @@ export function machinesFrom(
       lastSeen: f ? null : (last?.updated_at ?? null),
       move: last?.move ?? null,
       via: f ? (f.here ? "here" : f.lan ? "wifi" : "internet") : null,
+      forgeOff: Boolean(f?.status.forge_off),
     };
   });
 }
@@ -192,6 +199,16 @@ export function offloadOrder(found: Found[]): Found[] {
       ? (gpu(f) ? 1000 : 0) + (f.id === "pocket" ? 10 : 0) + (f.id === "intel" ? 1 : 0)
       : (f.here ? 100 : 0) + (f.id === "intel" ? 1 : 0);
   return [...found].sort((a, b) => score(b) - score(a));
+}
+
+/**
+ * Machines that can take AI work: not in Forge OFF (game mode). While THIS computer is in game mode, work only
+ * goes to a machine on the home Wi-Fi (the owner, 2026-12-17: "only make that happen when on home network").
+ * Pure + tested.
+ */
+export function usableForAi(found: Found[]): Found[] {
+  const hereOff = found.some((f) => f.here && f.status.forge_off);
+  return found.filter((f) => !f.status.forge_off && (!hereOff || f.lan));
 }
 
 export function pickBest(found: Found[]): Found | null {
@@ -233,6 +250,70 @@ export function shareUrl(url: string, l: Pick<DriveLink, "mode" | "base" | "stat
   // Only generation calls move; model lists and pulls stay on the main machine.
   if (!url.startsWith(from) || !/\/api\/(chat|generate)(\?|$)/.test(url)) return null;
   return `${h.base}/ollama/${url.slice(from.length)}`;
+}
+
+// ── quick jobs to the Intel PC over the home Wi-Fi (kit 1.9.8) ───────────────────
+/** Model size in billions from its tag ("qwen3:4b" → 4), or null. */
+export function paramsB(tag: string): number | null {
+  const m = tag.toLowerCase().match(/:(\d+(?:\.\d+)?)b\b/);
+  return m ? Number(m[1]) : null;
+}
+export const QUICK_MAX_B = 4;
+const norm = (t: string) => (t.includes(":") ? t : `${t}:latest`);
+
+/**
+ * Where a chat call goes when the other machine is on the home Wi-Fi: small models (routing, Enhance, short
+ * chat) go to it when it has the model, and so does any call while this machine is already busy with one.
+ * Heavy models stay put. Never over the internet. Pure + tested.
+ */
+export function quickShareUrl(
+  url: string,
+  model: string | null,
+  l: Pick<DriveLink, "mode" | "base" | "helper" | "helperModels">,
+  mainBusy: boolean,
+): string | null {
+  if (!(l.mode === "local" || l.mode === "remote") || !l.base || !l.helper?.lan || !l.helperModels?.length || !model)
+    return null;
+  if (l.helper.base === l.base) return null;
+  const from = `${l.base}/ollama/`;
+  if (!url.startsWith(from) || !/\/api\/(chat|generate)(\?|$)/.test(url)) return null;
+  if (!l.helperModels.some((m) => norm(m) === norm(model))) return null;
+  const b = paramsB(model);
+  const small = b !== null && b <= QUICK_MAX_B;
+  return small || mainBusy ? `${l.helper.base}/ollama/${url.slice(from.length)}` : null;
+}
+
+/** AI calls running on the main machine right now (with a 5-minute safety expiry). */
+const running = new Map<number, number>();
+let runSeq = 0;
+const mainBusy = () => {
+  const now = Date.now();
+  for (const [k, t] of running) if (now - t > 300_000) running.delete(k);
+  return running.size > 0;
+};
+function modelOf(init?: RequestInit): string | null {
+  if (typeof init?.body !== "string") return null;
+  try {
+    const m = (JSON.parse(init.body) as { model?: unknown }).model;
+    return typeof m === "string" ? m : null;
+  } catch {
+    return null;
+  }
+}
+/** Count a call as running until its answer has been read to the end (or it fails). */
+function tracked(res: Response, done: () => void): Response {
+  if (!res.body) {
+    done();
+    return res;
+  }
+  const body = res.body.pipeThrough(
+    new TransformStream({
+      flush() {
+        done();
+      },
+    }),
+  );
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
 
 /** What the server renders (and the first client paint must match). */
@@ -396,10 +477,21 @@ export async function resolveDrive(): Promise<DriveLink> {
     }
   }
   const machines = machinesFrom(found, seen);
-  const order = offloadOrder(found);
+  const order = offloadOrder(usableForAi(found));
   const best = order[0] ?? null;
   const other = order[1]; // next in the offload order: chat and code while the GPU renders, and failover
-  const helper = other ? { id: other.id, base: other.base, remote: viaInternet(other) } : null;
+  const helper = other
+    ? { id: other.id, base: other.base, remote: viaInternet(other), ...(other.lan ? { lan: true } : {}) }
+    : null;
+  let helperModels: string[] | undefined;
+  if (other?.lan) {
+    try {
+      const t = await getJSON<{ models?: { name?: string }[] }>(`${other.base}/ollama/api/tags`, {}, 4000);
+      helperModels = (t.models ?? []).map((m) => String(m.name ?? "")).filter(Boolean);
+    } catch {
+      /* it answers status but not models yet */
+    }
+  }
   const peers: Peer[] = found.map((f) => ({
     id: f.id,
     base: f.base,
@@ -418,8 +510,18 @@ export async function resolveDrive(): Promise<DriveLink> {
       machines,
       helper,
       peers,
+      ...(helperModels ? { helperModels } : {}),
     });
   }
+  if (here?.forge_off)
+    return set({
+      mode: "none",
+      base: null,
+      status: null,
+      message: "Forge is off on this computer (game mode). The Intel PC isn't on the home Wi-Fi right now.",
+      machines,
+      peers,
+    });
   // 3. Plain local Ollama without the drive server.
   try {
     await getJSON(`${LOCAL_OLLAMA}/api/tags`, {}, 2500);
@@ -536,13 +638,30 @@ export function installDriveFetch() {
         if (e instanceof DOMException && e.name === "AbortError") throw e;
       }
     }
+    // Quick jobs (small models), or anything while this machine is busy, run on the Intel PC over the home Wi-Fi.
+    const quick =
+      typeof input === "string" || input instanceof URL ? quickShareUrl(url, modelOf(init), link, mainBusy()) : null;
+    if (quick) {
+      try {
+        const res = await original!(quick, init);
+        if (res.ok) return res;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") throw e;
+      }
+    }
+    const isGen = Boolean(link.base) && url.startsWith(`${link.base}/ollama/`) && /\/api\/(chat|generate)(\?|$)/.test(url);
     // Nothing relies on one machine: if the one in use stops answering, the same AI call
     // goes to the other machine and the studio re-checks which machines are on.
     const backup = typeof input === "string" || input instanceof URL ? failoverUrl(url, link) : null;
+    const id = ++runSeq;
+    if (isGen) running.set(id, Date.now());
+    const done = () => running.delete(id);
     try {
       const res = await sendMain(input, init);
-      if (!backup || ![502, 503, 504].includes(res.status)) return res;
+      if (!backup || ![502, 503, 504].includes(res.status)) return isGen ? tracked(res, done) : res;
+      done();
     } catch (e) {
+      done();
       if (!backup || (e instanceof DOMException && e.name === "AbortError")) throw e;
     }
     void resolveDrive();
