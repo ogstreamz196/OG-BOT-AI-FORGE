@@ -116,3 +116,4 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 
 - Kit 1.9.3: a tunnel whose name is gone from Google public DNS for 30 min is replaced (`tunnel_dead_step`); the Pocket's move to E: reports MB/s per file and Settings → Machines shows it (`moveNote`).
 - Kit 1.9.4: the Pocket's move to E: no longer copies AI models off the drive; the new home downloads them fresh (`pull_list`, `pull_pending` retries). Slow image copies are skipped (`SlowCopy`).
+- Kit 1.9.5: build PowerShell from one template (`switch_command`), never from mixed f-strings; a test checks the braces match. The drive server hands over to the Pocket's E: home by itself (`handover_due`).

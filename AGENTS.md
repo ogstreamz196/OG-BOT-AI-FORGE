@@ -100,7 +100,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   missing CORE models listed in `logs/pull-these.txt` (the home's first start pulls them, then Z-Image via
   `get-comfy-models.bat <models dir>`). `switch_to_home` writes `%LOCALAPPDATA%\\OG-BOT\\home.txt`, the
   drive's `logs/home-moved`, the watcher vbs and desktop icon, then a detached PowerShell stops everything
-  running from the drive and starts the watcher (home mode). Progress rides in `diag.move_home` of the
+  running from the drive and starts the watcher (home mode). Kit 1.9.5: that command comes from `switch_command` (one template;
+  1.9.1-1.9.4 built it with a stray `}` so PowerShell never ran it and the Pocket stayed on the drive), and a drive server that
+  starts with the move already done (`handover_due`: home.txt + the home's launch-hub.bat) hands over 2 min after start.
+  Clients closing a connection early no longer print tracebacks (`QuietServer`, `CLIENT_GONE`). Progress rides in `diag.move_home` of the
   heartbeat (drive_endpoints); kit 1.9.3 adds MB copied and MB/s within a file every 15 s (`copy_whole` progress),
   and Settings → Machines shows it (`moveNote`, with "no news for …" when it stalls). Opt out: `"move_home": false`. ComfyUI custom nodes (kit 1.9.2): `install_custom_nodes` downloads each drive node
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs

@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.4"
+VERSION = "1.9.5"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1041,6 +1041,19 @@ def verify_token(token: str, cfg: dict) -> str | None:
     return email
 
 
+CLIENT_GONE = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
+
+
+class QuietServer(ThreadingHTTPServer):
+    """Kit 1.9.5: a browser or phone closing its connection early is normal; don't fill the window with
+    crash reports for it (the owner's screenshot, 2026-12-17). Real errors still print."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
+
+
 def make_handler(cfg: dict):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1065,7 +1078,10 @@ def make_handler(cfg: dict):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.wfile.write(data)
+            except CLIENT_GONE:
+                pass  # the browser or phone closed the connection first: nothing to tell it
 
         def do_OPTIONS(self):
             self.send_response(204)
@@ -1711,7 +1727,7 @@ def bind_server(handler, tries: int = 30, wait_s: float = 1.0):
     """The drive server's port, retried while an old copy (just updated) is still stepping aside."""
     for i in range(tries):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", PORT), handler)
+            server = QuietServer(("127.0.0.1", PORT), handler)
             server.daemon_threads = True  # open connections never hold up a restart
             server.block_on_close = False
             return server
@@ -1842,6 +1858,30 @@ def home_dir(cfg: dict) -> str:
 
 def home_file() -> str:
     return os.path.join(os.environ.get("LOCALAPPDATA", ""), "OG-BOT", "home.txt")
+
+
+def handover_due(here: str, home_txt: str | None, exists=os.path.exists) -> str | None:
+    """Kit 1.9.5: the home folder to hand over to, when this server still runs from the drive although the move
+    finished (home.txt written, the home's launcher in place). Kit 1.9.1-1.9.4 built a switch-over command
+    PowerShell couldn't read, so the Pocket kept running from the drive. Pure + tested."""
+    home = (home_txt or "").strip()
+    if not home:
+        return None
+    if os.path.normcase(os.path.abspath(here)).startswith(os.path.normcase(os.path.abspath(home))):
+        return None  # this is the home
+    return home if exists(os.path.join(home, "OG-BOT", "launch-hub.bat")) else None
+
+
+def switch_command(root: str, vbs: str) -> str:
+    """PowerShell that stops everything running from the drive (this server too) and the old watcher, then
+    starts the watcher in home mode. Built from one template so the braces always match. Pure + tested."""
+    q = lambda s: s.replace("'", "''")  # noqa: E731
+    template = ("Start-Sleep 3; $r='@ROOT@'; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and "
+                "(($_.ExecutablePath -and $_.ExecutablePath.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) -or "
+                "($_.CommandLine -and ($_.CommandLine.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or "
+                "$_.CommandLine.Contains('drive-watcher.ps1')))) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                "-ErrorAction SilentlyContinue }; Start-Sleep 3; Start-Process wscript.exe -ArgumentList ('\"' + '@VBS@' + '\"')")
+    return template.replace("@ROOT@", q(root)).replace("@VBS@", q(vbs))
 
 
 def move_home_due(cfg: dict, machine: str, root: str = ROOT) -> str | None:
@@ -2119,20 +2159,33 @@ def switch_to_home(home: str) -> None:
             f.write(f'@start "OG-BOT" /min "{launcher}" auto\r\n')
     if not IS_WIN:
         return
-    q = lambda s: s.replace("'", "''")  # noqa: E731
-    ps = (f"Start-Sleep 3; $r='{q(ROOT)}'; Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne $PID -and "
-          "(($_.ExecutablePath -and $_.ExecutablePath.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) -or "
-          "($_.CommandLine -and ($_.CommandLine.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or "
-          "$_.CommandLine.Contains('drive-watcher.ps1')))) }} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
-          f"-ErrorAction SilentlyContinue }}; Start-Sleep 3; Start-Process wscript.exe -ArgumentList ('\"' + '{q(vbs)}' + '\"')")
+    run_switch(vbs)
+
+
+def startup_vbs() -> str:
+    startup = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+    return os.path.join(startup, "og-bot-drive-watcher.vbs")
+
+
+def run_switch(vbs: str) -> None:
     log("Pocket 4 home ready: switching from the drive now")
-    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", switch_command(ROOT, vbs)],
                      creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window, detached
 
 
 def home_loop(cfg: dict) -> None:
     """Once per start: wait for the hardware scan to settle, then move if this is the Pocket on the drive."""
     time.sleep(120)
+    if IS_WIN:
+        try:
+            with open(home_file(), encoding="utf-8") as f:
+                ready = handover_due(HERE, f.readline())
+        except OSError:
+            ready = None
+        if ready and os.path.exists(startup_vbs()):
+            log(f"Pocket 4 home: the move to {ready} finished earlier; handing over from the drive now")
+            run_switch(startup_vbs())
+            return
     home = move_home_due(cfg, machine_id(state["hardware"]))
     if home:
         log(f"Pocket 4 home: moving OG BOT to {home} in the background (the drive keeps working until it's ready)")

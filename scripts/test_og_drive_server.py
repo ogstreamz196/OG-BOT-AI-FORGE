@@ -728,6 +728,31 @@ class PocketHomeTests(unittest.TestCase):
         ogds.remove_parts(os.path.join(d, "out"))
         self.assertEqual(os.listdir(os.path.join(d, "out")), ["big.safetensors"])
 
+    def test_switch_command_is_valid_powershell_shape(self):
+        ps = ogds.switch_command(r"X:\OFFLINE AI", r"C:\Users\me\Start Menu\og'vbs.vbs")
+        self.assertEqual(ps.count("{"), ps.count("}"))  # 1.9.1-1.9.4 had a stray } and never ran
+        self.assertNotIn("}}", ps)
+        self.assertNotIn("{{", ps)
+        self.assertIn(r"$r='X:\OFFLINE AI'", ps)
+        self.assertIn("og''vbs.vbs", ps)  # quotes escaped for PowerShell
+        self.assertIn("Stop-Process", ps)
+        self.assertIn("Start-Process wscript.exe", ps)
+
+    def test_handover_when_the_move_finished_but_the_drive_still_runs(self):
+        home = os.path.join("E:" + os.sep, "OFFLINE FORGE", "OG BOT")
+        launcher = os.path.join(home, "OG-BOT", "launch-hub.bat")
+        has = lambda p: p == launcher
+        drive_here = os.path.join("X:" + os.sep, "OFFLINE AI", "OG-BOT")
+        self.assertEqual(ogds.handover_due(drive_here, home + "\n", has), home)
+        self.assertIsNone(ogds.handover_due(os.path.join(home, "OG-BOT"), home, has))  # already the home
+        self.assertIsNone(ogds.handover_due(drive_here, home, lambda p: False))  # home not ready
+        self.assertIsNone(ogds.handover_due(drive_here, "", has))
+        self.assertIsNone(ogds.handover_due(drive_here, None, has))
+
+    def test_closed_connections_are_quiet(self):
+        self.assertTrue(issubclass(ogds.QuietServer, ogds.ThreadingHTTPServer))
+        self.assertIn(ConnectionAbortedError, ogds.CLIENT_GONE)
+
     def test_copy_reports_progress(self):
         import tempfile
         d = tempfile.mkdtemp()
