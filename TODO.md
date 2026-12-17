@@ -1,7 +1,7 @@
 # OGSTREAMZ presentz OFFLINE FORGE · to-do list
 
 _Powered by OG BOT._ Live at **https://offline.ogbot.co.uk**. Everything runs from the drive
-(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-16.
+(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-17.
 
 Legend: **[you]** = needs you (hardware, accounts, settings) · **[dev]** = code work Claude can do ·
 P1 = next, P2 = soon, P3 = polish.
@@ -11,6 +11,19 @@ P1 = next, P2 = soon, P3 = polish.
 ## In progress
 
 _Nothing right now._
+
+## ☀ GOOD MORNING (2026-12-17): what happened overnight and what to do
+
+- **Intel PC**: stayed on all night, updates itself to kit 1.9.5. The studio shows **blue / INTEL MODE** while it's the one doing the AI.
+- **Pocket 4**: the move to `E:\OFFLINE FORGE\OG BOT` finished at 03:01 (engines, custom nodes, image models). Only the
+  switch-over failed (a typo in the command, fixed in kit 1.9.5).
+- **[you] Turn the Pocket on and sign in.** Its watcher now starts OG BOT from E: by itself (it ignores the drive). It updates
+  to 1.9.5, then downloads its AI models fresh from the internet (Settings → Machines shows "On E: · downloading AI models,
+  3 of 9"). If nothing starts within 2 minutes, double-click **OG BOT AI MODE** on its desktop.
+- **[you] Dock the RTX 5080 when you want images/video**: the app turns **gold / BEAST MODE**. Undocked Pocket = **red/blue
+  silver / LAPTOP MODE**.
+- **[you, optional] Check the drive's health** (CrystalDiskInfo): it read one model at 0.4 MB/s. Once E: works without it,
+  you can wipe the drive's copy.
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
 
