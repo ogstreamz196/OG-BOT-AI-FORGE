@@ -149,6 +149,71 @@
   color: var(--muted-foreground);
 }
 
+/* ── AI MODE colours (the owner, 2026-12-17): see where the AI runs without checking.
+   html[data-ai-mode] is set by BeastModeRoot: intel = blue, laptop = red/blue + silver, docked = gold (beast). */
+html[data-ai-mode="intel"] {
+  --background: oklch(0.12 0.04 250);
+  --card: oklch(0.16 0.045 250 / 0.88);
+  --panel: oklch(0.15 0.04 250);
+  --popover: oklch(0.17 0.04 250);
+  --primary: oklch(0.62 0.19 250);          /* electric blue */
+  --primary-foreground: oklch(0.98 0.005 250);
+  --secondary: oklch(0.72 0.14 220);        /* sky / cyan */
+  --muted: oklch(0.21 0.035 250);
+  --muted-foreground: oklch(0.7 0.03 245);
+  --accent: oklch(0.24 0.06 250);
+  --border: oklch(0.34 0.06 250 / 0.7);
+  --input: oklch(0.31 0.05 250);
+  --ring: oklch(0.68 0.18 250);
+}
+html[data-ai-mode="intel"] body {
+  background-image:
+    radial-gradient(ellipse 70% 50% at 100% 0%, color-mix(in oklab, var(--primary) 20%, transparent), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 0% 100%, color-mix(in oklab, var(--secondary) 14%, transparent), transparent 70%);
+}
+html[data-ai-mode="intel"] .og-hairline::before {
+  background: linear-gradient(135deg, #7cc4ff, #2f6be1 50%, rgba(160, 210, 255, 0.15));
+}
+html[data-ai-mode="laptop"] {
+  --background: oklch(0.13 0.01 260);       /* graphite */
+  --card: oklch(0.17 0.012 260 / 0.88);
+  --panel: oklch(0.16 0.01 260);
+  --popover: oklch(0.18 0.012 260);
+  --primary: oklch(0.6 0.21 25);            /* racing red */
+  --primary-foreground: oklch(0.98 0 0);
+  --secondary: oklch(0.6 0.18 255);         /* blue */
+  --muted: oklch(0.22 0.01 260);
+  --muted-foreground: oklch(0.76 0.01 260); /* silver */
+  --accent: oklch(0.25 0.015 260);
+  --border: oklch(0.45 0.01 260 / 0.6);     /* brushed silver */
+  --input: oklch(0.33 0.01 260);
+  --ring: oklch(0.66 0.2 25);
+}
+html[data-ai-mode="laptop"] body {
+  background-image:
+    radial-gradient(ellipse 65% 45% at 0% 0%, color-mix(in oklab, var(--primary) 18%, transparent), transparent 70%),
+    radial-gradient(ellipse 65% 45% at 100% 100%, color-mix(in oklab, var(--secondary) 18%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(220, 225, 235, 0.03), transparent 40%);
+}
+html[data-ai-mode="laptop"] .text-chrome {
+  background: linear-gradient(180deg, #ffffff 0%, #d9dee6 38%, #8a93a3 50%, #eef1f5 60%, #a7afbd 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+html[data-ai-mode="laptop"] .og-hairline::before {
+  background: linear-gradient(135deg, #e5484d, #c9ced8 50%, #3b82f6);
+}
+.mode-badge-intel {
+  color: #f5f9ff;
+  background: linear-gradient(135deg, #4aa3ff, #2f6be1);
+  box-shadow: 0 0 12px rgba(60, 140, 255, 0.55);
+}
+.mode-badge-laptop {
+  color: #1a1d24;
+  background: linear-gradient(135deg, #e5484d 0%, #d9dee6 50%, #3b82f6 100%);
+  box-shadow: 0 0 12px rgba(200, 205, 215, 0.45);
+}
+
 /* ── BEAST MODE: verified RTX 5080 dock. Molten gold + ember on carbon black. ───────────── */
 html[data-beast="on"] {
   --background: oklch(0.1 0.012 40);

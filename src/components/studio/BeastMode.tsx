@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Zap } from "lucide-react";
-import { useDriveLink, type DriveLink } from "@/lib/drive-link";
+import { Laptop, Monitor, Zap } from "lucide-react";
+import { machineOf, useDriveLink, type DriveLink } from "@/lib/drive-link";
 
 /**
  * Beast mode is only "verified" when the drive server the studio is using reports the
@@ -17,15 +17,32 @@ export function beastVerified(l: Pick<DriveLink, "mode" | "status">): boolean {
   );
 }
 
+/**
+ * Which machine the studio's AI is on right now, so the whole app's colours say it at a glance
+ * (the owner, 2026-12-17): "intel" blue, "laptop" (Pocket 4 undocked) red/blue + silver,
+ * "docked" (RTX 5080 verified) gold. "off" keeps the standard OG colours. Pure + tested.
+ */
+export type AiMode = "docked" | "laptop" | "intel" | "off";
+export function aiMode(l: Pick<DriveLink, "mode" | "status">): AiMode {
+  if (!(l.mode === "local" || l.mode === "remote") || !l.status) return "off";
+  if (beastVerified(l)) return "docked";
+  return machineOf(l.status.hardware) === "intel" ? "intel" : "laptop";
+}
+
 export function useBeastMode(): boolean {
   return beastVerified(useDriveLink());
 }
 
 /** Mount once at the root: themes the page and shows the intro when the dock is verified. */
 export function BeastModeRoot() {
-  const on = useBeastMode();
+  const d = useDriveLink();
+  const on = beastVerified(d);
+  const mode = aiMode(d);
   const was = useRef<boolean | null>(null);
   const [intro, setIntro] = useState(false);
+  useEffect(() => {
+    document.documentElement.dataset["aiMode"] = mode;
+  }, [mode]);
   useEffect(() => {
     document.documentElement.dataset["beast"] = on ? "on" : "off";
     if (on && was.current === false) {
@@ -53,10 +70,26 @@ export function BeastModeRoot() {
   );
 }
 
-/** Header badge: proof you're on the 5080 right now. */
+/** Header badge: which machine the AI is on (gold BEAST MODE when it's the docked 5080). */
 export function BeastBadge() {
   const d = useDriveLink();
-  if (!beastVerified(d)) return null;
+  const mode = aiMode(d);
+  if (mode === "intel" || mode === "laptop") {
+    const Icon = mode === "intel" ? Monitor : Laptop;
+    return (
+      <span
+        title={
+          mode === "intel"
+            ? "AI running on the Intel PC"
+            : "AI running on the Pocket 4 (RTX 5080 not docked: images and video are off)"
+        }
+        className={`mode-badge mode-badge-${mode} ml-1 hidden shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-widest sm:flex`}
+      >
+        <Icon className="h-3 w-3" aria-hidden /> {mode === "intel" ? "INTEL MODE" : "LAPTOP MODE"}
+      </span>
+    );
+  }
+  if (mode !== "docked") return null;
   const vram = d.status?.hardware?.vram_gb;
   // On the Intel PC or a phone the 5080 is reached through the Pocket 4: say so.
   const via = d.mode === "remote" ? " · via Pocket 4" : "";

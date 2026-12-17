@@ -109,6 +109,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs
   requirements with ComfyUI's python; during the move, or on the home's start (`nodes_loop`, `logs/nodes-done`). Setup option P runs the same with
   `og-drive-server.py --move-home`; option D deletes home.txt.
+- AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
+  BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
+  red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says
+  INTEL MODE / LAPTOP MODE / BEAST MODE.
 - Beast mode = the ultra tier (RTX 5080 docked): `set_power` (High performance / Balanced via
   powercfg), 32k context (never ComfyUI `--highvram`: on 16 GB it made renders stream the model over the dock cable); `dock_loop` restarts Ollama when the tier changes. Models switch on/off: `idle_loop` unloads Ollama/ComfyUI
   models after `idle_unload_min` (15) unused; `/og/engine/prepare` (from `prepareEngine` in Image
