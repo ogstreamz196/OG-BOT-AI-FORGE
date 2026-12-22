@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { _resetChats } from "@/lib/chats";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DevWorkbench } from "@/components/studio/DevWorkbench";
 
 afterEach(() => {
   cleanup();
+  _resetChats();
   localStorage.clear();
   vi.unstubAllGlobals();
 });

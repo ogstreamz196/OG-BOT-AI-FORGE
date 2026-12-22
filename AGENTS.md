@@ -205,6 +205,12 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   runs Windows' own Disk Cleanup for that one item. Results: `diag.storage.cleared` (`freed_gb`, `waiting`, `windows_old.state`: waiting for
   one click / found / gone / mostly / failed). `found` means ask the owner. Nothing else on C: is approved.
   Kit 1.9.21: every step is saved as it goes (`doing`, `notes`, `diag.clear_note`) and the recycle bin has a time limit; 1.9.20 freed 15 GB, then said nothing.
+- Kit 1.9.22 chat history (the owner, 2026-12-22: "sessions/chats history like chatgpt or claude ... so I can continue previous chats with each tools"):
+  `src/lib/chats.ts` (store + syncing), `chat-db.ts` (IndexedDB), `ChatSidebar.tsx`, `ChatFrame.tsx`; on each PC `ChatShelf` in `og_jobs.py` (`/og/chats`, files under `logs/chats`).
+  A tool keeps its work in `useChatState(chat, key, init)`, not `useState`, and says what to save with `defineTool` (`plainTool` for plain data); running-job refs use `chatRef`.
+  Photos and data are stored once under their SHA-256 (64 MB each). Two devices changing one chat makes two chats, never an overwrite. Deletes reach a PC that was off when it's back.
+  A finished 3D model itself stays in the print folder; the chat holds its id, the photos, words, colours, texture and base. Chats never leave the owner's devices and PCs.
+  Create starts a new chat (`newChat(tool, state)`); don't pass prompts as props. A new tool needs: `defineTool`, `ChatFrame`, and a line in `TOOLS` + the loaders in `ChatSidebar.tsx`.
 - Kit 1.9.20 card file (the owner, 2026-12-22: "use the 5080 for all analysts when free"): OG BOT's signal engine asks Ollama straight, so it reads
   `%ProgramData%\\OG-BOT\\gpu.json` (`cards_loop`, every 5 s; the other PC hears `card` in the hello) for which card is free: not rendering
   (or within 3 min of it), not chatting, not in game mode. The idle check asks Ollama when it last answered (`ollama_last_used`),

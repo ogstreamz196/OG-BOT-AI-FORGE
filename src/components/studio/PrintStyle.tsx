@@ -30,6 +30,8 @@ import { Btn, inputCls } from "./ui";
 const ModelView = lazy(() => import("./ModelView"));
 
 type Look = { palette: string[]; paint: Uint8Array; finish: Finish | null; base: BaseSettings | null; front: Quarter };
+/** The colours, texture and base of one model, as its chat keeps them. */
+export type SavedLook = Look & { of: string; many: number };
 type Tool = "spin" | "brush" | "fill";
 type Name = "model.3mf" | "model.stl";
 
@@ -69,19 +71,25 @@ function Swatches({ palette, value, onPick, label }: { palette: string[]; value:
 }
 
 /** Colour, texture and base for a model that passed the print check, live; the laptop builds and re-checks the file. */
-export function PrintStyle({ base, id, report, shape, views, front, printer, session, onError }: { base: string; id: string; report: PrintReport; shape: Shape; views: PhotoView[]; front: Quarter; printer: PrinterId; session?: string | undefined; onError: (m: string | null) => void }) {
+export function PrintStyle({ base, id, report, shape, views, front, printer, session, saved, onLook, onError }: { base: string; id: string; report: PrintReport; shape: Shape; views: PhotoView[]; front: Quarter; printer: PrinterId; session?: string | undefined; saved?: SavedLook | null; onLook?: (l: SavedLook) => void; onError: (m: string | null) => void }) {
   const raw = useRef<{ front: Quarter; rgb: Uint8Array } | null>(null);
   const fromPhotos = (f: Quarter, many: number) => {
     if (raw.current?.front !== f) raw.current = { front: f, rgb: photoColours(shape, views, f) };
     return pickColours(shape, raw.current.rgb, many);
   };
-  const [many, setMany] = useState(4);
-  const [look, setLook] = useState<Look>(() => ({
+  const kept = saved?.of === id && saved.paint.length === shape.count ? saved : null;
+  const [many, setMany] = useState(kept?.many ?? 4);
+  const [look, setLook] = useState<Look>(() => kept ? { palette: kept.palette, paint: kept.paint, finish: kept.finish, base: kept.base, front: kept.front } : ({
     ...(views.length && printer.startsWith("h3c") ? fromPhotos(front, 4) : { palette: ["#d9dde6"], paint: new Uint8Array(shape.count) }),
     finish: null,
     base: null,
     front,
   }));
+  const first = useRef(look);
+  useEffect(() => {
+    if (look !== first.current) onLook?.({ ...look, of: id, many });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [look, many]);
   const past = useRef<{ look: Look; key: string }[]>([]);
   const future = useRef<Look[]>([]);
   const [tab, setTab] = useState<"colour" | "texture" | "base">("colour");

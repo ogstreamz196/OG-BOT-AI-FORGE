@@ -47,6 +47,8 @@ import {
 } from "@/lib/dev-workbench";
 import { report } from "@/lib/error-log";
 import { useDriveLink } from "@/lib/drive-link";
+import { chatRef, defineTool, newChat, plainTool, useChatState, type LiveChat } from "@/lib/chats";
+import { ChatFrame } from "./ChatFrame";
 
 type Turn = { role: "user" | "assistant"; text: string; model?: string };
 
@@ -89,19 +91,39 @@ function merge(tabs: GenFile[], incoming: GenFile[]): GenFile[] {
   return out;
 }
 
-export function DevWorkbench() {
+const OLD: Record<string, string> = { mode: "og-dev-mode", model: "og-dev-model", turns: "og-dev-turns", files: "og-dev-files", active: "og-dev-active", projectName: "og-dev-project" };
+defineTool(
+  "dev",
+  plainTool(
+    Object.keys(OLD),
+    (s) => {
+      const first = (s["turns"] as Turn[] | undefined)?.find((t) => t.role === "user")?.text;
+      return first || (s["files"] as GenFile[] | undefined)?.length ? { title: first ?? String(s["projectName"] ?? "Code") } : null;
+    },
+    (s) => s["busy"] === true,
+    OLD,
+  ),
+);
+
+export const DevWorkbench = () => (
+  <ChatFrame tool="dev" bare>
+    {(chat) => <DevDesk chat={chat} />}
+  </ChatFrame>
+);
+
+function DevDesk({ chat: session }: { chat: LiveChat }) {
   useConnectors();
   const base = connectors.configOf("ollama")["baseUrl"]?.trim() || OLLAMA_URL;
-  const [mode, setMode] = usePersistentState<DevMode>("og-dev-mode", "fullstack");
-  const [model, setModel] = usePersistentState("og-dev-model", DEV_MODES.fullstack.model);
-  const [turns, setTurns] = usePersistentState<Turn[]>("og-dev-turns", []);
-  const [files, setFiles] = usePersistentState<GenFile[]>("og-dev-files", []);
-  const [active, setActive] = usePersistentState("og-dev-active", "");
+  const [mode, setMode] = useChatState<DevMode>(session, "mode", "fullstack");
+  const [model, setModel] = useChatState(session, "model", DEV_MODES.fullstack.model);
+  const [turns, setTurns] = useChatState<Turn[]>(session, "turns", []);
+  const [files, setFiles] = useChatState<GenFile[]>(session, "files", []);
+  const [active, setActive] = useChatState(session, "active", "");
   const [view, setView] = usePersistentState<"code" | "preview">("og-dev-view", "code");
   const [q, setQ] = useState("");
   const drive = useDriveLink();
   const driveBase = drive.mode === "local" || drive.mode === "remote" ? drive.base : null;
-  const [projectName, setProjectName] = usePersistentState("og-dev-project", "dev-project");
+  const [projectName, setProjectName] = useChatState(session, "projectName", "dev-project");
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const saveToDrive = async () => {
     if (!driveBase) return;
@@ -130,10 +152,10 @@ export function DevWorkbench() {
       setSaveMsg("Couldn't reach the drive.");
     }
   };
-  const [live, setLive] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
+  const [live, setLive] = useChatState(session, "live", "");
+  const [busy, setBusy] = useChatState(session, "busy", false);
+  const [err, setErr] = useChatState<string | null>(session, "err", null);
+  const abort = chatRef<AbortController | null>(session, "abort", null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => setActiveModel(model), [model]);
@@ -249,6 +271,11 @@ export function DevWorkbench() {
         >
           {DEV_MODES[mode].what}
         </p>
+        {turns.length > 0 && (
+          <Btn variant="ghost" className="w-full" onClick={() => newChat("dev", { mode, model })}>
+            <Plus className="mr-1 inline h-3.5 w-3.5" /> New chat
+          </Btn>
+        )}
         <select
           aria-label="Model"
           className={inputCls}

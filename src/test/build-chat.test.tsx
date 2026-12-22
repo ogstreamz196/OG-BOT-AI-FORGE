@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { _resetChats } from "@/lib/chats";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Chat } from "@/components/studio/Chat";
 import { Md } from "@/components/studio/Md";
@@ -12,6 +13,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  _resetChats();
   localStorage.clear();
   vi.restoreAllMocks();
   vi.useRealTimers();

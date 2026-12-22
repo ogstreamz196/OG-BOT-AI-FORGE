@@ -1,4 +1,6 @@
 import { newJobId } from "@/lib/jobs";
+import { chatRef, defineTool, plainTool, useChatState, type LiveChat } from "@/lib/chats";
+import { ChatFrame } from "./ChatFrame";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Clapperboard,
@@ -114,7 +116,28 @@ function Stage({
 
 const label = "block text-[11px] text-muted-foreground";
 
-export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
+const THEMES = "neon night drive, rain, chasing a lost signal";
+const OLD: Record<string, string> = {
+  genre: "og-mv-genre", bpm: "og-mv-bpm", duration: "og-mv-duration", themes: "og-mv-themes", songTitle: "og-mv-title", raw: "og-mv-lyrics-raw",
+  audioFile: "og-mv-audio", cut: "og-mv-cut", look: "og-mv-look", scenes: "og-mv-scenes", vEngine: "og-mv-vengine", done: "og-mv-done", folder: "og-mv-folder",
+};
+defineTool(
+  "musicvideo",
+  plainTool(
+    [...Object.keys(OLD), "step", "queued", "promptIds", "sunoTask", "audioUrls"],
+    (s) => {
+      const themes = String(s["themes"] ?? "").trim();
+      const title = String(s["songTitle"] ?? "").trim();
+      return title || String(s["raw"] ?? "").trim() || (s["scenes"] as unknown[] | undefined)?.length || (themes && themes !== THEMES) ? { title: title || themes || "Music video" } : null;
+    },
+    (s) => Boolean(s["busy"]),
+    OLD,
+  ),
+);
+
+export const MusicVideo = () => <ChatFrame tool="musicvideo">{(chat) => <VideoDesk chat={chat} />}</ChatFrame>;
+
+function VideoDesk({ chat }: { chat: LiveChat }) {
   useConnectors();
   const ollamaUrl = connectors.configOf("ollama")["baseUrl"]?.trim() || OLLAMA_URL;
   const comfyUrl = connectors.configOf("comfyui")["baseUrl"]?.trim() || "http://127.0.0.1:8188";
@@ -161,20 +184,20 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
   const missing = (tag: string) => ollama.state === "online" && !has(tag);
 
   // ── Stage A state ──
-  const [genre, setGenre] = usePersistentState("og-mv-genre", "synthwave");
-  const [bpm, setBpm] = usePersistentState("og-mv-bpm", 110);
-  const [duration, setDuration] = usePersistentState("og-mv-duration", 90);
-  const [themes, setThemes] = usePersistentState(
-    "og-mv-themes",
-    initialPrompt?.trim() || "neon night drive, rain, chasing a lost signal",
+  const [genre, setGenre] = useChatState(chat, "genre", "synthwave");
+  const [bpm, setBpm] = useChatState(chat, "bpm", 110);
+  const [duration, setDuration] = useChatState(chat, "duration", 90);
+  const [themes, setThemes] = useChatState(
+    chat, "themes",
+    THEMES,
   );
   const [lyricModel, setLyricModel] = usePersistentState(
     "og-mv-lyric-model",
     LYRIC_ENGINES[0]!.tag,
   );
-  const [songTitle, setSongTitle] = usePersistentState("og-mv-title", "");
+  const [songTitle, setSongTitle] = useChatState(chat, "songTitle", "");
   const [tier, setTier] = usePersistentState<Tier>("og-mv-tier", "ultra");
-  const [raw, setRaw] = usePersistentState("og-mv-lyrics-raw", "");
+  const [raw, setRaw] = useChatState(chat, "raw", "");
   const lyrics = parseLyrics(raw);
   const style: LyricStyle = LYRIC_ENGINES.find((e) => e.tag === lyricModel)?.style ?? "cinematic";
 
@@ -187,27 +210,27 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
   const [sunoKey, setSunoKey] = useState("");
   const [sunoOut, setSunoOut] = useState("");
   const [sunoStatusUrl, setSunoStatusUrl] = usePersistentState("og-mv-suno-status", "");
-  const [sunoTask, setSunoTask] = useState<string | null>(null);
-  const [audioUrls, setAudioUrls] = useState<string[]>([]);
-  const [audioFile, setAudioFile] = usePersistentState("og-mv-audio", "suno_track.mp3");
+  const [sunoTask, setSunoTask] = useChatState<string | null>(chat, "sunoTask", null);
+  const [audioUrls, setAudioUrls] = useChatState<string[]>(chat, "audioUrls", []);
+  const [audioFile, setAudioFile] = useChatState(chat, "audioFile", "suno_track.mp3");
 
   // ── Stage B state ──
   const [dirModel, setDirModel] = usePersistentState("og-mv-dir-model", DIRECTOR_ENGINES[0]!.tag);
-  const [cut, setCut] = usePersistentState("og-mv-cut", 5);
-  const [look, setLook] = usePersistentState(
-    "og-mv-look",
+  const [cut, setCut] = useChatState(chat, "cut", 5);
+  const [look, setLook] = useChatState(
+    chat, "look",
     "35mm anamorphic, volumetric cyan and amber light, cinematic grain",
   );
-  const [scenes, setScenes] = usePersistentState<StoryScene[]>("og-mv-scenes", []);
-  const [dirRaw, setDirRaw] = useState("");
+  const [scenes, setScenes] = useChatState<StoryScene[]>(chat, "scenes", []);
+  const [dirRaw, setDirRaw] = useChatState(chat, "dirRaw", "");
 
   // ── Stage C/D state ──
-  const [vEngine, setVEngine] = usePersistentState<VideoEngine>("og-mv-vengine", "ltxv");
+  const [vEngine, setVEngine] = useChatState<VideoEngine>(chat, "vEngine", "ltxv");
   const [template, setTemplate] = usePersistentState("og-mv-template", "");
-  const [done, setDone] = usePersistentState<number[]>("og-mv-done", []);
-  const [queued, setQueued] = useState<Record<number, string>>({});
+  const [done, setDone] = useChatState<number[]>(chat, "done", []);
+  const [queued, setQueued] = useChatState<Record<number, string>>(chat, "queued", {});
   const [ffmpeg, setFfmpeg] = usePersistentState("og-mv-ffmpeg", "ffmpeg");
-  const [folder, setFolder] = usePersistentState("og-mv-folder", "");
+  const [folder, setFolder] = useChatState(chat, "folder", "");
 
   // Pick installed models once Ollama reports them (only if the saved choice isn't installed).
   useEffect(() => {
@@ -218,9 +241,9 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
   }, [ollama.state, installed.join("|")]);
 
   // ── running ──
-  const [busy, setBusy] = useState<null | "lyrics" | "story" | "suno" | "queue" | "all">(null);
-  const [err, setErr] = useState<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useChatState<null | "lyrics" | "story" | "suno" | "queue" | "all">(chat, "busy", null);
+  const [err, setErr] = useChatState<string | null>(chat, "err", null);
+  const abort = chatRef<AbortController | null>(chat, "abort", null);
   const stop = () => abort.current?.abort();
   const fail = (e: unknown, ctl: AbortController) => {
     setErr(ctl.signal.aborted ? "Stopped." : e instanceof Error ? e.message : String(e));
@@ -319,7 +342,7 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
         ? batch()
         : comfyBatch(vEngine, list, { cutSec: cut, ...(vEngine === "custom" ? { template } : {}) });
     if (!items) return;
-    const og = { id: newJobId(), kind: "video", title: songTitle.trim() || themes.slice(0, 60) || "Music video", total: items.length };
+    const og = { id: newJobId(), kind: "video", title: songTitle.trim() || themes.slice(0, 60) || "Music video", total: items.length, chat: chat.id };
     for (const it of items) {
       const r = await queueComfy(comfyUrl, it.prompt, og);
       setQueued((q) => ({ ...q, [it.scene_id]: r.ok ? "queued" : r.message }));
@@ -328,7 +351,7 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
   };
 
   // Ask ComfyUI every 5 s which queued scenes have finished, and tick them off automatically.
-  const [promptIds, setPromptIds] = useState<Record<number, string>>({});
+  const [promptIds, setPromptIds] = useChatState<Record<number, string>>(chat, "promptIds", {});
   useEffect(() => {
     const pending = Object.entries(promptIds).filter(([id]) => !done.includes(Number(id)));
     if (!pending.length || comfy.state !== "online") return;
@@ -408,7 +431,7 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
   const script = stitchBatch(scenes, { ffmpeg, audio: audioFile, folder });
   const pct = scenes.length ? Math.round((done.length / scenes.length) * 100) : 0;
   // One stage at a time (or all four side by side on a big screen).
-  const [step, setStep] = usePersistentState<"A" | "B" | "C" | "D">("og-mv-step", "A");
+  const [step, setStep] = useChatState<"A" | "B" | "C" | "D">(chat, "step", "A");
   const [showAll, setShowAll] = usePersistentState("og-mv-all", false);
   const STEPS = [
     { id: "A", label: "Lyrics", done: !!raw.trim() },

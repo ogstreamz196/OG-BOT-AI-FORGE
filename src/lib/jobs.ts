@@ -21,7 +21,7 @@ export type Job = {
   created: number;
   updated: number;
   files: { filename: string; subfolder: string; type: string }[];
-  meta: { height_mm?: number; printer?: PrinterId; reply?: string; project?: string; thumb?: string };
+  meta: { height_mm?: number; printer?: PrinterId; reply?: string; project?: string; thumb?: string; chat?: string };
   /** Print desk jobs: the checked model, and its coloured version. */
   print: string;
   styled: string;
@@ -195,17 +195,6 @@ export function leadJob(base: string, job: { kind: JobKind; title: string; meta?
     },
   };
 }
-
-/** A finished 3D model waiting for the Print 3D screen to open it. */
-let waiting: { id: string; session: string } | null = null;
-export const openedPrint = {
-  put: (id: string, session: string) => void (waiting = { id, session }),
-  take: () => {
-    const w = waiting;
-    waiting = null;
-    return w;
-  },
-};
 
 export async function jobProject(j: Job): Promise<{ name: string; files: Record<string, string> }> {
   const p = peerOf(j);

@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { _resetChats } from "@/lib/chats";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { modelReadiness } from "@/lib/image-gen";
 import { creationUrl, gallery, needsSignedLoad } from "@/lib/gallery";
@@ -7,6 +8,7 @@ import { driveLink } from "@/lib/drive-link";
 
 afterEach(() => {
   cleanup();
+  _resetChats();
   localStorage.clear();
   gallery.clear();
   vi.restoreAllMocks();

@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { _resetChats } from "@/lib/chats";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MusicVideo } from "@/components/studio/MusicVideo";
 
 afterEach(() => {
   cleanup();
+  _resetChats();
   localStorage.clear();
   vi.unstubAllGlobals();
 });

@@ -154,7 +154,7 @@ export const gallery = {
     return () => listeners.delete(l);
   },
   /** Prepend one or more creations (newest first). */
-  add(items: Omit<Creation, "id" | "createdAt">[]) {
+  add(items: Omit<Creation, "id" | "createdAt">[]): Creation[] {
     const now = Date.now();
     const made: Creation[] = items.map((it, i) => ({
       ...it,
@@ -163,6 +163,7 @@ export const gallery = {
     }));
     set([...made, ...state]);
     toDrive({ add: made });
+    return made;
   },
   remove(id: string) {
     set(state.filter((c) => c.id !== id));

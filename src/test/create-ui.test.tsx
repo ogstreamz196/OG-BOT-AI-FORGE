@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { _resetChats } from "@/lib/chats";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Create } from "@/components/studio/Create";
 import { buildHandoff } from "@/lib/build-handoff";
@@ -6,6 +7,7 @@ import { gallery } from "@/lib/gallery";
 
 afterEach(() => {
   cleanup();
+  _resetChats();
   vi.restoreAllMocks();
   gallery.clear();
 });

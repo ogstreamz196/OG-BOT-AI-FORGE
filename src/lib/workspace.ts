@@ -51,6 +51,8 @@ let state: Workspace = {
   rev: 0,
 };
 const listeners = new Set<() => void>();
+/** When each project last changed, so a chat from another device knows whose version is newer. */
+const changedAt: Record<string, number> = {};
 
 // Saved in this browser so projects and edits survive reloads (localStorage).
 const WS_KEY = "og-workspace-v1";
@@ -64,7 +66,7 @@ function save() {
       if (files !== TEMPLATES[name]) changed[name] = files;
     localStorage.setItem(
       WS_KEY,
-      JSON.stringify({ project: state.project, active: state.active, projects: changed }),
+      JSON.stringify({ project: state.project, active: state.active, projects: changed, at: changedAt }),
     );
   } catch {
     /* storage unavailable (private mode / blocked): keep working in memory */
@@ -81,8 +83,10 @@ function hydrate() {
       project?: string;
       active?: string;
       projects?: Record<string, Files>;
+      at?: Record<string, number>;
     };
     Object.assign(projects, saved.projects ?? {});
+    Object.assign(changedAt, saved.at ?? {});
     const name = saved.project && projects[saved.project] ? saved.project : state.project;
     const files = { ...projects[name]! };
     const active = saved.active && saved.active in files ? saved.active : "index.html";
@@ -114,7 +118,9 @@ function remember(typingIn?: string) {
 }
 
 function set(next: Partial<Workspace>) {
+  const files = state.files;
   state = { ...state, ...next, rev: state.rev + 1 };
+  if (next.files && !next.project && files !== next.files) changedAt[state.project] = Date.now();
   projects[state.project] = state.files;
   save();
   listeners.forEach((l) => l());
@@ -137,6 +143,7 @@ export const workspace = {
   /** Create (or overwrite) a project from a template and open it. */
   create(name: string, template: string = "blank-app") {
     projects[name] = { ...(TEMPLATES[template] ?? BLANK) };
+    changedAt[name] = Date.now();
     set({ project: name, files: { ...projects[name]! }, active: "index.html" });
   },
   /** Open a project that came from another device. Never overwrites one here: a clash gets a number. Returns its name. */
@@ -147,6 +154,15 @@ export const workspace = {
     projects[as] = { ...files };
     set({ project: as, files: { ...files }, active: "index.html" in files ? "index.html" : (Object.keys(files)[0] ?? "index.html") });
     return as;
+  },
+  filesOf: (name: string): { files: Files; at: number } | null => (projects[name] ? { files: projects[name], at: changedAt[name] ?? 0 } : null),
+  /** Open a chat's project. Its saved files are used when they're newer than the ones here (Undo brings those back). */
+  bring(name: string, files: Files, at: number) {
+    const here = projects[name];
+    if (here && (at <= (changedAt[name] ?? 0) || JSON.stringify(here) === JSON.stringify(files))) return void workspace.open(name);
+    if (here) (past[name] ??= []).push(here);
+    changedAt[name] = at;
+    set({ project: name, files: { ...files }, active: "index.html" in files ? "index.html" : (Object.keys(files)[0] ?? "index.html") });
   },
   reset() {
     remember();
@@ -192,6 +208,7 @@ export const workspace = {
     for (const k of Object.keys(projects)) delete projects[k];
     for (const k of Object.keys(past)) delete past[k];
     for (const k of Object.keys(future)) delete future[k];
+    for (const k of Object.keys(changedAt)) delete changedAt[k];
     lastTyping = { file: "", at: 0 };
     Object.assign(projects, TEMPLATES);
     state = {

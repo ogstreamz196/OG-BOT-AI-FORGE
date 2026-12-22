@@ -38,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.21"
+VERSION = "1.9.22"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1481,6 +1481,10 @@ def make_handler(cfg: dict, lan: bool = False):
                 if self.allowed():
                     self.jobs_route(path)
                 return
+            if path == "/og/chats" or path.startswith("/og/chats/"):
+                if self.allowed():
+                    self.chats_route(path)
+                return
             if path == "/og/status":
                 if self.command == "GET" and self.allowed():
                     self.reply(200, status_body())
@@ -1549,6 +1553,33 @@ def make_handler(cfg: dict, lan: bool = False):
                     self.reply(200, {"ok": True})
                 else:
                     self.reply(400, {"error": "send job, stop or remove"})
+
+        def chats_route(self, path: str):
+            """Chat history: GET /og/chats, POST {chat, was} {remove}, GET/POST /og/chats/<id>/<sha256> (one file)."""
+            shelf, post = chat_shelf(), self.command == "POST"
+            bits = path.split("/")[3:]
+            if post and bits:
+                n = int(self.headers.get("Content-Length") or 0)
+                code, body = shelf.put(bits[0], bits[1], self.rfile, n) if shelf and len(bits) == 2 else (404, {"error": "not found"})
+                self.close_connection = self.close_connection or code != 200  # the rest of the upload may still be coming
+                self.reply(code, body)
+            elif shelf is None:
+                self.reply(503, {"error": "The chat history isn't on this computer yet"})
+            elif bits:
+                found = shelf.file(bits[0], bits[1]) if len(bits) == 2 else None
+                if found:
+                    self.send_file(found, "application/octet-stream")
+                else:
+                    self.reply(404, {"error": "not found"})
+            elif not post:
+                self.reply(200, shelf.view())
+            else:
+                b = self.body_json()
+                if isinstance(b.get("remove"), list):
+                    shelf.remove(b["remove"])
+                    self.reply(200, {"ok": True})
+                else:
+                    self.reply(*shelf.save(b.get("chat"), b.get("was")))
 
         def print_route(self, path: str):
             """Print 3D: /og/print/setup, POST /og/print, /og/print/<id>, /og/print/<id>/<file>."""
@@ -2366,6 +2397,21 @@ def job_book(fetch=fetch_bytes):
                 _book["retry"] = time.time() + 300
                 log(f"The job history isn't available: {e}")
         return _book["it"]
+
+
+_shelf: dict = {"it": None, "retry": 0.0}
+
+
+def chat_shelf(fetch=fetch_bytes):
+    """Kit 1.9.22 chat history (og_jobs.py). None when it can't be had."""
+    with _book_lock:
+        if _shelf["it"] is None and time.time() >= _shelf["retry"]:
+            try:
+                _shelf["it"] = kit_module("og_jobs", fetch).ChatShelf(os.path.join(HERE, "logs"))
+            except Exception as e:  # noqa: BLE001
+                _shelf["retry"] = time.time() + 300
+                log(f"The chat history isn't available: {type(e).__name__}")
+        return _shelf["it"]
 
 
 def jobs_loop() -> None:

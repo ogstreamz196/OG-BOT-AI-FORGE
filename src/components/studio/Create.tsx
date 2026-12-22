@@ -30,6 +30,7 @@ import { Suspense } from "react";
 import { screens } from "./screens";
 import { DriveSetupButton } from "./DriveSetupButton";
 import { openTool } from "@/lib/open-tool";
+import { newChat } from "@/lib/chats";
 
 const { ImageGen, Music, MusicVideo } = screens;
 
@@ -146,6 +147,13 @@ export function Create() {
     }
   };
 
+  /** Each idea starts its own chat in the right studio. */
+  const start = (kind: Exclude<CreationKind, "build">, text: string, byAi: boolean) => {
+    if (kind === "video") newChat("musicvideo", { themes: text });
+    else newChat(kind === "song" ? "music" : "image", { prompt: text });
+    setRouted({ kind, prompt: text, byAi });
+  };
+
   const create = async () => {
     const text = prompt.trim();
     if (!text || routing) return;
@@ -159,7 +167,7 @@ export function Create() {
       buildHandoff.send(text);
       return;
     }
-    setRouted({ kind, prompt: text, byAi });
+    start(kind, text, byAi);
     setRouting(false);
   };
 
@@ -301,11 +309,11 @@ export function Create() {
             }
           >
             {routed.kind === "image" && (
-              <ImageGen key={routed.prompt} initialPrompt={routed.prompt} />
+              <ImageGen />
             )}
-            {routed.kind === "song" && <Music key={routed.prompt} initialPrompt={routed.prompt} />}
+            {routed.kind === "song" && <Music />}
             {routed.kind === "video" && (
-              <MusicVideo key={routed.prompt} initialPrompt={routed.prompt} />
+              <MusicVideo />
             )}
           </Suspense>
         </div>
@@ -416,11 +424,7 @@ export function Create() {
                 <button
                   key={c.id}
                   onClick={() =>
-                    setRouted({
-                      kind: c.kind === "video" ? "video" : "image",
-                      prompt: c.prompt,
-                      byAi: false,
-                    })
+                    start(c.kind === "video" ? "video" : "image", c.prompt, false)
                   }
                   className="og-hairline group overflow-hidden rounded-xl bg-card text-left"
                   title={c.prompt}

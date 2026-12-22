@@ -3,6 +3,8 @@ import { Play, Square } from "lucide-react";
 import { Panel, Btn, inputCls } from "./ui";
 import { usage } from "@/lib/usage";
 import { openTool } from "@/lib/open-tool";
+import { defineTool, plainTool, useChatState, type LiveChat } from "@/lib/chats";
+import { ChatFrame } from "./ChatFrame";
 
 type Track = { name: string; notes: number[]; bpm: number };
 const SCALES: Record<string, number[]> = {
@@ -11,10 +13,22 @@ const SCALES: Record<string, number[]> = {
   Cyberpunk: [110, 130.8, 146.8, 164.8, 196, 220],
 };
 
-export function Music({ initialPrompt }: { initialPrompt?: string } = {}) {
-  const [prompt, setPrompt] = useState(initialPrompt?.trim() || "neon night drive");
-  const [style, setStyle] = useState("Synthwave");
-  const [tracks, setTracks] = useState<Track[]>([]);
+const EXAMPLE = "neon night drive";
+defineTool(
+  "music",
+  plainTool(
+    ["prompt", "style", "tracks"],
+    (s) => ((s["tracks"] as Track[] | undefined)?.length || (s["prompt"] && s["prompt"] !== EXAMPLE) ? { title: String(s["prompt"] || "Melody") } : null),
+    () => false,
+  ),
+);
+
+export const Music = () => <ChatFrame tool="music">{(chat) => <Sketchpad chat={chat} />}</ChatFrame>;
+
+function Sketchpad({ chat }: { chat: LiveChat }) {
+  const [prompt, setPrompt] = useChatState(chat, "prompt", EXAMPLE);
+  const [style, setStyle] = useChatState(chat, "style", "Synthwave");
+  const [tracks, setTracks] = useChatState<Track[]>(chat, "tracks", []);
   const [playing, setPlaying] = useState<number | null>(null);
   const ctx = useRef<AudioContext | null>(null);
   const stopT = useRef<number | null>(null);

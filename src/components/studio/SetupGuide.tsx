@@ -60,7 +60,7 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
   {
     name: "og_jobs.py",
     content: jobBook,
-    what: "Job history: follows every job to its end, so you can leave or change device.",
+    what: "Job history and your chats: follows every job to its end and keeps your work with every tool, so you can leave or change device.",
   },
   {
     name: "og_clear.py",

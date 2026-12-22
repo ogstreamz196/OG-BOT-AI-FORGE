@@ -1,4 +1,6 @@
-import { newJobId } from "@/lib/jobs";
+import { newJobId, useJobs } from "@/lib/jobs";
+import { chatRef, defineTool, plainTool, useChatState, type LiveChat } from "@/lib/chats";
+import { ChatFrame } from "./ChatFrame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Sparkles,
@@ -66,50 +68,100 @@ import {
   type VideoCapability,
 } from "@/lib/video-gen";
 
-export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
-  const [prompt, setPrompt] = useState(
-    initialPrompt?.trim() || "a lone astronaut watching two moons rise over a desert",
-  );
-  const [styleId, setStyleId] = useState("cinematic");
-  const [aspectId, setAspectId] = useState("16:9");
-  const [checkpoint, setCheckpoint] = useState("");
+const EXAMPLE = "a lone astronaut watching two moons rise over a desert";
+const KEPT = ["prompt", "styleId", "aspectId", "checkpoint", "arch", "flux", "engineId", "zimage", "weightDtype", "byHand", "steps", "cfg", "sampler", "scheduler", "seed", "lockSeed", "batch", "negative", "made", "thumb", "job"];
+defineTool(
+  "image",
+  plainTool(
+    KEPT,
+    (s) => {
+      const prompt = String(s["prompt"] ?? "").trim();
+      const made = (s["made"] ?? []) as Creation[];
+      return made.length || s["job"] || (prompt && prompt !== EXAMPLE) ? { title: prompt || "Picture", thumb: String(s["thumb"] ?? "") } : null;
+    },
+    (s) => s["busy"] === true,
+  ),
+);
+
+/** A tiny picture of a creation, for the chat list. */
+async function tiny(c: Creation): Promise<string> {
+  const bmp = await createImageBitmap(await (await fetch(creationUrl(c))).blob());
+  const k = 96 / Math.max(bmp.width, bmp.height);
+  const t = document.createElement("canvas");
+  t.width = Math.max(1, Math.round(bmp.width * k));
+  t.height = Math.max(1, Math.round(bmp.height * k));
+  t.getContext("2d")!.drawImage(bmp, 0, 0, t.width, t.height);
+  bmp.close();
+  return t.toDataURL("image/jpeg", 0.6);
+}
+
+export const ImageGen = () => <ChatFrame tool="image">{(chat) => <ImageDesk chat={chat} />}</ChatFrame>;
+
+function ImageDesk({ chat }: { chat: LiveChat }) {
+  const [prompt, setPrompt] = useChatState(chat, "prompt", EXAMPLE);
+  const [styleId, setStyleId] = useChatState(chat, "styleId", "cinematic");
+  const [aspectId, setAspectId] = useChatState(chat, "aspectId", "16:9");
+  const [checkpoint, setCheckpoint] = useChatState(chat, "checkpoint", "");
   const [checkpoints, setCheckpoints] = useState<string[]>([]);
-  const [arch, setArch] = useState<Arch>("sdxl");
-  const [flux, setFlux] = useState<FluxComponents | null>(null);
+  const [arch, setArch] = useChatState<Arch>(chat, "arch", "sdxl");
+  const [flux, setFlux] = useChatState<FluxComponents | null>(chat, "flux", null);
   const [fluxDisco, setFluxDisco] = useState<FluxDiscovery | null>(null);
   const [videoCap, setVideoCap] = useState<VideoCapability | null>(null);
   const [families, setFamilies] = useState<FamilyCheck[] | null>(null);
   const [plan, setPlan] = useState<EngineChoice[]>([]);
-  const [engineId, setEngineId] = useState<string | null>(null);
-  const [zimage, setZimage] = useState<EngineChoice["zimage"] | null>(null);
-  const [weightDtype, setWeightDtype] = useState<"default" | "fp8_e4m3fn">("default");
+  const [engineId, setEngineId] = useChatState<string | null>(chat, "engineId", null);
+  const [zimage, setZimage] = useChatState<EngineChoice["zimage"] | null>(chat, "zimage", null);
+  const [weightDtype, setWeightDtype] = useChatState<"default" | "fp8_e4m3fn">(chat, "weightDtype", "default");
   const [scanning, setScanning] = useState(false);
   const [scannedAt, setScannedAt] = useState<number | null>(null);
-  const [render, setRender] = useState<RenderStatus | null>(null);
-  const pickedByHand = useRef(false);
+  const [render, setRender] = useChatState<RenderStatus | null>(chat, "render", null);
+  const [byHand, setByHand] = useChatState(chat, "byHand", false);
+  const pickedByHand = useRef(byHand);
+  pickedByHand.current = byHand;
+  /** The pictures made in this chat, newest first. */
+  const [made, setMade] = useChatState<Creation[]>(chat, "made", []);
+  const [job, setJob] = useChatState<{ id: string; opts: GenOpts } | null>(chat, "job", null);
+  const [showAll, setShowAll] = useState(false);
   const beast = useBeastMode();
   const [siteNote, setSiteNote] = useState<string | null>(null);
   const drive = useDriveLink();
   // Opening Image Studio hands the GPU to the image engine before the first render.
   useEffect(() => prepareEngine("image"), [drive.base]);
-  const [steps, setSteps] = useState(32);
-  const [cfg, setCfg] = useState(6.5);
-  const [sampler, setSampler] = useState("dpmpp_2m");
-  const [scheduler, setScheduler] = useState("karras");
-  const [seed, setSeed] = useState(() => randomSeed());
-  const [lockSeed, setLockSeed] = useState(false);
-  const [batch, setBatch] = useState(1);
-  const [negative, setNegative] = useState("");
+  const [steps, setSteps] = useChatState(chat, "steps", 32);
+  const [cfg, setCfg] = useChatState(chat, "cfg", 6.5);
+  const [sampler, setSampler] = useChatState(chat, "sampler", "dpmpp_2m");
+  const [scheduler, setScheduler] = useChatState(chat, "scheduler", "karras");
+  const [seed, setSeed] = useChatState(chat, "seed", () => randomSeed());
+  const [lockSeed, setLockSeed] = useChatState(chat, "lockSeed", false);
+  const [batch, setBatch] = useChatState(chat, "batch", 1);
+  const [negative, setNegative] = useChatState(chat, "negative", "");
   const [advanced, setAdvanced] = useState(false);
 
   const [comfyOk, setComfyOk] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [status, setStatus] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useChatState(chat, "busy", false);
+  const [elapsed, setElapsed] = useChatState(chat, "elapsed", 0);
+  const [status, setStatus] = useChatState<string | null>(chat, "status", null);
+  const [err, setErr] = useChatState<string | null>(chat, "err", null);
   const [enhancing, setEnhancing] = useState(false);
-  const shots = useGallery().filter((c) => c.kind === "image");
-  const abortRef = useRef<AbortController | null>(null);
+  const everything = useGallery().filter((c) => c.kind === "image");
+  const inChat = made.length > 0 && !showAll;
+  const shots = inChat ? made : everything;
+  const abortRef = chatRef<AbortController | null>(chat, "abort", null);
+  const keepMade = (list: Creation[]) => {
+    setMade((m) => [...list, ...m].slice(0, 200));
+    const pic = list.find((c) => c.kind === "image");
+    if (pic) void tiny(pic).then((t) => chat.set("thumb", t)).catch(() => {});
+  };
+  // A picture that finished after the studio was closed: the computer has it, so it joins this chat.
+  const ended = useJobs().find((j) => j.id === job?.id && j.state !== "running");
+  useEffect(() => {
+    if (!ended || !job || abortRef.current) return;
+    setJob(null);
+    const files = ended.files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.filename));
+    if (files.length) keepMade(gallery.add(files.map((img) => ({ kind: "image" as const, url: viewUrl(comfyUrl, img), img, prompt: job.opts.prompt, seed: job.opts.seed, opts: job.opts }))));
+    else if (ended.error) setErr(ended.error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ended?.id]);
 
   const comfyUrl = connectors.configOf("comfyui")["baseUrl"] ?? "http://127.0.0.1:8188";
   const ollamaUrl = connectors.isEnabled("ollama")
@@ -325,7 +377,9 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
     const timer = setInterval(() => setElapsed((Date.now() - t0) / 1000), 500);
     try {
       const graph = txt2imgWorkflow(opts);
-      const q = await queueComfy(comfyUrl, graph, { id: newJobId(), kind: "image", title: opts.prompt });
+      const id = newJobId();
+      setJob({ id, opts });
+      const q = await queueComfy(comfyUrl, graph, { id, kind: "image", title: opts.prompt, chat: chat.id });
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI did not accept the job");
       setGpuBusy(true);
       const res = await watchRender(comfyUrl, q.promptId, {
@@ -340,7 +394,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       }
       if (res.error) throw new Error(res.error);
       const images = res.images;
-      gallery.add(
+      keepMade(gallery.add(
         images.map((img) => ({
           kind: "image" as const,
           url: viewUrl(comfyUrl, img),
@@ -349,7 +403,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
           seed: opts.seed,
           opts,
         })),
-      );
+      ));
       usage.record("images");
       setStatus(null);
     } catch (e) {
@@ -359,6 +413,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       clearInterval(timer);
       setBusy(false);
       setRender(null);
+      setJob(null);
       abortRef.current = null;
     }
   };
@@ -403,7 +458,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       const v = { ...DEFAULT_VIDEO };
       if (videoCap.suggestedCheckpoint) v.svdCheckpoint = videoCap.suggestedCheckpoint;
       const graph = svdAnimateWorkflow(shot.opts, v);
-      const q = await queueComfy(comfyUrl, graph, { id: newJobId(), kind: "video", title: shot.prompt });
+      const q = await queueComfy(comfyUrl, graph, { id: newJobId(), kind: "video", title: shot.prompt, chat: chat.id });
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI rejected the job");
       setStatus(null);
       setGpuBusy(true);
@@ -416,7 +471,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       if (res.cancelled) return;
       if (res.error) throw new Error(res.error);
       const outs = res.images;
-      gallery.add(
+      keepMade(gallery.add(
         outs.map((img) => ({
           kind: "video" as const,
           url: viewUrl(comfyUrl, img),
@@ -424,7 +479,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
           prompt: shot.prompt,
           seed: shot.seed,
         })),
-      );
+      ));
       usage.record("images");
       setStatus(null);
     } catch (e) {
@@ -523,6 +578,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                     aria-checked={engineId === c.id}
                     onClick={() => {
                       pickedByHand.current = true;
+                      setByHand(true);
                       applyChoice(c);
                     }}
                     className={cn(
@@ -875,17 +931,24 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       </Panel>
 
       <Panel
-        title="Gallery"
+        title={inChat ? "In this chat" : "All pictures"}
         right={
           shots.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="font-mono text-[10px] text-muted-foreground">{shots.length}</span>
-              <button
-                onClick={() => gallery.clear()}
-                className="rounded border border-border px-2 py-0.5 text-[10px] text-muted-foreground hover:border-destructive hover:text-destructive"
-              >
-                Clear
-              </button>
+              {made.length > 0 && (
+                <button onClick={() => setShowAll((a) => !a)} className="rounded border border-border px-2 py-0.5 text-[10px] text-muted-foreground hover:border-primary hover:text-foreground">
+                  {inChat ? "Show all" : "Only this chat"}
+                </button>
+              )}
+              {!inChat && (
+                <button
+                  onClick={() => gallery.clear()}
+                  className="rounded border border-border px-2 py-0.5 text-[10px] text-muted-foreground hover:border-destructive hover:text-destructive"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           )
         }
@@ -959,7 +1022,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
                       <Dice5 className="h-3.5 w-3.5" />
                     </button>
                     <button
-                      onClick={() => gallery.remove(shot.id)}
+                      onClick={() => (gallery.remove(shot.id), setMade((m) => m.filter((c) => c.id !== shot.id)))}
                       title="Delete"
                       className="rounded bg-white/15 p-1.5 text-white hover:bg-destructive/60"
                     >

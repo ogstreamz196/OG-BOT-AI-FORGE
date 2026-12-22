@@ -26,6 +26,7 @@ import {
   Terminal,
   Box,
   History,
+  PanelLeft,
 } from "lucide-react";
 import { SplitView } from "@/components/studio/SplitView";
 import { EngineBadge } from "@/components/studio/EngineBadge";
@@ -62,6 +63,7 @@ const {
   MusicVideo,
   SetupGuide,
 } = screens;
+import { ChatSidebar } from "@/components/studio/ChatSidebar";
 import { JobsButton } from "@/components/studio/JobHistory";
 import { DevSignIn } from "@/components/studio/DevSignIn";
 import { useDevAuth } from "@/lib/dev-auth";
@@ -274,6 +276,27 @@ function Studio() {
     setBack(null);
   };
   const [view, setView] = useState<"create" | "build" | "dev">("create");
+  // The chat list stays open beside the work on a wide screen; on a phone it opens over it when asked.
+  const [chatsOpen, setChatsOpen] = useState(false);
+  useEffect(() => {
+    try {
+      if (
+        localStorage.getItem("og-chats-open") === "1" &&
+        window.matchMedia("(min-width: 1024px)").matches
+      )
+        setChatsOpen(true);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  const showChats = (on: boolean) => {
+    setChatsOpen(on);
+    try {
+      localStorage.setItem("og-chats-open", on ? "1" : "0");
+    } catch {
+      /* private mode */
+    }
+  };
 
   const dev = useDevAuth();
   const [customerPreview, setCustomerPreview] = useState(false);
@@ -321,8 +344,8 @@ function Studio() {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
-      if (id === "build") {
-        setView("build");
+      if (id === "build" || id === "dev") {
+        setView(id);
         setOverlayRaw(null);
         setBack(null);
       } else if (TOOLS.some((t) => t.id === id) || id === "settings" || id === "dash")
@@ -390,6 +413,18 @@ function Studio() {
       {/* Top bar */}
       <header className="og-glass relative z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border/60 px-2 py-2 sm:px-3">
         <div className="flex min-w-0 items-center gap-2">
+          <button
+            onClick={() => showChats(!chatsOpen)}
+            aria-label="Chats"
+            aria-pressed={chatsOpen}
+            title="Your chats"
+            className={cn(
+              "flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground",
+              chatsOpen && "bg-accent text-foreground",
+            )}
+          >
+            <PanelLeft className="h-5 w-5" aria-hidden />
+          </button>
           <img
             src={logo}
             alt="OG BOT, the assistant powering OFFLINE FORGE"
@@ -516,74 +551,85 @@ function Studio() {
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {/* Create: the AIO gateway, full-width on every size */}
-        {view === "create" && (
-          <div className="min-h-0 flex-1 overflow-hidden p-3">
-            <Create />
-          </div>
-        )}
-
-        {/* Build: chat + live preview. Pick Chat, Split or Preview; fits any screen. */}
-        {view === "build" && (
-          <SplitView
-            id="build"
-            left={
-              <Suspense fallback={<ScreenLoading />}>
-                <Chat />
-              </Suspense>
-            }
-            right={
-              <Suspense fallback={<ScreenLoading />}>
-                <Preview onPublish={() => setOverlay("forge")} />
-              </Suspense>
-            }
+      <div className="flex min-h-0 flex-1">
+        {chatsOpen && (
+          <ChatSidebar
+            dev={effectiveDev}
+            showing={overlay ?? view}
+            onClose={() => showChats(false)}
           />
         )}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Create: the AIO gateway, full-width on every size */}
+          {view === "create" && (
+            <div className="min-h-0 flex-1 overflow-hidden p-3">
+              <Create />
+            </div>
+          )}
 
-        {/* Dev Workbench: zero-compromise local coding (qwen2.5-coder:14b by default). */}
-        {view === "dev" && effectiveDev && (
-          <Suspense fallback={<ScreenLoading />}>
-            <DevWorkbench />
-          </Suspense>
-        )}
+          {/* Build: chat + live preview. Pick Chat, Split or Preview; fits any screen. */}
+          {view === "build" && (
+            <SplitView
+              id="build"
+              left={
+                <Suspense fallback={<ScreenLoading />}>
+                  <Chat />
+                </Suspense>
+              }
+              right={
+                <Suspense fallback={<ScreenLoading />}>
+                  <Preview onPublish={() => setOverlay("forge")} />
+                </Suspense>
+              }
+            />
+          )}
 
-        {/* Screen overlay: covers the work area; the main header stays so you can jump anywhere */}
-        {overlay && (
-          <div className="absolute inset-0 z-40 flex flex-col bg-background">
-            <header className="flex items-center justify-between border-b border-border px-4 py-3">
-              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
-                {back && (
-                  <>
-                    <button
-                      onClick={closeOverlay}
-                      className="shrink-0 font-display text-lg uppercase text-muted-foreground hover:text-foreground"
-                    >
-                      {OVERLAY_TITLE[back] ?? "Back"}
-                    </button>
-                    <span className="text-muted-foreground" aria-hidden>
-                      ›
-                    </span>
-                  </>
-                )}
-                <h2 className="truncate font-display text-lg uppercase">{overlayTitle}</h2>
-              </nav>
-              <button
-                onClick={closeOverlay}
-                aria-label={back ? `Back to ${OVERLAY_TITLE[back] ?? "previous"}` : "Close"}
-                title={back ? `Back to ${OVERLAY_TITLE[back] ?? "previous"} (Esc)` : "Close (Esc)"}
-                className="rounded p-1.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </header>
-            <div className="flex-1 overflow-y-auto p-4">
-              <div className="mx-auto w-full max-w-7xl">
-                <Suspense fallback={<ScreenLoading />}>{OverlayBody}</Suspense>
+          {/* Dev Workbench: zero-compromise local coding (qwen2.5-coder:14b by default). */}
+          {view === "dev" && effectiveDev && (
+            <Suspense fallback={<ScreenLoading />}>
+              <DevWorkbench />
+            </Suspense>
+          )}
+
+          {/* Screen overlay: covers the work area; the main header stays so you can jump anywhere */}
+          {overlay && (
+            <div className="absolute inset-0 z-40 flex flex-col bg-background">
+              <header className="flex items-center justify-between border-b border-border px-4 py-3">
+                <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+                  {back && (
+                    <>
+                      <button
+                        onClick={closeOverlay}
+                        className="shrink-0 font-display text-lg uppercase text-muted-foreground hover:text-foreground"
+                      >
+                        {OVERLAY_TITLE[back] ?? "Back"}
+                      </button>
+                      <span className="text-muted-foreground" aria-hidden>
+                        ›
+                      </span>
+                    </>
+                  )}
+                  <h2 className="truncate font-display text-lg uppercase">{overlayTitle}</h2>
+                </nav>
+                <button
+                  onClick={closeOverlay}
+                  aria-label={back ? `Back to ${OVERLAY_TITLE[back] ?? "previous"}` : "Close"}
+                  title={
+                    back ? `Back to ${OVERLAY_TITLE[back] ?? "previous"} (Esc)` : "Close (Esc)"
+                  }
+                  className="rounded p-1.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </header>
+              <div className="flex-1 overflow-y-auto p-4">
+                <div className="mx-auto w-full max-w-7xl">
+                  <Suspense fallback={<ScreenLoading />}>{OverlayBody}</Suspense>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Returning to dev while previewing the customer UI (dev only) */}

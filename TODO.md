@@ -208,5 +208,6 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 - [x] Job history on every device, jobs carry on when the studio is closed (kit 1.9.18).
 - [x] Pocket's C: clean-up: caches, crash files, recycle bin by itself; Windows.old with one click (kit 1.9.19).
 - [x] The RTX 5080 takes all signal analysts while it's free (kit 1.9.20 + OG BOT engine).
+- [x] Chat history for every tool, on every device, with photos (kit 1.9.22).
 - [ ] Check `diag.storage.cleared` once the owner has clicked the Windows.old file.
 - [ ] Print 3D: first real render on the docked RTX 5080 (needs the owner's laptop), then print a known object and measure it.

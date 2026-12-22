@@ -1531,6 +1531,121 @@ class RealUseTests(unittest.TestCase):
             self.assertTrue(ogds.real_use(port, "POST", target), target)
 
 
+class ChatShelfTests(unittest.TestCase):
+    """Chat history (kit 1.9.22): chats with their photos, on any device, and nobody's work written over."""
+
+    def setUp(self):
+        global tempfile
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location("og_jobs_chats", os.path.join(os.path.dirname(os.path.abspath(__file__)), "og_jobs.py"))
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.d = tempfile.mkdtemp()
+        self.s = self.mod.ChatShelf(self.d, free=lambda p: 10**12)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def put(self, data: bytes, sid="chat-0001", shelf=None):
+        import hashlib
+        import io
+        n = hashlib.sha256(data).hexdigest()
+        self.assertEqual((shelf or self.s).put(sid, n, io.BytesIO(data), len(data))[0], 200)
+        return n
+
+    def head(self, data, files=(), updated=10, **k):
+        return {"id": "chat-0001", "tool": "print3d", "title": "Dragon", "created": 1, "updated": updated, "data": data, "files": list(files), **k}
+
+    def test_a_chat_and_its_photos_come_back_after_a_restart(self):
+        a, b = self.put(b"{}"), self.put(b"photo")
+        self.assertEqual(self.s.save(self.head(a, [b]), 0), (200, {"ok": True}))
+        again = self.mod.ChatShelf(self.d)
+        self.assertEqual(again.view()["items"][0]["title"], "Dragon")
+        with open(again.file("chat-0001", b), "rb") as f:
+            self.assertEqual(f.read(), b"photo")
+
+    def test_asks_for_missing_files_and_clears_old_ones(self):
+        a, b = self.put(b"one"), "0" * 64
+        self.assertEqual(self.s.save(self.head(a, [b]), 0), (200, {"missing": [b]}))
+        self.assertEqual(self.s.view()["items"], [])               # half a chat is never listed
+        self.s.save(self.head(a), 0)
+        c = self.put(b"two")
+        self.assertEqual(self.s.save(self.head(c, updated=11), 10)[1], {"ok": True})
+        self.assertIsNone(self.s.file("chat-0001", a))
+
+    def test_never_writes_over_a_newer_version(self):
+        a = self.put(b"one")
+        self.s.save(self.head(a, updated=20), 0)
+        self.assertEqual(self.s.save(self.head(a, updated=15), 10)[0], 409)
+        self.assertEqual(self.s.save(self.head(a, updated=30), 10)[0], 409)  # made without having seen 20
+        self.assertEqual(self.s.save(self.head(a, updated=30), 20)[0], 200)
+
+    def test_deleted_stays_deleted(self):
+        a = self.put(b"one")
+        self.s.save(self.head(a), 0)
+        self.s.remove(["chat-0001", "../../x"])
+        self.assertEqual(self.s.save(self.head(a, updated=99), 99)[0], 410)
+        self.assertEqual(self.mod.ChatShelf(self.d).view(), {"items": [], "removed": ["chat-0001"]})
+        self.assertFalse(os.path.exists(os.path.join(self.d, "chats", "chat-0001")))
+
+    def test_refuses_what_it_should(self):
+        import io
+        self.assertEqual(self.s.put("chat-0001", "1" * 64, io.BytesIO(b"other"), 5)[0], 400)
+        self.assertEqual(self.s.put("chat-0001", "../../../x", io.BytesIO(b"x"), 1)[0], 400)
+        self.assertEqual(self.s.put("chat-0001", "1" * 64, io.BytesIO(b"x"), 10**9)[0], 400)
+        self.s.free = lambda p: 1000
+        self.assertEqual(self.s.put("chat-0001", "1" * 64, io.BytesIO(b"x"), 1)[0], 507)
+        for bad in (None, {}, self.head("nope"), {**self.head("1" * 64), "tool": "../x"}, {**self.head("1" * 64), "id": "a/b/c/d/e"}):
+            self.assertEqual(self.s.save(bad, 0)[0], 400)
+        self.assertEqual(self.mod.chat_head(self.head("1" * 64, thumb="javascript:1"))["thumb"], "")
+
+    def test_over_http_and_only_for_the_owner(self):
+        import hashlib
+        import threading
+        import urllib.error
+        import urllib.request
+        from unittest import mock
+        srv = ogds.ThreadingHTTPServer(("127.0.0.1", 0), ogds.make_handler({**ogds.DEFAULT_CONFIG}))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        def call(path, body=None, headers=None):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(base + path, data=body, headers=headers or {}), timeout=5) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read()
+        photo = os.urandom(3_000_000)  # over the 2 MB limit on ordinary requests
+        n, d = hashlib.sha256(photo).hexdigest(), hashlib.sha256(b"{}").hexdigest()
+        send = lambda b: call("/og/chats", ogds.json.dumps(b).encode())  # noqa: E731
+        away = {"CF-Connecting-IP": "1.2.3.4", "Cf-Ray": "x"}
+        with mock.patch.dict(ogds._shelf, {"it": self.s}), mock.patch.object(ogds, "forge_is_off", lambda: False):
+            try:
+                chat = {"chat": self.head(d, [n]), "was": 0}
+                self.assertEqual(ogds.json.loads(send(chat)[1]), {"missing": sorted([d, n])})
+                self.assertEqual(call(f"/og/chats/chat-0001/{n}", photo)[0], 200)
+                self.assertEqual(call(f"/og/chats/chat-0001/{d}", b"{}")[0], 200)
+                self.assertEqual(send(chat)[0], 200)
+                self.assertEqual(call(f"/og/chats/chat-0001/{n}")[1], photo)
+                self.assertEqual(ogds.json.loads(call("/og/chats")[1])["items"][0]["id"], "chat-0001")
+                self.assertEqual([call("/og/chats", None, away)[0], call(f"/og/chats/chat-0001/{n}", None, away)[0], call(f"/og/chats/chat-0001/{n}", b"x", away)[0]], [401] * 3)
+                self.assertEqual(call("/og/chats/chat-0001/..%2f..%2findex.json")[0], 404)
+                self.assertEqual(call("/og/chats/a/b/c")[0], 404)
+                self.assertEqual(send({"remove": ["chat-0001"]})[0], 200)
+                self.assertEqual(call(f"/og/chats/chat-0001/{n}")[0], 404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_a_damaged_list_is_kept_aside(self):
+        os.makedirs(os.path.join(self.d, "chats"))
+        with open(os.path.join(self.d, "chats", "index.json"), "w") as f:
+            f.write("{broken")
+        self.mod.ChatShelf(self.d).remove([])
+        self.assertTrue(any(".bad-" in n for n in os.listdir(os.path.join(self.d, "chats"))))
+
+
 class JobHistoryTests(unittest.TestCase):
     """Job history (kit 1.9.18): jobs reach their end with nobody watching, on any device."""
 

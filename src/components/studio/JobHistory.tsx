@@ -3,7 +3,8 @@ import { Box, Clapperboard, Code2, History, Image as ImageIcon, Loader2, Trash2,
 import { cn } from "@/lib/utils";
 import { MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
 import { creationUrl, type Creation } from "@/lib/gallery";
-import { jobPrintFile, jobProject, openedPrint, peerOf, refreshJobs, removeJobs, stopJob, useJobs, type Job, type JobKind, type JobState } from "@/lib/jobs";
+import { jobPrintFile, jobProject, peerOf, refreshJobs, removeJobs, stopJob, useJobs, type Job, type JobKind, type JobState } from "@/lib/jobs";
+import { newChat, openChat, useChats } from "@/lib/chats";
 import { openTool } from "@/lib/open-tool";
 import { workspace } from "@/lib/workspace";
 import { beastVerified } from "./BeastMode";
@@ -51,6 +52,8 @@ function save(blob: Blob, name: string) {
 
 function JobRow({ job: j }: { job: Job }) {
   const link = useDriveLink();
+  /** The chat it was made in: opens with its photos. */
+  const chat = useChats().find((c) => c.id === j.meta.chat);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const Icon = ICON[j.kind] ?? Zap;
@@ -128,16 +131,33 @@ function JobRow({ job: j }: { job: Job }) {
             {busy === "stop" ? "Stopping" : "Stop"}
           </Btn>
         )}
+        {chat && !j.print && j.state !== "running" && (j.kind === "print" || j.kind === "image") && (
+          <Btn
+            disabled={busy !== null}
+            onClick={() =>
+              act("open", async () => {
+                await openChat(chat.id);
+                openTool(chat.tool);
+              })
+            }
+          >
+            {busy === "open" ? "Opening" : "Open the chat"}
+          </Btn>
+        )}
         {j.print && here && (
           <>
             {link.base === peerOf(j)?.base && beastVerified(link) && (
               <Btn
-                onClick={() => {
-                  openedPrint.put(j.print, j.id);
-                  openTool("print3d");
-                }}
+                disabled={busy !== null}
+                onClick={() =>
+                  act("open", async () => {
+                    if (chat) await openChat(chat.id);
+                    else newChat("print3d", { want: { id: j.print, session: j.id } });
+                    openTool("print3d");
+                  })
+                }
               >
-                Open
+                {busy === "open" ? "Opening" : "Open"}
               </Btn>
             )}
             {(["model.3mf", "model.stl"] as const).map((f) => (

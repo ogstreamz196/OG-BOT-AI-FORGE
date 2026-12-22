@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { driveLink, prepareEngine, useDriveLink } from "@/lib/drive-link";
 import { leadJob } from "@/lib/jobs";
-import { usePersistentState } from "@/hooks/use-persistent-state";
+import { chatRef, defineTool, findChat, newChat, openChat, showChat, LiveChat, useChatState } from "@/lib/chats";
+import { ChatFrame } from "./ChatFrame";
 import {
   Send,
   Sparkles,
@@ -157,24 +158,90 @@ function EditCard({ msg, onUndo }: { msg: Msg; onUndo: () => void }) {
   );
 }
 
-export function Chat() {
+const talked = (msgs: unknown) => ((msgs ?? []) as Msg[]).find((x) => x.role === "you")?.text;
+const OLD_CHAT = "og-chat-v2:";
+defineTool("build", {
+  keys: ["msgs", "project"],
+  busy: (s) => s["busy"] === true,
+  async save(s) {
+    const first = talked(s["msgs"]);
+    const project = String(s["project"] ?? "");
+    const w = workspace.filesOf(project);
+    return first && w ? { title: first.replace(/^\/scaffold (\S+).*/, "New site: $1"), tag: project, data: { project, msgs: s["msgs"], files: w.files, at: w.at } } : null;
+  },
+  load: async (d) => d as Record<string, unknown>,
+  // One conversation per project was kept in this browser before there were chats.
+  legacy: () => {
+    const out: Record<string, unknown>[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith(OLD_CHAT)) continue;
+      try {
+        const msgs = JSON.parse(localStorage.getItem(k) ?? "[]") as Msg[];
+        if (talked(msgs)) out.push({ project: k.slice(OLD_CHAT.length), msgs });
+      } catch {
+        // unreadable: skip it
+      }
+    }
+    return out;
+  },
+});
+
+/** Show this project's latest chat, or a new one. */
+function chatFor(project: string) {
+  const c = findChat("build", project, (s) => s["project"]);
+  if (c instanceof LiveChat) showChat(c);
+  else if (c) void openChat(c).catch(() => newChat("build", { project }));
+  else newChat("build", { project });
+}
+
+export const Chat = () => (
+  <ChatFrame tool="build" bare>
+    {(chat) => <BuildChat chat={chat} />}
+  </ChatFrame>
+);
+
+function BuildChat({ chat }: { chat: LiveChat }) {
   const ws = useWorkspace();
   const driveBase = useDriveLink().base;
   // Opening the Build chat loads the chat model (and drops idle image models) before you type.
   useEffect(() => prepareEngine("chat"), [driveBase]);
   const m = useModels(); // re-render when the live model list / active model changes
   const activeTag = models.activeTag();
-  // One conversation per project, saved in this browser.
-  const [msgs, setMsgs] = usePersistentState<Msg[]>(`og-chat-v2:${ws.project}`, CHAT_GREETING);
+  const [msgs, setMsgs] = useChatState<Msg[]>(chat, "msgs", CHAT_GREETING);
   const [q, setQ] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [progress, setProgress] = useState<{ chars: number; tokPerSec: number | null } | null>(
+  const [busy, setBusy] = useChatState(chat, "busy", false);
+  const [checking, setChecking] = useChatState(chat, "checking", false);
+  const [progress, setProgress] = useChatState<{ chars: number; tokPerSec: number | null } | null>(
+    chat,
+    "progress",
     null,
   );
   const [image, setImage] = useState<{ name: string; b64: string; url: string } | null>(null);
   const [newProject, setNewProject] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const abortRef = chatRef<AbortController | null>(chat, "abort", null);
+  /** How often it was opened from the history. */
+  const [opens] = useChatState(chat, "opens", 0);
+  // A chat belongs to a project. Opened from the history, it brings its project along; picking another project
+  // shows that one's chat; a project made by this chat (/scaffold) becomes its own.
+  useEffect(() => {
+    const s = chat.state as { project?: string; files?: Files; at?: number };
+    const at = workspace.get().project;
+    if (opens !== (chat.mem["opens"] ?? 0) && s.project) {
+      chat.mem["opens"] = opens;
+      const files = s.files ?? workspace.filesOf(s.project)?.files;
+      if (files) return workspace.bring(s.project, files, s.at ?? 0);
+    }
+    if (!s.project || chat.busy) chat.set("project", at);
+    else if (s.project !== at) chatFor(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat, ws.project, opens]);
+  // The site is part of the chat, so changes to it are saved too.
+  const rev = useRef(ws.rev);
+  useEffect(() => {
+    if (rev.current !== ws.rev && chat.state["project"] === ws.project) chat.touch();
+    rev.current = ws.rev;
+  }, [chat, ws.rev, ws.project]);
   const fileRef = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -312,7 +379,7 @@ export function Chat() {
     abortRef.current = ctl;
     const l = driveLink.get();
     const job = (l.mode === "local" || l.mode === "remote") && l.base
-      ? leadJob(l.base, { kind: "build", title: text, meta: { project: workspace.get().project } }, () => ctl.abort())
+      ? leadJob(l.base, { kind: "build", title: text, meta: { project: workspace.get().project, chat: chat.id } }, () => ctl.abort())
       : null;
     let reply = "";
     const closeJob = (state: "done" | "failed" | "stopped", error = "") => {
@@ -574,7 +641,7 @@ export function Chat() {
           </label>
           {!fresh && (
             <button
-              onClick={() => setMsgs(CHAT_GREETING)}
+              onClick={() => newChat("build", { project: ws.project })}
               title="New chat (the project keeps its files)"
               aria-label="New chat"
               className="rounded-full p-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground"

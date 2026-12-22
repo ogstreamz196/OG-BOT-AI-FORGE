@@ -4,9 +4,11 @@ OG BOT job history (kit 1.9.18): every render, 3D model and build, seen from any
 The drive server loads this file. Each computer keeps its own book (logs/jobs.json), follows its renders to the
 end by itself, and sends a copy to the other computer over the home Wi-Fi.
 """
+import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 
@@ -121,6 +123,8 @@ class JobBook:
                 j["total"] = max(j["total"], min(500, int(tag.get("total") or 1)))
             except (TypeError, ValueError):
                 pass
+            if JOB_SID.fullmatch(str(tag.get("chat") or "")):
+                j["meta"]["chat"] = tag["chat"]
             j["touched"] = self._ms()
             self._to(j, "running")
             self.save()
@@ -142,7 +146,7 @@ class JobBook:
             before = (j["state"], j["print"], j["error"])
             j["led"], j["touched"] = True, self._ms()
             if isinstance(b.get("meta"), dict):
-                j["meta"] = {k: v for k, v in b["meta"].items() if k in ("height_mm", "printer", "reply", "project")
+                j["meta"] = {k: v for k, v in b["meta"].items() if k in ("height_mm", "printer", "reply", "project", "chat")
                              and isinstance(v, (str, int, float)) and len(str(v)) <= 2000
                              or k == "thumb" and isinstance(v, str) and len(v) <= 6000 and v.startswith("data:image/jpeg;base64,")}
             if PRINT_ID.fullmatch(str(b.get("print") or "")):
@@ -356,3 +360,135 @@ class JobBook:
                      | {"finished": sum(r["state"] == "done" for r in (j.get("runs") or {}).values())} for j in self.jobs.values()]
             return {"machine": self.me(), "now": self._ms(), "removed": self.removed[-300:],
                     "items": sorted(items, key=lambda j: j["created"], reverse=True)[:VIEW_MAX]}
+
+
+CHATS_MAX = 1000
+CHAT_FILE_MAX = 64_000_000
+CHAT_ROOM = 3_000_000_000   # never fill the computer's disk with chats
+SHA = re.compile(r"[0-9a-f]{64}")
+
+
+def chat_head(h) -> dict | None:
+    """A chat's entry as the studio sent it, cleaned; None when it isn't one. Pure + tested."""
+    if not isinstance(h, dict) or not JOB_SID.fullmatch(str(h.get("id") or "")) or not re.fullmatch(r"[a-z0-9]{2,20}", str(h.get("tool") or "")):
+        return None
+    files = h.get("files") if isinstance(h.get("files"), list) else []
+    if not all(isinstance(f, str) and SHA.fullmatch(f) for f in [h.get("data"), *files]) or len(files) > 400:
+        return None
+    try:
+        created, updated = int(h["created"]), int(h["updated"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    thumb = h.get("thumb")
+    ok = isinstance(thumb, str) and len(thumb) <= 8000 and thumb.startswith("data:image/jpeg;base64,")
+    return {"id": h["id"], "tool": h["tool"], "title": str(h.get("title") or "")[:200], "tag": str(h.get("tag") or "")[:80],
+            "named": h.get("named") is True, "thumb": thumb if ok else "", "created": created, "updated": updated,
+            "data": h["data"], "files": sorted(set(files))}
+
+
+class ChatShelf:
+    """Kit 1.9.22 chat history: the studio's chats with every tool, photos included, kept on this computer so any signed-in
+    device can carry on. A chat is one entry in index.json plus files named after their own SHA-256."""
+
+    def __init__(self, folder: str, clock=time.time, free=lambda p: shutil.disk_usage(p).free):
+        self.dir, self.clock, self.free = os.path.join(folder, "chats"), clock, free
+        self.lock = threading.RLock()
+        self.index = os.path.join(self.dir, "index.json")
+        self.chats: dict[str, dict] = {}
+        self.removed: list[str] = []
+        try:
+            with open(self.index, encoding="utf-8") as f:
+                d = json.load(f)
+            self.chats, self.removed = {c["id"]: c for c in d["chats"]}, list(d.get("removed") or [])
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError):
+            try:  # damaged: keep it for a look, never write over it
+                os.replace(self.index, self.index + f".bad-{int(clock())}")
+            except OSError:
+                pass
+
+    def _write(self) -> None:
+        os.makedirs(self.dir, exist_ok=True)
+        with open(self.index + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"chats": list(self.chats.values()), "removed": self.removed[-2000:]}, f)
+        os.replace(self.index + ".tmp", self.index)
+
+    def view(self) -> dict:
+        with self.lock:
+            items = sorted(self.chats.values(), key=lambda c: c["updated"], reverse=True)
+            return {"items": [c if i < 150 else {**c, "thumb": ""} for i, c in enumerate(items)], "removed": self.removed[-2000:]}
+
+    def path(self, sid: str, name: str) -> str | None:
+        return os.path.join(self.dir, sid, name) if JOB_SID.fullmatch(sid) and SHA.fullmatch(name) else None
+
+    def file(self, sid: str, name: str) -> str | None:
+        p = self.path(sid, name)
+        return p if p and os.path.isfile(p) else None
+
+    def put(self, sid: str, name: str, stream, length: int) -> tuple[int, dict]:
+        """One file of a chat. Kept only when its contents match its name."""
+        p = self.path(sid, name)
+        if not p or not 0 <= length <= CHAT_FILE_MAX:
+            return 400, {"error": "that file can't be kept"}
+        os.makedirs(self.dir, exist_ok=True)
+        if self.free(self.dir) < CHAT_ROOM + length:
+            return 507, {"error": "this computer's disk is almost full"}
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp, sha, left = f"{p}.{threading.get_ident()}.part", hashlib.sha256(), length
+        try:
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    b = stream.read(min(left, 1 << 16))
+                    if not b:
+                        break
+                    sha.update(b)
+                    f.write(b)
+                    left -= len(b)
+            if left or sha.hexdigest() != name:
+                return 400, {"error": "the file didn't arrive whole"}
+            os.replace(tmp, p)
+            return 200, {"ok": True}
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    def save(self, h, was) -> tuple[int, dict]:
+        """Keep a chat. `was`: the newest version the sender had seen; a newer one here is never written over."""
+        c = chat_head(h)
+        if not c:
+            return 400, {"error": "that isn't a chat"}
+        with self.lock:
+            if c["id"] in self.removed:
+                return 410, {"error": "deleted"}
+            old = self.chats.get(c["id"])
+            if old and old["updated"] == c["updated"]:
+                return 200, {"ok": True}
+            if old and (old["updated"] > c["updated"] or old["updated"] > (was if isinstance(was, int) else 0)):
+                return 409, {"error": "changed on another device", "updated": old["updated"]}
+            if not old and len(self.chats) >= CHATS_MAX:
+                return 507, {"error": f"{CHATS_MAX} chats are kept already: delete some first"}
+            want = {c["data"], *c["files"]}
+            missing = sorted(n for n in want if not self.file(c["id"], n))
+            if missing:
+                return 200, {"missing": missing}
+            self.chats[c["id"]] = c
+            self._write()
+            for n in os.listdir(os.path.join(self.dir, c["id"])):
+                if n not in want and not n.endswith(".part"):
+                    try:
+                        os.remove(os.path.join(self.dir, c["id"], n))
+                    except OSError:
+                        pass  # being read right now: next save
+            return 200, {"ok": True}
+
+    def remove(self, ids) -> None:
+        with self.lock:
+            for sid in [str(i) for i in ids or []][:500]:
+                if not JOB_SID.fullmatch(sid):
+                    continue
+                self.chats.pop(sid, None)
+                if sid not in self.removed:
+                    self.removed.append(sid)
+                shutil.rmtree(os.path.join(self.dir, sid), ignore_errors=True)
+            self._write()
