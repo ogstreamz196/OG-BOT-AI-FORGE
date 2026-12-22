@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.16"
+VERSION = "1.9.17"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2482,8 +2482,8 @@ $d = '@DIR@'
 $in = { param($p) $p -and $p.Trim('"').StartsWith($d + '\', [StringComparison]::OrdinalIgnoreCase) }
 Get-CimInstance Win32_Process | Where-Object { & $in $_.ExecutablePath } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep 3
-Remove-Item -LiteralPath $d -Recurse -Force
-if (Test-Path -LiteralPath $d) { exit 1 }
+Remove-Item -LiteralPath $d -Recurse -Force -ErrorVariable bad
+if (Test-Path -LiteralPath $d) { if ($bad) { $bad[0].CategoryInfo.Reason; $bad[0].CategoryInfo.TargetName | Split-Path -Leaf }; exit 1 }
 foreach ($l in @('Ollama.lnk', 'Startup\Ollama.lnk')) { Remove-Item -LiteralPath (Join-Path $env:APPDATA ('Microsoft\Windows\Start Menu\Programs\' + $l)) -Force }
 Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { & $in $_.GetValue('UninstallString') } | Remove-Item -Recurse -Force
 $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
@@ -2494,6 +2494,20 @@ if ($old) {
 }
 exit 0
 """
+
+
+def app_note(text: str) -> None:
+    """Why the Ollama app is still there: goes out with the next heartbeat."""
+    state["ollama_app_note"] = text
+    state["storage"] = {**(state.get("storage") or {}), "ollama_app_note": text}
+
+
+def remove_ollama_app_loop() -> None:
+    """First 4 minutes after the start, then once an hour until it's gone."""
+    remove_ollama_app()
+    for _ in range(24):
+        if remove_ollama_app(3600):
+            return
 
 
 def remove_ollama_app(delay_s: float = 240) -> bool:
@@ -2508,18 +2522,20 @@ def remove_ollama_app(delay_s: float = 240) -> bool:
             own = os.path.join(ROOT, "ollama", "bin", "ollama.exe")
             flags = 0x08000000 if IS_WIN else 0
             if not os.path.exists(own) or subprocess.run([own, "--version"], capture_output=True, timeout=60, creationflags=flags).returncode:
-                state["ollama_app_note"] = "stays: the Forge's own Ollama doesn't start"
+                app_note("stays: the Forge's own Ollama doesn't start")
                 log("The Ollama app on C: stays: the Forge's own Ollama doesn't start")
                 return False
             while time.time() - last_use["ollama"] < 120:  # let a chat finish
+                app_note("waiting for the AI to be free for 2 minutes")
                 time.sleep(10)
+            app_note("being removed")
             size = folder_size(app)
             r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                                 REMOVE_OLLAMA_PS.replace("@DIR@", app.replace("'", "''"))],
                                capture_output=True, timeout=300, creationflags=flags)
             if r.returncode or os.path.isdir(app):
                 why = " ".join(((r.stderr or b"") + (r.stdout or b"")).decode("utf-8", "replace").split())[-160:]
-                state["ollama_app_note"] = f"still in use (code {r.returncode}) {why}".strip()
+                app_note(f"still in use (code {r.returncode}) {why}".strip())
                 log("Part of the Ollama app on C: is still in use; trying again at the next start. " + why)
                 return False
             log(f"Removed the separate Ollama app from C: ({size / 1e9:.1f} GB freed)")
@@ -2528,10 +2544,12 @@ def remove_ollama_app(delay_s: float = 240) -> bool:
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         with open(marker, "w", encoding="utf-8") as f:
             f.write(str(int(time.time())))
+        state["ollama_app_note"] = ""
         state["storage"] = storage_report()
         return True
     except Exception as e:  # noqa: BLE001
-        log(f"Removing the Ollama app: {e}; trying again at the next start")
+        app_note(f"didn't work: {type(e).__name__}")
+        log(f"Removing the Ollama app: {e}; trying again in an hour")
         return False
 
 
@@ -3935,7 +3953,7 @@ def main() -> None:
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     threading.Thread(target=intel_cleanup, daemon=True).start()
-    threading.Thread(target=remove_ollama_app, daemon=True).start()
+    threading.Thread(target=remove_ollama_app_loop, daemon=True).start()
     threading.Thread(target=storage_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=disk_map_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()

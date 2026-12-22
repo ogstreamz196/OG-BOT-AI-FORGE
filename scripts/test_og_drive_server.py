@@ -795,8 +795,10 @@ class RelocateTests(unittest.TestCase):
             who[0] = "pocket"
             self.assertFalse(ogds.remove_ollama_app(0))  # the Forge has no Ollama of its own here
             self.assertTrue(os.path.isdir(app)); self.assertEqual(ran, [])
+            self.assertIn("own Ollama", ogds.state["storage"]["ollama_app_note"])  # the reason goes out with the next heartbeat
             self.put(self.new, "ollama/bin/ollama.exe", "x")
             self.assertTrue(ogds.remove_ollama_app(0))
+            self.assertNotIn("ollama_app_note", ogds.state["storage"])
             self.assertFalse(ogds.remove_ollama_app(0))  # once: one installed later stays
         self.assertEqual([c[0] for c in ran][1:], ["powershell"])
         self.assertIn(app, ran[1][-1]); self.assertEqual(len(started), 1)
