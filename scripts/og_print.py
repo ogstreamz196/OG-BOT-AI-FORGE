@@ -5,7 +5,7 @@ or refuses with the reason. Nothing unprintable is ever handed out.
 
   python og_print.py --setup                       installs what it needs (trimesh, manifold3d, pymeshfix,
                                                    fast_simplification, networkx) into the Python running it
-  python og_print.py --src MODEL --out DIR --height-mm 100 --printer fdm [--up y|z] [--max-faces 600000]
+  python og_print.py --src MODEL --out DIR --height-mm 100 --printer h3c [--up y|z] [--max-faces 900000]
 
 The drive server runs it with ComfyUI's own Python (beast mode). It writes DIR/report.json and, only when
 every check passes, DIR/model.stl and DIR/model.3mf (millimetres, standing on the bed).
@@ -17,6 +17,7 @@ flat base -> wall thickness -> overhangs -> write STL + 3MF -> read the STL back
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -28,10 +29,12 @@ import threading
 import time
 import urllib.request
 import zipfile
+import zlib
 from urllib.parse import urlsplit
 
-NEEDS = ["trimesh", "networkx", "manifold3d", "pymeshfix", "fast_simplification"]
-MIN_WALL_MM = {"fdm": 1.0, "sla": 0.8, "full_color": 2.0}
+NEEDS = ["trimesh", "networkx", "manifold3d", "pymeshfix", "fast_simplification", "scipy"]
+MIN_WALL_MM = {"h3c": 1.0, "h3c_fine": 0.6, "fdm": 1.0, "sla": 0.8, "full_color": 2.0}
+BED_MM = {"h3c": (330, 320, 325), "h3c_fine": (330, 320, 325)}   # Bambu Lab H3C (0.4 / 0.2 mm nozzle): Bambu Studio's own profile
 THIN_LIMIT = 0.05          # more than 5% of the surface thinner than the printer's minimum wall = blocked
 JUNK_SHARE = 0.005         # loose pieces under 0.5% of the faces are dust from the AI: removed
 BASE_MIN_SHARE = 0.02      # a base touching the bed with under 2% of the footprint gets a flat cut
@@ -62,6 +65,17 @@ MODELS = [  # (folder in ComfyUI/models, file, url, bytes, sha256)
      HF + "BiRefNet/resolve/884af709e9b795d89dafbf97f29c8d6a2386f5c6/background_removal/birefnet.safetensors",
      444473596, "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"),
 ]
+# "Describe a change" to the photos before they become 3D (kit 1.9.15; the owner, 2026-12-22: "add a prompt along with the
+# images"): FLUX.2 Klein 4B (Apache 2.0). Its text model is the one Z-Image already uses, so that file is normally there.
+_KLEIN = HF + "Flux-2-Klein-4B/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/"
+EDIT_MODELS = [
+    ("vae", "flux2-vae.safetensors", _KLEIN + "vae/flux2-vae.safetensors", 336211292,
+     "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"),
+    ("text_encoders", "qwen_3_4b.safetensors", _KLEIN + "text_encoders/qwen_3_4b.safetensors", 8044982048,
+     "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"),
+    ("diffusion_models", "flux-2-klein-4b.safetensors", _KLEIN + "diffusion_models/flux-2-klein-4b.safetensors", 7751105712,
+     "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343"),
+]
 
 
 def setup() -> int:
@@ -80,15 +94,25 @@ def stand_up(v, up: str):
     return v
 
 
-def write_3mf(path: str, v, f) -> None:
-    """A plain 3MF (one object, millimetres) with only the standard library. Every slicer opens it."""
+def write_3mf(path: str, v, f, palette=None, colour=None) -> None:
+    """A plain 3MF (one object, millimetres) with only the standard library. Every slicer opens it. With a palette
+    (["#rrggbb"]) and a palette number per face it carries colours the standard way (m:colorgroup): Bambu Studio reads
+    those exactly and asks which filament is which. Don't name Bambu Studio as the application: it then skips them."""
+    group = attrs = ns = ""
+    paint = [""] * len(f)
+    if palette:
+        ns = ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+        group = '<m:colorgroup id="2">' + "".join(f'<m:color color="{c.upper()}FF"/>' for c in palette) + "</m:colorgroup>"
+        attrs = ' pid="2" pindex="0"'
+        paint = [f' pid="2" p1="{int(c)}"' for c in colour]
     verts = "".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in v)
-    tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in f)
+    tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"{p}/>' for (a, b, c), p in zip(f, paint))
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
              '<model unit="millimeter" xml:lang="en-US" '
-             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"'
+             f'{ns}>'
              '<metadata name="Application">OG BOT Forge</metadata>'
-             f'<resources><object id="1" type="model"><mesh><vertices>{verts}</vertices>'
+             f'<resources>{group}<object id="1" type="model"{attrs}><mesh><vertices>{verts}</vertices>'
              f'<triangles>{tris}</triangles></mesh></object></resources>'
              '<build><item objectid="1"/></build></model>')
     types = ('<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -106,14 +130,48 @@ def write_3mf(path: str, v, f) -> None:
         z.writestr("3D/3dmodel.model", model)
 
 
-def write_preview(path: str, mesh, faces: int = 60_000) -> None:
-    """A light copy for the spinning view in the studio (loads quickly on a phone). Never printed."""
+def relax(v, f, times: int = 2):
+    """Two light Taubin passes after slimming, which leaves facets rougher than the shape it came from (measured 2026-12-22:
+    0.094 mm against 0.081; this gives 0.081 back). Only touches detail finer than a nozzle line; the size stays."""
+    import numpy as np
+    import scipy.sparse as sp
+    v, f = np.asarray(v, dtype=np.float64), np.asarray(f)
+    e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    w = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(v),) * 2).tocsr()
+    w = ((w + w.T) > 0).astype(np.float64)
+    w = sp.diags(1 / np.maximum(np.asarray(w.sum(axis=1)).ravel(), 1)) @ w
+    for _ in range(times):
+        v = v + 0.5 * (w @ v - v)
+        v = v - 0.53 * (w @ v - v)
+    return v
+
+
+def refine(solid, area: float, edge: float, most: int):
+    """Split long triangles (still a closed solid), so colours and textures have something to follow on flat sides.
+    Gives up detail before it goes over `most` faces."""
+    if solid.num_tri() >= most:
+        return solid
+    edge = max(edge, (area * 2.31 / most) ** 0.5)
+    for _ in range(8):
+        m = solid.refine_to_length(edge)
+        if m.num_tri() <= most:
+            return m
+        edge *= 1.35
+    return solid
+
+
+def write_preview(path: str, mesh, faces: int = 90_000) -> None:
+    """A light copy for the studio's view: spun, and painted on (colours come back per face of this file, in its order)."""
     import numpy as np
     import trimesh
     if len(mesh.faces) > faces:
         import fast_simplification
         v, f = fast_simplification.simplify(mesh.vertices.astype(np.float32), mesh.faces.astype(np.int64),
                                             target_reduction=1 - faces / len(mesh.faces))
+        mesh = trimesh.Trimesh(relax(v, f), f, process=False)
+    solid = to_manifold(mesh.vertices, mesh.faces)
+    if solid is not None:
+        v, f = from_manifold(refine(solid, float(mesh.area), 0.7, 130_000))
         mesh = trimesh.Trimesh(v, f, process=False)
     mesh.export(path)
 
@@ -182,7 +240,19 @@ def wall_thickness(mesh, solid, samples: int = 3000):
     return np.asarray(out)
 
 
-def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", max_faces: int = 600_000) -> dict:
+def too_big(size, printer: str):
+    """None when it fits the printer, else (the share that would fit, why). A quarter turn on the bed is allowed. Pure."""
+    bed = BED_MM.get(printer)
+    if not bed:
+        return None
+    x, y, z = (float(n) for n in size)
+    fit = min(bed[2] / z, max(min(bed[0] / x, bed[1] / y), min(bed[0] / y, bed[1] / x)))
+    if fit >= 1:
+        return None
+    return fit, f"{x:.0f} × {y:.0f} × {z:.0f} mm is bigger than the printer ({bed[0]} × {bed[1]} × {bed[2]} mm). Make it smaller."
+
+
+def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", max_faces: int = 900_000) -> dict:
     import numpy as np
     import trimesh
     t0 = time.time()
@@ -226,7 +296,7 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
         reduce = 1 - max_faces / len(mesh.faces)
         vs, fs = fast_simplification.simplify(mesh.vertices.astype(np.float32), mesh.faces.astype(np.int64),
                                               target_reduction=reduce)
-        slim = trimesh.Trimesh(vs, fs, process=True)
+        slim = trimesh.Trimesh(relax(vs, fs), fs, process=True)
         if to_manifold(slim.vertices, slim.faces) is not None or to_manifold(mesh.vertices, mesh.faces) is None:
             mesh = slim
             rep["notes"].append(f"Slimmed from {rep['faces_in']:,} to {len(mesh.faces):,} faces (no visible change).")
@@ -292,6 +362,11 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
     if not mesh.is_watertight or not mesh.is_winding_consistent:
         return block("The final shape didn't pass the closed-solid check.")
 
+    big = too_big(mesh.extents, printer)
+    if big:
+        rep["max_height_mm"] = int(height_mm * big[0])
+        return block(big[1])
+
     # Wall thickness.
     t = wall_thickness(mesh, solid)
     if len(t):
@@ -332,6 +407,221 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
     rep["faces_out"] = int(len(mesh.faces))
     write_preview(os.path.join(out, "preview.stl"), mesh)
     rep.update(ok=True, status="ready", files=["model.stl", "model.3mf"], seconds=round(time.time() - t0, 1))
+    return rep
+
+
+# ── Colour, texture and base (kit 1.9.15; the owner, 2026-12-22: "Allow me to add colour texture and base") ──
+# The studio shows it live and sends: a palette, a palette number for every face of preview.stl, the base's outline and
+# the name's letters (polygons in mm). This always starts again from the job's checked model.stl, so restyling never adds up.
+FINISHES = ("ribs", "ripple", "dimples", "diamond", "rough")
+HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+SINK = 0.4                 # how deep the model sits in its base, and the name in the base's top, so they print as one
+
+
+def finish_height(kind: str, p, size: float):
+    """The pattern's height (0..1) at points p (mm). The studio's preview (FINISH_GLSL) uses the same formulas."""
+    import numpy as np
+    k = 2 * np.pi / size
+    x, y, z = p[:, 0] * k, p[:, 1] * k, p[:, 2] * k
+    if kind == "ribs":
+        return 0.5 + 0.5 * np.sin(z)
+    if kind == "ripple":
+        return np.clip(0.5 + (np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)) / 3, 0, 1)
+    if kind == "dimples":
+        return 1 - np.clip((np.cos(x) + np.cos(y) + np.cos(z)) / 1.8, 0, 1)
+    if kind == "diamond":
+        return np.abs(np.sin((x + y + z) / 2) * np.sin((x + y - z) / 2))
+    a = np.sin(1.7 * x + 1.3 * np.sin(1.1 * y + z)) + np.sin(1.9 * y + 1.7 * np.sin(1.3 * z + x)) \
+        + np.sin(2.3 * z + 1.1 * np.sin(1.7 * x + y))
+    return np.clip(0.5 + a / 6, 0, 1)
+
+
+def read_style(b: dict) -> dict | str:
+    """Check what the studio sent; the cleaned style, or what's wrong with it. Pure (standard library only)."""
+    def num(v, lo: float, hi: float) -> float:
+        n = float(v)
+        if not lo <= n <= hi:
+            raise ValueError
+        return n
+
+    def ring(v, most: int) -> list:
+        if not isinstance(v, list) or not 3 <= len(v) <= most:
+            raise ValueError
+        return [[num(p[0], -1000, 1000), num(p[1], -1000, 1000)] for p in v]
+    try:
+        pal = b["palette"]
+        if not isinstance(pal, list) or not 1 <= len(pal) <= 16 or not all(isinstance(c, str) and HEX.match(c) for c in pal):
+            return "Pick 1 to 16 colours."
+        last = len(pal) - 1
+        out: dict = {"palette": pal, "paint": None, "base": None, "text": None, "finish": None}
+        if b.get("paint"):
+            z = zlib.decompressobj()
+            raw = z.decompress(base64.b64decode(str(b["paint"]), validate=True), 2_000_000)
+            if z.unconsumed_tail or not raw or max(raw) > last:
+                raise ValueError
+            out["paint"] = raw
+        if b.get("base"):
+            d = b["base"]
+            foot, top = ring(d["outline"], 256), ring(d["top"], 256)
+            out["base"] = {"outline": foot, "top": top, "thickness": num(d["thickness"], 1, 30),
+                           "bevel": num(d.get("bevel", 0), 0, 5), "colour": int(num(d["colour"], 0, last))}
+            if out["base"]["bevel"] > out["base"]["thickness"] - 0.5:
+                raise ValueError
+        if b.get("text"):
+            d = b["text"]
+            if not out["base"] or not isinstance(d["polys"], list) or not 1 <= len(d["polys"]) <= 200:
+                raise ValueError
+            out["text"] = {"polys": [ring(p, 400) for p in d["polys"]], "rise": num(d["rise"], 0.4, 3),
+                           "colour": int(num(d["colour"], 0, last))}
+        if b.get("finish"):
+            d = b["finish"]
+            if d["kind"] not in FINISHES:
+                raise ValueError
+            out["finish"] = {"kind": d["kind"], "depth": num(d["depth"], 0.1, 1.5), "size": num(d["size"], 2, 40),
+                             "colour": int(num(d.get("colour", -1), -1, last))}
+        return out
+    except (KeyError, TypeError, ValueError, IndexError, zlib.error):
+        return "Those colour, texture or base settings can't be used."
+
+
+def nearest_colour(src, colours, pts, normals):
+    """The colour of the closest painted face that looks the same way (so a thin wall's far side never bleeds through)."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    dist, idx = cKDTree(src.triangles_center).query(pts, k=min(8, len(src.faces)))
+    if idx.ndim == 1:
+        dist, idx = dist[:, None], idx[:, None]
+    same = np.einsum("ijk,ik->ij", src.face_normals[idx], normals) > 0.2
+    best = np.where(same, dist, dist + 1e6).argmin(axis=1)
+    return colours[idx[np.arange(len(idx)), best]]
+
+
+def load_exact(path: str):
+    """An STL with points joined only where they're exactly equal; the faces keep their order."""
+    import numpy as np
+    import trimesh
+    raw = trimesh.load(path, force="mesh", process=False)
+    pts, inv = np.unique(raw.triangles.reshape(-1, 3).astype(np.float32), axis=0, return_inverse=True)
+    return trimesh.Trimesh(pts.astype(np.float64), inv.reshape(-1, 3), process=False)
+
+
+def apply_style(src_dir: str, style: dict, out: str, printer: str) -> dict:
+    """The job's checked model + texture + base + name -> one closed solid, coloured, checked again like the first time."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+    t0 = time.time()
+    rep: dict = {"ok": False, "status": "blocked", "styled": True, "reasons": [], "notes": [], "printer": printer}
+
+    def block(msg: str) -> dict:
+        rep["reasons"].append(msg)
+        return rep
+
+    s = read_style(style)
+    if isinstance(s, str):
+        return block(s)
+    mesh = load_exact(os.path.join(src_dir, "model.stl"))
+    solid = to_manifold(mesh.vertices, mesh.faces)
+    if solid is None:
+        return block("The checked model couldn't be opened again. Make it once more.")
+    painted, colours = None, None
+    if s["paint"]:
+        painted = load_exact(os.path.join(src_dir, "preview.stl"))
+        colours = np.frombuffer(s["paint"], dtype=np.uint8).astype(np.int64)
+        if len(colours) != len(painted.faces):
+            return block("The colours don't belong to this model. Open it again and repeat them.")
+
+    fin = s["finish"]
+    if painted is not None or fin:
+        solid = refine(solid, float(mesh.area), min(0.7, fin["size"] / 8) if fin else 0.7, 1_600_000)
+    if fin:
+        v, f = from_manifold(solid)
+        m = trimesh.Trimesh(v, f, process=False)
+        lift = finish_height(fin["kind"], v, fin["size"]) * fin["depth"] * np.clip(v[:, 2] / 1.5, 0, 1)
+        if fin["colour"] >= 0:
+            at = nearest_colour(painted, colours, v, m.vertex_normals) if painted is not None else np.zeros(len(v))
+            lift = np.where(at == fin["colour"], lift, 0)
+        bumpy = to_manifold(v + m.vertex_normals * lift[:, None], f)
+        if bumpy is None:
+            return block("That texture doesn't work on this shape. Try a shallower one.")
+        solid = bumpy
+
+    solid = solid.as_original()
+    part = {solid.original_id(): -1}
+    pieces, up = [solid], 0.0
+    if s["base"]:
+        b = s["base"]
+        t = b["thickness"]
+        pts = [(x, y, 0) for x, y in b["outline"]] + [(x, y, t - b["bevel"]) for x, y in b["outline"]] + [(x, y, t) for x, y in b["top"]]
+        slab = manifold3d.Manifold.hull_points(np.asarray(pts, dtype=np.float64)).as_original()
+        up = t - SINK
+        solid = solid.translate((0, 0, up))
+        if (solid ^ slab).volume() < 0.5:
+            return block("The model doesn't touch the base. Make the base bigger.")
+        part[slab.original_id()] = b["colour"]
+        pieces = [solid, slab]
+        if s["text"]:
+            d = s["text"]
+            letters = manifold3d.CrossSection()
+            for p in d["polys"]:                               # inside another outline = a hole (o, a, B)
+                q = np.asarray(p, dtype=np.float64)
+                turn = float(np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]))
+                one = manifold3d.CrossSection([q if turn > 0 else q[::-1]])
+                letters = (letters - one) + (one - letters)
+            name = manifold3d.Manifold.extrude(letters, SINK + d["rise"]).translate((0, 0, t - SINK)).as_original()
+            if name.is_empty():
+                return block("That name can't be made into letters.")
+            if (name - slab.translate((0, 0, d["rise"] + SINK)) - slab).volume() > 0.02 * name.volume():
+                return block("The name hangs over the edge of the base. Make the base bigger.")
+            part[name.original_id()] = d["colour"]
+            pieces.append(name)
+    whole = manifold3d.Manifold.batch_boolean(pieces, manifold3d.OpType.Add) if len(pieces) > 1 else solid
+    raw = whole.to_mesh()
+    v, f = from_manifold(whole)
+    mesh = trimesh.Trimesh(v, f, process=False)
+    face = np.full(len(f), -1, dtype=np.int64)               # which piece each face came from
+    runs, ids = np.asarray(raw.run_index) // 3, np.asarray(raw.run_original_id)
+    for a, b_, i in zip(runs[:-1], runs[1:], ids):
+        face[a:b_] = part.get(int(i), -1)
+    own = face < 0
+    if painted is not None:
+        face[own] = nearest_colour(painted, colours, mesh.triangles_center[own] - (0, 0, up), mesh.face_normals[own])
+    else:
+        face[own] = 0
+
+    big = too_big(mesh.extents, printer)
+    if big:
+        return block(big[1])
+    os.makedirs(out, exist_ok=True)
+    stl = os.path.join(out, "model.stl")
+    for attempt in range(2):
+        mesh.export(stl)
+        if slicer_ok(stl):
+            break
+        if attempt == 0:
+            fv, ff = meshfix(mesh.vertices, mesh.faces)
+            fixed = trimesh.Trimesh(fv, ff, process=True)
+            face = nearest_colour(mesh, face, fixed.triangles_center, fixed.face_normals)
+            mesh = fixed
+    else:
+        os.remove(stl)
+        return block("With these settings the file didn't pass the final check. Try a shallower texture or a different base.")
+
+    # Only the colours really used go in the file, the biggest first (it becomes the object's own filament).
+    area = np.zeros(len(s["palette"]))
+    np.add.at(area, face, mesh.area_faces)
+    names: list[str] = []
+    to = np.zeros(len(area), dtype=np.int64)
+    for i in np.argsort(-area, kind="stable"):
+        if area[i] > 0:
+            c = s["palette"][i].lower()
+            if c not in names:
+                names.append(c)
+            to[i] = names.index(c)
+    write_3mf(os.path.join(out, "model.3mf"), mesh.vertices, mesh.faces, names, to[face])
+    rep.update(ok=True, status="ready", colours=names, size_mm=[round(float(x), 1) for x in mesh.extents],
+               volume_cm3=round(float(mesh.volume) / 1000, 2), faces_out=int(len(mesh.faces)),
+               files=["model.stl", "model.3mf"], seconds=round(time.time() - t0, 1))
     return rep
 
 
@@ -410,7 +700,7 @@ class PrintDesk:
     # one-time setup
     def missing(self) -> list[tuple]:
         out = []
-        for m in MODELS:
+        for m in MODELS + EDIT_MODELS:
             p = os.path.join(self.comfy, "models", m[0], m[1])
             if not (os.path.exists(p) and os.path.getsize(p) == m[3]):
                 out.append(m)
@@ -425,14 +715,15 @@ class PrintDesk:
 
     def status(self) -> dict:
         has = os.path.exists(self.python)
-        miss = self.missing() if has else MODELS
+        miss = self.missing() if has else MODELS + EDIT_MODELS
         try:
             free = shutil.disk_usage(self.root).free
         except OSError:
             free = 0
-        return {"comfy": has, "tools": self.tools_ready(), "models": not miss,
+        return {"comfy": has, "tools": self.tools_ready(), "models": not any(m in MODELS for m in miss),
+                "edit": not any(m in EDIT_MODELS for m in miss),
                 "missing_gb": round(sum(m[3] for m in miss) / 1e9, 1), "free_gb": round(free / 1e9, 1),
-                "setting_up": self.setting_up, **({"progress": self.progress} if self.progress else {})}
+                "setting_up": self.setting_up, "style": True, **({"progress": self.progress} if self.progress else {})}
 
     def busy(self) -> bool:
         return self.setting_up or any(j.get("state") == "running" for j in list(self.jobs.values()))
@@ -444,8 +735,9 @@ class PrintDesk:
         miss = {m[1] for m in self.missing()}
         if not miss:
             return False
-        started = any(os.path.exists(os.path.join(self.comfy, "models", m[0], m[1] + ".part")) for m in MODELS)
-        return started or any(m[1].startswith("pixal3d") and m[1] not in miss for m in MODELS)
+        started = any(os.path.exists(os.path.join(self.comfy, "models", m[0], m[1] + ".part")) for m in MODELS + EDIT_MODELS)
+        core = [m[1] for m in MODELS]
+        return started or (any(n in miss for n in core) and any(n.startswith("pixal3d") and n not in miss for n in core))
 
     def start_setup(self, models: bool = True) -> dict:
         with self.lock:
@@ -505,14 +797,54 @@ class PrintDesk:
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     # print checks
+    def start_style(self, b: dict) -> tuple[int, dict]:
+        """Colour, texture and base on a model that already passed (`from` is its job)."""
+        old = str(b.get("from") or "")
+        done = self.job(old) or {}
+        rep = done.get("report") or {}
+        if not rep.get("ok") or rep.get("styled") or not os.path.isfile(os.path.join(self.out, old, "preview.stl")):
+            return 404, {"error": "That model isn't on this computer any more. Make it again."}
+        s = read_style(b)
+        if isinstance(s, str):
+            return 400, {"error": s}
+        if not os.path.exists(self.python):
+            return 503, {"error": "Print Studio needs the computer with ComfyUI (beast mode)."}
+        with self.lock:
+            if any(j["state"] == "running" for j in self.jobs.values()):
+                return 409, {"error": "Another model is being checked. Try again in a minute."}
+            jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
+            self.jobs[jid] = {"state": "running", "step": "Building it with your colours, texture and base"}
+        threading.Thread(target=self._style, args=(jid, old, b, str(rep.get("printer") or "fdm")), daemon=True).start()
+        return 200, {"id": jid, "state": "running"}
+
+    def _style(self, jid: str, old: str, b: dict, printer: str) -> None:
+        out = os.path.join(self.out, jid)
+        try:
+            os.makedirs(out, exist_ok=True)
+            if not self.tools_ready():
+                self.install_tools()
+                self.progress = {}
+            path = os.path.join(out, "style.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(b, f)
+            self._run(["--style", path, "--src", os.path.join(self.out, old), "--out", out, "--printer", printer], JOB_TIMEOUT_S)
+            with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
+                self.jobs[jid] = {"state": "done", "report": json.load(f)}
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Print styling failed: {e}")
+            self.jobs[jid] = {"state": "done", "report": {
+                "ok": False, "status": "blocked", "reasons": [f"It stopped: {str(e)[:200]}"], "notes": []}}
+
     def start(self, b: dict) -> tuple[int, dict]:
+        if isinstance(b.get("style"), dict):
+            return self.start_style(b["style"])
         printer = b.get("printer")
         try:
             height = float(b.get("height_mm") or 0)
         except (TypeError, ValueError):
             height = 0
         if printer not in MIN_WALL_MM or not 5 <= height <= 1000:
-            return 400, {"error": "printer must be fdm, sla or full_color; height 5 to 1000 mm"}
+            return 400, {"error": "printer must be h3c, h3c_fine, fdm, sla or full_color; height 5 to 1000 mm"}
         if not os.path.exists(self.python):
             return 503, {"error": "Print Studio needs the computer with ComfyUI (beast mode)."}
         url, src = str(b.get("url") or ""), None
@@ -583,11 +915,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--setup", action="store_true")
     ap.add_argument("--src")
+    ap.add_argument("--style", help="a style file; --src is then the folder of the checked model")
     ap.add_argument("--out")
     ap.add_argument("--height-mm", type=float, default=100)
     ap.add_argument("--printer", default="fdm", choices=sorted(MIN_WALL_MM))
     ap.add_argument("--up", default="y", choices=["y", "z"])
-    ap.add_argument("--max-faces", type=int, default=600_000)
+    ap.add_argument("--max-faces", type=int, default=900_000)
     a = ap.parse_args(argv)
     if a.setup:
         return setup()
@@ -596,7 +929,11 @@ def main(argv: list[str] | None = None) -> int:
     if not 5 <= a.height_mm <= 1000:
         ap.error("--height-mm must be 5 to 1000")
     try:
-        rep = prepare(a.src, a.out, a.height_mm, a.printer, a.up, a.max_faces)
+        if a.style:
+            with open(a.style, encoding="utf-8") as fh:
+                rep = apply_style(a.src, json.load(fh), a.out, a.printer)
+        else:
+            rep = prepare(a.src, a.out, a.height_mm, a.printer, a.up, a.max_faces)
     except Exception as e:  # noqa: BLE001
         rep = {"ok": False, "status": "blocked", "reasons": [f"The print check stopped: {e}"], "notes": []}
     os.makedirs(a.out, exist_ok=True)

@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.14"
+VERSION = "1.9.15"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1265,7 +1265,7 @@ def make_handler(cfg: dict, lan: bool = False):
 
         def body_json(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 200_000:
+            if n > 2_000_000:  # the biggest honest one is a painted 3D model (Print 3D), well under half of this
                 return {}
             try:
                 return json.loads(self.rfile.read(n) or b"{}")
@@ -1910,7 +1910,9 @@ def storage_report() -> dict:
     for label, path in ai_places().items():
         if os.path.isdir(path):
             places[label] = {"drive": os.path.splitdrive(os.path.realpath(path))[0][:2], "gb": round(folder_size(path) / 1e9, 1)}
-    out = {"drives": drives, "ai": places}
+    out = {"at": int(time.time()), "drives": drives, "ai": places}
+    if state.get("ollama_app_note"):
+        out["ollama_app_note"] = state["ollama_app_note"]  # why remove_ollama_app left it
     try:
         with open(os.path.join(HERE, "logs", "big-models-removed"), encoding="utf-8") as f:
             out["removed"] = json.load(f)
@@ -2430,6 +2432,7 @@ def remove_ollama_app(delay_s: float = 240) -> bool:
             own = os.path.join(ROOT, "ollama", "bin", "ollama.exe")
             flags = 0x08000000 if IS_WIN else 0
             if not os.path.exists(own) or subprocess.run([own, "--version"], capture_output=True, timeout=60, creationflags=flags).returncode:
+                state["ollama_app_note"] = "stays: the Forge's own Ollama doesn't start"
                 log("The Ollama app on C: stays: the Forge's own Ollama doesn't start")
                 return False
             while time.time() - last_use["ollama"] < 120:  # let a chat finish
@@ -2439,7 +2442,9 @@ def remove_ollama_app(delay_s: float = 240) -> bool:
                                 REMOVE_OLLAMA_PS.replace("@DIR@", app.replace("'", "''"))],
                                capture_output=True, timeout=300, creationflags=flags)
             if r.returncode or os.path.isdir(app):
-                log("Part of the Ollama app on C: is still in use; trying again at the next start")
+                why = " ".join(((r.stderr or b"") + (r.stdout or b"")).decode("utf-8", "replace").split())[-160:]
+                state["ollama_app_note"] = f"still in use (code {r.returncode}) {why}".strip()
+                log("Part of the Ollama app on C: is still in use; trying again at the next start. " + why)
                 return False
             log(f"Removed the separate Ollama app from C: ({size / 1e9:.1f} GB freed)")
             if not port_open(OLLAMA_PORT):

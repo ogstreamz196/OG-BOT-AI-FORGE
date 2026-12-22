@@ -1,8 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { comfyCanPrint, cutoutWorkflow, frameViews, maskBox, nodeFiles, outOfMemory, PIXAL, shapeWorkflow, touchesEdge } from "@/lib/print3d";
+import { BED, comfyCanPrint, cutoutWorkflow, editPrompt, editWorkflow, EDITOR, fitShare, frameViews, maskBox, nodeFiles, outOfMemory, PIXAL, PRINTERS, shapeWorkflow, touchesEdge } from "@/lib/print3d";
 
 const cls = (g: ReturnType<typeof shapeWorkflow>) => Object.values(g).map((n) => n.class_type);
+
+describe("H3C, detail and words", () => {
+  it("starts on the H3C and knows its size, like the kit", () => {
+    expect(PRINTERS[0].id).toBe("h3c");
+    expect(readFileSync("scripts/og_print.py", "utf8")).toContain(`"h3c": (${BED.h3c!.join(", ")}), "h3c_fine": (${BED.h3c_fine!.join(", ")})`);
+    expect(fitShare([318, 329, 100], "h3c")).toBeGreaterThanOrEqual(1); // turned a quarter
+    expect(fitShare([100, 100, 650], "h3c")).toBeCloseTo(0.5);
+    expect(fitShare([900, 900, 900], "fdm")).toBeGreaterThan(1);
+  });
+  it("keeps fine detail: the solid is snapped back to the shape, never smoothed", () => {
+    expect(shapeWorkflow([{ id: "front", file: "f.png" }], 1)["solid"]!.inputs).toMatchObject({ project_back: 1, smooth_iters: 0 });
+  });
+  it("the edited front guides the other sides", () => {
+    const one = editWorkflow("front.png", null, "x", 1), two = editWorkflow("back.png", "new.png", "x", 1);
+    expect(one["guide"]!.inputs["positive"]).toEqual(["pos0", 0]);
+    expect(two["guide"]!.inputs["positive"]).toEqual(["pos1", 0]);
+    expect(two["pos1"]!.inputs["conditioning"]).toEqual(["pos0", 0]);
+    expect(editPrompt("Add a hat. ", "Front", false)).toMatch(/^Add a hat\. Keep/);
+    expect(editPrompt("Add a hat", "Back", true)).toContain("the back view");
+    const kit = readFileSync("scripts/og_print.py", "utf8");
+    for (const f of Object.values(EDITOR)) expect(kit).toContain(`"${f}"`);
+  });
+});
 
 describe("print 3D workflows", () => {
   it("one photo uses the single-photo model, several use the multi-photo one", () => {
@@ -14,7 +37,7 @@ describe("print 3D workflows", () => {
     expect(two["look"]!.inputs).toMatchObject({ front: ["front", 0], back: ["back", 0] });
   });
   it("every link points at a node that exists, and it ends as a closed solid", () => {
-    for (const g of [cutoutWorkflow(["a.png", "b.png"]), shapeWorkflow([{ id: "front", file: "f.png" }], 1)])
+    for (const g of [cutoutWorkflow(["a.png", "b.png"]), editWorkflow("s.png", "f.png", "x", 1), shapeWorkflow([{ id: "front", file: "f.png" }], 1)])
       for (const n of Object.values(g))
         for (const v of Object.values(n.inputs)) if (Array.isArray(v)) expect(g).toHaveProperty(String(v[0]));
     const g = shapeWorkflow([{ id: "front", file: "f.png" }], 1, 1024);

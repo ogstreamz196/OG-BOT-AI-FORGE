@@ -1376,6 +1376,24 @@ class PrintDeskTests(unittest.TestCase):
                     "https://assets.meshy.ai:8443/a", "file:///etc/passwd", "https://127.0.0.1/a", "https://[bad"):
             self.assertFalse(ogp.meshy_url_ok(bad), bad)
 
+    def test_styles_only_a_model_that_passed(self):
+        self.fake_comfy({"ok": True, "printer": "h3c"})
+        with open(self.desk.marker if os.path.isdir(os.path.dirname(self.desk.marker)) or not os.makedirs(os.path.dirname(self.desk.marker)) else "", "w") as f:
+            f.write(" ".join(ogp.NEEDS))
+        ran, real = [], self.desk._run
+        self.desk._run = lambda a, t: (ran.append(a), real(a, t))[1]
+        jid = self.desk.start({"comfy": {"filename": "a.glb", "subfolder": "3d"}, "height_mm": 100, "printer": "h3c"})[1]["id"]
+        self.wait(jid)
+        style = {"from": jid, "palette": ["#ff0000"]}
+        code, b = self.desk.start({"style": style})
+        self.assertEqual(code, 200, b); self.wait(b["id"])
+        self.assertEqual(ran[-1][0], "--style"); self.assertEqual(ran[-1][-1], "h3c")
+        self.assertIsNotNone(self.desk.file(b["id"], "model.3mf"))
+        self.assertEqual(self.desk.start({"style": {**style, "palette": ["red"]}})[0], 400)
+        for bad in ("../../x", "", "20200101-000000-aaaaaa"):
+            self.assertEqual(self.desk.start({"style": {**style, "from": bad}})[0], 404)
+        self.assertTrue(self.desk.status()["style"])
+
     def test_refuses_bad_requests(self):
         ok = {"height_mm": 100, "printer": "fdm"}
         self.assertEqual(self.desk.start({**ok, "url": "https://assets.meshy.ai/a.glb"})[0], 503)  # no ComfyUI here
@@ -1454,6 +1472,14 @@ class PrintDeskTests(unittest.TestCase):
         folder = os.path.join(self.desk.comfy, "models", ogp.MODELS[0][0]); os.makedirs(folder)
         part = os.path.join(folder, ogp.MODELS[0][1] + ".part"); open(part, "w").close()
         self.assertTrue(self.desk.unfinished())
+        os.remove(part)
+        for sub, name, _url, size, _sha in ogp.MODELS:  # everything but the photo editor: that waits for its button
+            p = os.path.join(self.desk.comfy, "models", sub, name); os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.truncate(size)
+        st = self.desk.status()
+        self.assertTrue(st["models"]); self.assertFalse(st["edit"]); self.assertAlmostEqual(st["missing_gb"], 16.1, 1)
+        self.assertFalse(self.desk.unfinished())
         self.assertFalse(self.desk.busy())
         self.desk.jobs["x"] = {"state": "running"}
         self.assertTrue(self.desk.busy())
@@ -1521,6 +1547,120 @@ class PrintCheckTests(unittest.TestCase):
         self.assertFalse(r["ok"]); self.assertFalse(self.has_files())
         self.assertGreaterEqual(r["min_height_mm"], 100)
         self.assertTrue(self.go(thin, r["min_height_mm"] + 5)["ok"])
+
+    def test_relax_calms_the_surface_but_keeps_shape_and_size(self):
+        import numpy as np
+        s = trimesh.creation.icosphere(subdivisions=5, radius=25)
+        rough = s.vertices * (1 + np.random.default_rng(1).normal(0, 0.002, (len(s.vertices), 1)))
+        r = np.linalg.norm(ogp.relax(rough, s.faces), axis=1)
+        self.assertLess(r.std(), 0.7 * np.linalg.norm(rough, axis=1).std()); self.assertAlmostEqual(r.mean(), 25, 1)
+
+    def test_too_big_for_the_h3c(self):
+        r = self.go(trimesh.creation.box((1, 1, 1)), 330, "h3c")
+        self.assertFalse(r["ok"]); self.assertEqual(r["max_height_mm"], 320)
+        self.assertTrue(self.go(trimesh.creation.box((1, 1, 1)), 320, "h3c")["ok"])
+        self.assertIsNone(ogp.too_big((318, 329, 100), "h3c"))  # fits after a quarter turn
+        self.assertIsNone(ogp.too_big((900, 900, 900), "fdm"))
+
+    # colour, texture, base (kit 1.9.15)
+    def styled(self, mesh=None, paint=None, **style):
+        import base64, zlib
+        import numpy as np
+        if mesh is None:  # a standing pill (GLB is Y-up)
+            mesh = trimesh.creation.capsule(height=1, radius=0.5)
+            mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, (1, 0, 0)))
+        self.assertTrue(self.go(mesh, 60, "h3c")["ok"])
+        self.first = self.out
+        pre = ogp.load_exact(os.path.join(self.first, "preview.stl"))
+        if paint:
+            style["paint"] = base64.b64encode(zlib.compress(bytes(paint(c) for c in pre.triangles_center))).decode()
+        self.out = self.first + "2"
+        return ogp.apply_style(self.first, {"palette": ["#ff0000", "#00ff00", "#0000ff", "#ffffff"], **style}, self.out, "h3c")
+
+    SQUARE = [[-40, -45], [40, -45], [40, 40], [-40, 40]]
+    BASE = {"outline": SQUARE, "top": [[x * 0.97, y * 0.97] for x, y in SQUARE], "thickness": 4, "bevel": 1, "colour": 2}
+    BOX = [[-10, -40], [10, -40], [10, -34], [-10, -34]]
+
+    def colours(self):
+        """Read the 3MF like a slicer: colour list, colour per face, face centres."""
+        import re, zipfile
+        import numpy as np
+        x = zipfile.ZipFile(os.path.join(self.out, "model.3mf")).read("3D/3dmodel.model").decode()
+        pal = re.findall(r'<m:color color="(#[0-9A-F]{8})"/>', x)
+        v = np.array(re.findall(r'<vertex x="(.*?)" y="(.*?)" z="(.*?)"/>', x), float)
+        t = np.array(re.findall(r'<triangle v1="(\\d+)" v2="(\\d+)" v3="(\\d+)" pid="2" p1="(\\d+)"/>'.replace("\\\\", "\\"), x), int)
+        self.assertEqual(len(t), x.count("<triangle "))  # Bambu Studio wants a colour on every one
+        self.assertNotIn("BambuStudio", x)
+        return pal, t[:, 3], v[t[:, :3]].mean(axis=1)
+
+    def test_colours_base_and_name_end_up_where_they_belong(self):
+        r = self.styled(paint=lambda c: 0 if c[2] > 30 else 1, base=self.BASE,
+                        text={"polys": [self.BOX], "rise": 0.8, "colour": 3})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["size_mm"], [80.0, 85.0, 63.6])
+        self.assertEqual(set(r["colours"]), {"#ff0000", "#00ff00", "#0000ff", "#ffffff"})
+        self.assertTrue(ogp.slicer_ok(os.path.join(self.out, "model.stl")))
+        pal, c, at = self.colours()
+        self.assertEqual(pal[0], "#0000FFFF")  # the base is the biggest surface: the object's own filament
+        name = lambda i: pal[i]
+        self.assertTrue(all(name(i) == "#FF0000FF" for i in c[at[:, 2] > 35]))
+        self.assertTrue(all(name(i) == "#0000FFFF" for i in c[at[:, 2] < 2]))
+        self.assertTrue(all(name(i) == "#FFFFFFFF" for i in c[(abs(at[:, 2] - 4.8) < 0.01) & (at[:, 1] < -34)]))
+        mid = c[(at[:, 2] > 6) & (at[:, 2] < 31)]
+        self.assertTrue(all(name(i) == "#00FF00FF" for i in mid))
+
+    def test_flat_sides_can_be_painted_too(self):
+        r = self.styled(trimesh.creation.box((1, 1, 1)), paint=lambda c: int(c[0] > 0))
+        self.assertTrue(r["ok"], r)
+        pal, c, at = self.colours()
+        self.assertTrue(all((pal[i] == "#00FF00FF") == (x > 0) for i, x in zip(c, at[:, 0]) if abs(x) > 1.5))
+
+    def test_every_texture_prints_and_really_stands_out(self):
+        import numpy as np
+        for kind in ogp.FINISHES:
+            r = self.styled(finish={"kind": kind, "depth": 0.6, "size": 6})
+            self.assertTrue(r["ok"], (kind, r))
+            m = ogp.load_exact(os.path.join(self.out, "model.stl")); v = m.vertices
+            mid = np.hypot(v[:, 0], v[:, 1])[(v[:, 2] > 20) & (v[:, 2] < 40)]
+            self.assertGreater(mid.max() - mid.min(), 0.4, kind)
+            self.assertLess(mid.max() - mid.min(), 0.75, kind)
+            self.assertAlmostEqual(m.bounds[0][2], 0, places=3)
+
+    def test_texture_on_one_colour_only(self):
+        import numpy as np
+        r = self.styled(paint=lambda c: int(c[2] > 30), finish={"kind": "ribs", "depth": 0.6, "size": 5, "colour": 1})
+        self.assertTrue(r["ok"], r)
+        v = ogp.load_exact(os.path.join(self.out, "model.stl")).vertices
+        rad = np.hypot(v[:, 0], v[:, 1])
+        low, high = rad[(v[:, 2] > 21) & (v[:, 2] < 28)], rad[(v[:, 2] > 32) & (v[:, 2] < 39)]
+        self.assertLess(low.max() - low.min(), 0.1); self.assertGreater(high.max() - high.min(), 0.5)
+
+    def test_bad_styles_are_refused(self):
+        far = {**self.BASE, "outline": [[100, 100], [150, 100], [150, 150]], "top": [[100, 100], [150, 100], [150, 150]]}
+        r = self.styled(base=far)
+        self.assertFalse(r["ok"]); self.assertIn("doesn't touch", r["reasons"][0]); self.assertFalse(self.has_files())
+        off = [[-60, -40], [-30, -40], [-30, -34], [-60, -34]]
+        self.assertIn("hangs over", self.styled(base=self.BASE, text={"polys": [off], "rise": 1, "colour": 0})["reasons"][0])
+        huge = {**self.BASE, "outline": [[x * 5, y * 5] for x, y in self.SQUARE]}
+        self.assertIn("bigger than the printer", self.styled(base=huge)["reasons"][0])
+        self.assertIn("don't belong", ogp.apply_style(self.first, {"palette": ["#ff0000"], "paint": "eJxjAAAAAQAB"}, self.out, "h3c")["reasons"][0])
+
+
+class PrintStyleRulesTests(unittest.TestCase):
+    def test_reads_only_sane_settings(self):
+        import base64, zlib
+        ok = {"palette": ["#ff0000", "#00FF00"]}
+        self.assertIsInstance(ogp.read_style(ok), dict)
+        sq = [[0, 0], [9, 0], [9, 9]]
+        base = {"outline": sq, "top": sq, "thickness": 4, "colour": 0}
+        z = lambda b: base64.b64encode(zlib.compress(b)).decode()
+        self.assertEqual(ogp.read_style({**ok, "paint": z(bytes([0, 1, 1]))})["paint"], bytes([0, 1, 1]))
+        for bad in ({"palette": []}, {"palette": ["red"]}, {}, {**ok, "paint": z(bytes([2]))}, {**ok, "paint": "??"},
+                    {**ok, "paint": z(bytes(3_000_000))}, {**ok, "base": {**base, "thickness": 0}}, {**ok, "base": {**base, "colour": 5}},
+                    {**ok, "base": {**base, "outline": [[0, 0]]}}, {**ok, "base": {**base, "outline": [[float("nan"), 0]] * 3}},
+                    {**ok, "text": {"polys": [sq], "rise": 1, "colour": 0}}, {**ok, "finish": {"kind": "x", "depth": 1, "size": 5}},
+                    {**ok, "finish": {"kind": "ribs", "depth": 9, "size": 5}}):
+            self.assertIsInstance(ogp.read_style(bad), str, bad)
 
 
 if __name__ == "__main__":

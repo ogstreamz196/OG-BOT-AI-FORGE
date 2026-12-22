@@ -153,6 +153,17 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   false: measured 2026-12-22, on = a solid shape became a hollow vase 9% too wide; off = 0.5 mm average error at 100 mm.
   Don't use Hunyuan3D: its licence excludes the UK. Mesh tests in test_og_drive_server.py need
   `pip install trimesh networkx manifold3d pymeshfix fast_simplification`; they're skipped without them.
+- Print 3D styling (kit 1.9.15; the owner, 2026-12-22: "add colour texture and base just like meshi", "set printer to h3c",
+  "finer details", "add a prompt along with the images"). Printer list starts with the **Bambu Lab H3C** (330 × 320 × 325 mm, nine
+  tools; `PRINTERS`/`BED` in print3d.ts = `MIN_WALL_MM`/`BED_MM` in og_print.py). `PrintStyle.tsx` + `src/lib/print-style.ts`:
+  one palette number per triangle of `preview.stl` (never reorder that file), photo colours by projection, brush, fill, undo;
+  textures use the same formulas in `FINISH_GLSL` and `finish_height`; base outlines and name letters are made in the browser.
+  `POST /og/print {style:{from,...}}` makes a new job: `apply_style` starts from the checked model.stl, unions everything, runs the
+  same final check and writes a 3MF with `m:colorgroup` colours on every triangle (Bambu Studio ignores them if the file says
+  it came from BambuStudio). Accuracy: `RemeshMesh` project_back 1, smooth_iters 0 (measured: 100% of a 0.8 mm groove's depth
+  kept, was 57%), `relax` after slimming, 3 tries and the best outline match wins (`compareOutline`).
+  Words: Pixal3D only reads pictures, so "Describe a change" edits the photos first with FLUX.2 Klein 4B (`editWorkflow`, `EDIT_MODELS`,
+  Apache 2.0), front first, then the other sides follow the changed front; the owner sees the photos before any 3D work.
 - One-click files (the owner, 2026-12-22: "generate 1 click batch file for me anytime u want me to do something on
   intel", "Same for pocket 4"): never give the owner a command to type or copy on either PC. Do it in the kit; if Windows
   needs an administrator, the kit puts a `.bat` on that PC's desktop that asks for permission (UAC), does the job, says

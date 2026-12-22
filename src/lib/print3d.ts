@@ -1,4 +1,5 @@
 import { readHistory } from "./comfy-progress";
+import type { StyleBody } from "./print-style";
 
 /**
  * Print 3D: photo(s) of an object -> a 3D-printable file (the owner, 2026-12-22: "image to 3d printable ... it cant
@@ -16,10 +17,23 @@ export const VIEWS = [
 export type ViewId = (typeof VIEWS)[number]["id"];
 
 export const PRINTERS = [
-  { id: "fdm", label: "Filament (FDM)", hint: "Walls 1 mm or thicker" },
-  { id: "sla", label: "Resin (SLA)", hint: "Walls 0.8 mm or thicker" },
+  { id: "h3c", label: "Bambu Lab H3C, 0.4 mm nozzle", hint: "Walls 1 mm or thicker, up to 9 colours" },
+  { id: "h3c_fine", label: "Bambu Lab H3C, 0.2 mm nozzle", hint: "Finest detail, slower, walls 0.6 mm or thicker" },
+  { id: "fdm", label: "Other filament printer", hint: "Walls 1 mm or thicker" },
+  { id: "sla", label: "Resin printer", hint: "Walls 0.8 mm or thicker" },
 ] as const;
 export type PrinterId = (typeof PRINTERS)[number]["id"];
+
+/** How big it can print (Bambu Studio's own H3C profile). Same numbers as BED_MM in og_print.py. */
+export const BED: Partial<Record<PrinterId, [number, number, number]>> = { h3c: [330, 320, 325], h3c_fine: [330, 320, 325] };
+
+/** The biggest share of this size that fits (1 or more = it fits). A quarter turn on the bed is fine. Pure + tested. */
+export function fitShare(size: number[], printer: PrinterId): number {
+  const b = BED[printer];
+  if (!b) return 9;
+  const [x, y, z] = size as [number, number, number];
+  return Math.min(b[2] / z, Math.max(Math.min(b[0] / x, b[1] / y), Math.min(b[0] / y, b[1] / x)));
+}
 
 export const MESHY_CREDITS = 20;
 export const PIXAL = {
@@ -52,9 +66,58 @@ export function cutoutWorkflow(files: string[]): Graph {
   return g;
 }
 
+export const EDITOR = { model: "flux-2-klein-4b.safetensors", text: "qwen_3_4b.safetensors", vae: "flux2-vae.safetensors" };
+
+/** What the photo editor is told. The other sides copy the change from the edited front, so all sides agree. Pure + tested. */
+export function editPrompt(ask: string, side: string, withFront: boolean): string {
+  const want = ask.trim().replace(/[.\s]*$/, ".");
+  const keep = "Keep everything else exactly the same: the same object, shape, proportions, pose, camera angle and framing. Show the one whole object, sharp and evenly lit, on a plain light grey background.";
+  return withFront
+    ? `Image 1 is the ${side.toLowerCase()} view of an object. Image 2 is its front view, already changed like this: ${want} Make the same change in image 1, as it looks from that side, matching image 2. ${keep} Keep the camera angle of image 1.`
+    : `${want} ${keep}`;
+}
+
+/**
+ * "Describe a change" (the owner, 2026-12-22: "add a prompt along with the images"): the 3D models only read pictures, so
+ * words change the photos first. ComfyUI's official FLUX.2 Klein 4B edit workflow, with its 4-step model.
+ */
+export function editWorkflow(file: string, frontFile: string | null, text: string, seed: number): Graph {
+  const files = frontFile ? [file, frontFile] : [file];
+  const g: Graph = {
+    model: { class_type: "UNETLoader", inputs: { unet_name: EDITOR.model, weight_dtype: "default" } },
+    clip: { class_type: "CLIPLoader", inputs: { clip_name: EDITOR.text, type: "flux2", device: "default" } },
+    vae: { class_type: "VAELoader", inputs: { vae_name: EDITOR.vae } },
+    ask: { class_type: "CLIPTextEncode", inputs: { clip: ["clip", 0], text } },
+    none: { class_type: "CLIPTextEncode", inputs: { clip: ["clip", 0], text: "" } },
+  };
+  let pos: unknown[] = ["ask", 0];
+  let neg: unknown[] = ["none", 0];
+  files.forEach((image, i) => {
+    g[`load${i}`] = { class_type: "LoadImage", inputs: { image } };
+    g[`size${i}`] = { class_type: "ImageScaleToTotalPixels", inputs: { image: [`load${i}`, 0], upscale_method: "lanczos", megapixels: i ? 1 : 1.5, resolution_steps: 16 } };
+    g[`lat${i}`] = { class_type: "VAEEncode", inputs: { pixels: [`size${i}`, 0], vae: ["vae", 0] } };
+    g[`pos${i}`] = { class_type: "ReferenceLatent", inputs: { conditioning: pos, latent: [`lat${i}`, 0] } };
+    g[`neg${i}`] = { class_type: "ReferenceLatent", inputs: { conditioning: neg, latent: [`lat${i}`, 0] } };
+    pos = [`pos${i}`, 0];
+    neg = [`neg${i}`, 0];
+  });
+  return Object.assign(g, {
+    wh: { class_type: "GetImageSize", inputs: { image: ["size0", 0] } },
+    empty: { class_type: "EmptyFlux2LatentImage", inputs: { width: ["wh", 0], height: ["wh", 1], batch_size: 1 } },
+    steps: { class_type: "Flux2Scheduler", inputs: { steps: 4, width: ["wh", 0], height: ["wh", 1] } },
+    noise: { class_type: "RandomNoise", inputs: { noise_seed: seed } },
+    how: { class_type: "KSamplerSelect", inputs: { sampler_name: "euler" } },
+    guide: { class_type: "CFGGuider", inputs: { model: ["model", 0], positive: pos, negative: neg, cfg: 1 } },
+    draw: { class_type: "SamplerCustomAdvanced", inputs: { noise: ["noise", 0], guider: ["guide", 0], sampler: ["how", 0], sigmas: ["steps", 0], latent_image: ["empty", 0] } },
+    out: { class_type: "VAEDecode", inputs: { samples: ["draw", 0], vae: ["vae", 0] } },
+    save: { class_type: "PreviewImage", inputs: { images: ["out", 0] } },
+  });
+}
+
 /**
  * Step 2: the shape. ComfyUI's official Pixal3D workflow without its colour half (a print has no texture), so it
- * needs less of the GPU. `detail` 1536 is the workflow's own setting; 1024 is the retry when memory runs out.
+ * needs less of the GPU. The solid is snapped back onto the shape it was made from (project_back 1, no smoothing):
+ * measured 2026-12-22 on 0.8 mm grooves, that keeps 100% of their depth; without it 57%, and everything swells. `detail` 1536 is the workflow's own setting; 1024 is the retry when memory runs out.
  */
 export function shapeWorkflow(views: { id: ViewId; file: string }[], seed: number, detail: 1536 | 1024 = 1536): Graph {
   const multi = views.length > 1;
@@ -84,7 +147,7 @@ export function shapeWorkflow(views: { id: ViewId; file: string }[], seed: numbe
     up: { class_type: "Trellis2UpsampleStage", inputs: { positive: ["stage", 0], negative: ["stage", 1], shape_latent: ["shape", 0], vae: ["vae", 0], target_resolution: detail } },
     fine: { class_type: "KSampler", inputs: { model: ["modelB", 0], positive: ["up", 0], negative: ["up", 1], latent_image: ["up", 2], seed, steps: 12, cfg: 7.5, sampler_name: "euler", scheduler: "simple", denoise: 1 } },
     mesh: { class_type: "VaeDecodeShapeTrellis", inputs: { samples: ["fine", 0], vae: ["vae", 0] } },
-    solid: { class_type: "RemeshMesh", inputs: { mesh: ["mesh", 0], resolution: detail === 1536 ? 768 : 512, sign_mode: "solid", "sign_mode.fill": 20, "sign_mode.qef": false, band: 1, project_back: 0, fix_poles: false, smooth_iters: 3, drop_small_components: 0.01, precluster_max_verts: 20000000 } },
+    solid: { class_type: "RemeshMesh", inputs: { mesh: ["mesh", 0], resolution: detail === 1536 ? 768 : 512, sign_mode: "solid", "sign_mode.fill": 20, "sign_mode.qef": false, band: 1, project_back: 1, fix_poles: false, smooth_iters: 0, drop_small_components: 0.01, precluster_max_verts: 20000000 } },
     save: { class_type: "SaveGLB", inputs: { mesh: ["solid", 0], filename_prefix: "3d/og-print" } },
   });
   return g;
@@ -151,6 +214,7 @@ export type PrintReport = {
   volume_cm3?: number;
   thinnest_mm?: number;
   min_height_mm?: number;
+  max_height_mm?: number;
   supports?: boolean;
 };
 export type PrintJob = { id: string; state: "running" | "done"; step?: string; report?: PrintReport; error?: string };
@@ -161,6 +225,10 @@ export type PrintSetup = {
   missing_gb: number;
   free_gb: number;
   setting_up: boolean;
+  /** Kit 1.9.15 and newer: knows the H3C, colours, textures and bases. */
+  style?: boolean;
+  /** The photo editor's files are there. */
+  edit?: boolean;
   progress?: { step?: string; done_mb?: number; total_mb?: number; error?: string };
   error?: string;
 };
@@ -192,7 +260,14 @@ export async function checkModel(
   onStep: (s: string) => void,
   signal?: AbortSignal,
 ): Promise<{ id: string; report: PrintReport }> {
-  const { id } = await getJson<{ id: string }>(`${base}/og/print`, post({ ...model, height_mm: heightMm, printer }));
+  return printJob(base, { ...model, height_mm: heightMm, printer }, onStep, signal);
+}
+
+/** Build the coloured, textured, based version of a model that passed. */
+export const styleModel = (base: string, style: StyleBody, onStep: (s: string) => void, signal?: AbortSignal) => printJob(base, { style }, onStep, signal);
+
+async function printJob(base: string, body: unknown, onStep: (s: string) => void, signal?: AbortSignal): Promise<{ id: string; report: PrintReport }> {
+  const { id } = await getJson<{ id: string }>(`${base}/og/print`, post(body));
   let misses = 0;
   for (;;) {
     await sleep(1500, signal);

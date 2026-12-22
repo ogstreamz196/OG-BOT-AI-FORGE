@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Download, ImagePlus, Loader2, OctagonX, X } from "lucide-react";
+import { CheckCircle2, ImagePlus, Loader2, OctagonX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { prepareEngine, setGpuBusy, useDriveLink } from "@/lib/drive-link";
 import { cancelRender } from "@/lib/comfy-progress";
@@ -9,6 +9,8 @@ import {
   checkModel,
   comfyCanPrint,
   cutoutWorkflow,
+  editPrompt,
+  editWorkflow,
   frameViews,
   getSetup,
   maskBox,
@@ -30,17 +32,31 @@ import {
   type PrintSetup,
   type ViewId,
 } from "@/lib/print3d";
+import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type Shape } from "@/lib/print-style";
 import { beastVerified } from "./BeastMode";
 import { Btn, inputCls, Panel } from "./ui";
 
-const ModelView = lazy(() => import("./ModelView"));
+const PrintStyle = lazy(() => import("./PrintStyle").then((m) => ({ default: m.PrintStyle })));
+const PRINTER_KEY = "og-print-printer";
+const savedPrinter = (): PrinterId => {
+  try {
+    const p = localStorage.getItem(PRINTER_KEY);
+    if (PRINTERS.some((x) => x.id === p)) return p as PrinterId;
+  } catch {
+    // storage is off: the usual printer
+  }
+  return "h3c";
+};
 
-type Photo = { canvas: HTMLCanvasElement; url: string };
+/** `was` is the photo as it was added, when words have changed it. */
+type Photo = { canvas: HTMLCanvasElement; url: string; was?: Photo };
+const IDEAS = ["Make it sharp and clean, remove blur and glare", "Remove everything around the object", "Make thin parts thicker and sturdier"];
 type Photos = Partial<Record<ViewId, Photo>>;
 type Model = { comfy: OutFile } | { url: string };
-type Result = { id: string; report: PrintReport; preview: Blob | null; by: "gpu" | "meshy" };
+type Result = { id: string; report: PrintReport; shape: Shape | null; views: PhotoView[]; front: Quarter; match: number | null; printer: PrinterId };
+type Cut = { masks: HTMLCanvasElement[]; boxes: Box[]; notes: string[]; views: PhotoView[] };
 
-async function loadPhoto(file: Blob, max = 2048): Promise<Photo> {
+async function loadPhoto(file: Blob, max = 3072): Promise<Photo> {
   const bmp = await createImageBitmap(file);
   const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement("canvas");
@@ -84,6 +100,24 @@ function cutOut(photo: HTMLCanvasElement, mask: HTMLCanvasElement, f: { scale: n
   return out;
 }
 
+/** The object alone, small, to hold the finished model against (outline and colours). */
+function cutView(photo: HTMLCanvasElement, mask: HTMLCanvasElement, box: Box, turn: Quarter): PhotoView {
+  const k = Math.min(1, 700 / Math.max(box.w, box.h));
+  const width = Math.max(1, Math.round(box.w * k)), height = Math.max(1, Math.round(box.h * k));
+  const read = (src: HTMLCanvasElement) => {
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, width, height);
+    return g.getImageData(0, 0, width, height).data;
+  };
+  const rgba = read(photo), m = read(mask);
+  for (let i = 0; i < rgba.length; i += 4) rgba[i + 3] = m[i]!;
+  return { turn, width, height, rgba, box: { x: 0, y: 0, w: width, h: height } };
+}
+
 export function Print3D() {
   const link = useDriveLink();
   const beast = beastVerified(link);
@@ -92,14 +126,16 @@ export function Print3D() {
   const [setupErr, setSetupErr] = useState<string | null>(null);
   const [photos, setPhotos] = useState<Photos>({});
   const [height, setHeight] = useState("100");
-  const [printer, setPrinter] = useState<PrinterId>("fdm");
+  const [printer, setPrinter] = useState<PrinterId>(savedPrinter);
+  const [ask, setAsk] = useState("");
+  const [applied, setApplied] = useState("");
+  const [tries, setTries] = useState<1 | 3>(3);
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warn, setWarn] = useState<string[]>([]);
-  const [model, setModel] = useState<{ m: Model; by: "gpu" | "meshy" } | null>(null);
+  const [model, setModel] = useState<{ m: Model; views: PhotoView[] } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [askMeshy, setAskMeshy] = useState(false);
-  const [saving, setSaving] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -137,11 +173,21 @@ export function Print3D() {
     }
   };
 
-  const check = async (m: Model, by: "gpu" | "meshy", signal: AbortSignal) => {
-    setStep("Checking and repairing");
-    const r = await checkModel(base!, m, mm, printer, setStep, signal);
-    const preview = r.report.ok ? await printFile(base!, r.id, "preview.stl").catch(() => null) : null;
-    setResult({ ...r, preview, by });
+  /** Kits before 1.9.15 don't know the H3C yet (they update by themselves). */
+  const kitPrinter = printer.startsWith("h3c") && !setup?.style ? "fdm" : printer;
+
+  const check = async (m: Model, views: PhotoView[], label: string, signal: AbortSignal): Promise<Result> => {
+    const say = (t: string) => setStep(label + t);
+    say("Checking and repairing");
+    const r = await checkModel(base!, m, mm, kitPrinter, say, signal);
+    const out: Result = { ...r, shape: null, views, front: 0, match: null, printer };
+    if (!r.report.ok) return out;
+    try {
+      const shape = readShape(readStl(await (await printFile(base!, r.id, "preview.stl")).arrayBuffer()));
+      return { ...out, shape, ...(views.length ? compareOutline(shape, views) : {}) };
+    } catch {
+      return out; // the files are fine, only the view didn't load
+    }
   };
 
   const comfyRun = async (graph: Record<string, unknown>, label: string, signal: AbortSignal) => {
@@ -158,12 +204,84 @@ export function Print3D() {
     }
   };
 
+  /** Cut the object out of every photo on the graphics card. */
+  const findObject = async (stamp: string, signal: AbortSignal): Promise<Cut> => {
+    const comfy = `${base}/comfy`;
+    const files = [];
+    for (const v of used) files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
+    const cut = await comfyRun(cutoutWorkflow(files), "Finding the object in your photos", signal);
+    if (cut.error) throw new Error(cut.error);
+    const out: Cut = { masks: [], boxes: [], notes: [], views: [] };
+    for (const [i, v] of used.entries()) {
+      const f = nodeFiles(cut.history, cut.id, `mask${i}`)[0];
+      const blob = f && (await fetch(viewUrl(comfy, f)).then((r) => (r.ok ? r.blob() : null)));
+      if (!blob) throw new Error("The cut-out didn't come back from ComfyUI. Try again.");
+      const photo = photos[v.id]!.canvas;
+      const bmp = await createImageBitmap(blob);
+      const m = document.createElement("canvas");
+      m.width = photo.width;
+      m.height = photo.height;
+      const mc = m.getContext("2d", { willReadFrequently: true })!;
+      mc.drawImage(bmp, 0, 0, m.width, m.height);
+      bmp.close();
+      const box = maskBox(mc.getImageData(0, 0, m.width, m.height).data, m.width, m.height);
+      const side = v.label.toLowerCase();
+      if (!box) throw new Error(`The object doesn't stand out in the ${side} photo. Use a plain background and fill the frame with it.`);
+      if (touchesEdge(box, m.width, m.height)) out.notes.push(`The object reaches the edge of the ${side} photo, so that part may come out cut off.`);
+      if (Math.max(box.w, box.h) < 900) out.notes.push(`The object is only ${Math.max(box.w, box.h)} pixels big in the ${side} photo, so fine detail is lost. Take it closer, or send the original file instead of a chat copy.`);
+      out.masks.push(m);
+      out.boxes.push(box);
+      out.views.push(cutView(photo, m, box, VIEWS.findIndex((x) => x.id === v.id) as Quarter));
+    }
+    return out;
+  };
+
+  /** Change the photos with words. Always from the photos as added, so wording can be tuned without wearing them out. */
+  const changePhotos = () =>
+    run(async (signal) => {
+      const comfy = `${base}/comfy`;
+      const words = ask.trim();
+      setGpuBusy(true);
+      setModel(null);
+      setWarn([]);
+      try {
+        setStep("Getting the graphics card ready");
+        prepareEngine("image");
+        const stamp = Date.now().toString(36);
+        const seed = randomSeed();
+        const done: Photos = {};
+        let front: string | null = null;
+        for (const v of used) {
+          const src = photos[v.id]!.was ?? photos[v.id]!;
+          const file = await upload(comfy, src.canvas, `og-print-${stamp}-${v.id}-was.png`);
+          const text = editPrompt(words, v.label, front !== null);
+          const made = await comfyRun(editWorkflow(file, front, text, seed), `Changing the ${v.label.toLowerCase()} photo`, signal);
+          if (made.error) throw new Error(outOfMemory(made.error) ? "The card ran out of memory. Close other GPU apps on the laptop and try again." : made.error);
+          const f = nodeFiles(made.history, made.id, "save")[0];
+          const blob = f && (await fetch(viewUrl(comfy, f)).then((r) => (r.ok ? r.blob() : null)));
+          if (!blob) throw new Error("The changed photo didn't come back. Try again.");
+          const photo = await loadPhoto(blob);
+          done[v.id] = { ...photo, was: src };
+          if (v.id === "front" && used.length > 1) front = await upload(comfy, photo.canvas, `og-print-${stamp}-front-new.png`);
+        }
+        setPhotos((o) => ({ ...o, ...done })); // all sides or none, so they never disagree
+        setApplied(words);
+      } finally {
+        setGpuBusy(false);
+      }
+    });
+  const undoChange = () => {
+    setPhotos((o) => Object.fromEntries(Object.entries(o).map(([k, p]) => [k, p?.was ?? p])) as Photos);
+    setApplied("");
+  };
+
   const makeOnGpu = () =>
     run(async (signal) => {
       const comfy = `${base}/comfy`;
       setGpuBusy(true);
       setModel(null);
       setWarn([]);
+      let best: (Result & { m: Model }) | null = null;
       try {
         setStep("Getting the graphics card ready");
         prepareEngine("image");
@@ -171,52 +289,40 @@ export function Print3D() {
         if (!info) throw new Error("ComfyUI isn't answering yet. Give it a minute after docking, then try again.");
         if (!comfyCanPrint(info)) throw new Error("ComfyUI on the laptop is too old for this. In its ComfyUI_windows_portable\\update folder, run update_comfyui.bat, then try again.");
         const stamp = Date.now().toString(36);
-        const files = [];
-        for (const v of used) files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
-
-        const cut = await comfyRun(cutoutWorkflow(files), "Finding the object in your photos", signal);
-        if (cut.error) throw new Error(cut.error);
-        const masks: HTMLCanvasElement[] = [];
-        const boxes: Box[] = [];
-        const notes: string[] = [];
-        for (const [i, v] of used.entries()) {
-          const f = nodeFiles(cut.history, cut.id, `mask${i}`)[0];
-          const blob = f && (await fetch(viewUrl(comfy, f)).then((r) => (r.ok ? r.blob() : null)));
-          if (!blob) throw new Error("The cut-out didn't come back from ComfyUI. Try again.");
-          const photo = photos[v.id]!.canvas;
-          const bmp = await createImageBitmap(blob);
-          const m = document.createElement("canvas");
-          m.width = photo.width;
-          m.height = photo.height;
-          const mc = m.getContext("2d", { willReadFrequently: true })!;
-          mc.drawImage(bmp, 0, 0, m.width, m.height);
-          bmp.close();
-          const box = maskBox(mc.getImageData(0, 0, m.width, m.height).data, m.width, m.height);
-          if (!box) throw new Error(`The object doesn't stand out in the ${v.label.toLowerCase()} photo. Use a plain background and fill the frame with it.`);
-          if (touchesEdge(box, m.width, m.height)) notes.push(`The object reaches the edge of the ${v.label.toLowerCase()} photo, so that part may come out cut off.`);
-          masks.push(m);
-          boxes.push(box);
-        }
-        setWarn(notes);
-        const frames = frameViews(boxes);
+        const cut = await findObject(stamp, signal);
+        const notes = cut.notes;
+        setWarn([...notes]);
+        const frames = frameViews(cut.boxes);
         const views = [];
         for (const [i, v] of used.entries())
-          views.push({ id: v.id, file: await upload(comfy, cutOut(photos[v.id]!.canvas, masks[i]!, frames[i]!), `og-print-${stamp}-${v.id}-cut.png`) });
+          views.push({ id: v.id, file: await upload(comfy, cutOut(photos[v.id]!.canvas, cut.masks[i]!, frames[i]!), `og-print-${stamp}-${v.id}-cut.png`) });
 
-        const seed = randomSeed();
-        let made = await comfyRun(shapeWorkflow(views, seed), "Building the shape", signal);
-        if (made.error && outOfMemory(made.error)) {
-          notes.push("The card ran out of memory at full detail, so this one was made at medium detail.");
-          setWarn([...notes]);
-          made = await comfyRun(shapeWorkflow(views, seed, 1024), "Building the shape at medium detail", signal);
+        // Each try is a fresh sculpture of the same photos; the one that passes and fits their outlines best wins.
+        let detail: 1536 | 1024 = 1536;
+        for (let n = 1; n <= tries; n++) {
+          const label = tries > 1 ? `Try ${n} of ${tries} · ` : "";
+          try {
+            const seed = randomSeed();
+            let made = await comfyRun(shapeWorkflow(views, seed, detail), `${label}Building the shape`, signal);
+            if (made.error && detail === 1536 && outOfMemory(made.error)) {
+              detail = 1024;
+              notes.push("The card ran out of memory at full detail, so this was made at medium detail.");
+              setWarn([...notes]);
+              made = await comfyRun(shapeWorkflow(views, seed, detail), `${label}Building the shape at medium detail`, signal);
+            }
+            if (made.error) throw new Error(made.error);
+            const glb = nodeFiles(made.history, made.id, "save")[0];
+            if (!glb) throw new Error("ComfyUI finished without a model. Try again.");
+            const r = await check({ comfy: glb }, cut.views, label, signal);
+            const score = (x: Result) => (x.report.ok ? 1 + (x.match ?? 0) : 0);
+            if (!best || score(r) > score(best)) best = { ...r, m: { comfy: glb } };
+          } catch (e) {
+            if (signal.aborted || (n === tries && !best)) throw e; // otherwise the other tries still count
+          }
         }
-        if (made.error) throw new Error(made.error);
-        const glb = nodeFiles(made.history, made.id, "save")[0];
-        if (!glb) throw new Error("ComfyUI finished without a model. Try again.");
-        setModel({ m: { comfy: glb }, by: "gpu" });
-        await check({ comfy: glb }, "gpu", signal);
       } finally {
         setGpuBusy(false);
+        if (best) (setModel({ m: best.m, views: best.views }), setResult(best)); // also after Stop: the best so far
       }
     });
 
@@ -227,29 +333,17 @@ export function Print3D() {
       setWarn([]);
       const token = (await supabase?.auth.getSession())?.data.session?.access_token;
       if (!token) throw new Error("Meshy needs your D.EV Google sign-in.");
+      // The cut-outs only serve the colours and the outline check here, so carry on without them.
+      const cut = await findObject(Date.now().toString(36), signal).catch(() => null);
+      if (signal.aborted) return;
+      setWarn(cut?.notes ?? []);
       setStep("Sending the photos to Meshy");
       const images = used.map((v) => photos[v.id]!.canvas.toDataURL("image/jpeg", 0.92));
       const url = await meshyModel(token, images, (p) => setStep(`Meshy is building it · ${p}%`), signal);
-      setModel({ m: { url }, by: "meshy" });
-      await check({ url }, "meshy", signal);
+      const views = cut?.views ?? [];
+      setModel({ m: { url }, views });
+      setResult(await check({ url }, views, "", signal));
     });
-
-  const save = async (name: "model.stl" | "model.3mf") => {
-    if (!result || !base) return;
-    setSaving(name);
-    try {
-      const url = URL.createObjectURL(await printFile(base, result.id, name));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `og-print-${result.id}${name.slice(5)}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(null);
-    }
-  };
 
   if (!beast)
     return (
@@ -259,6 +353,8 @@ export function Print3D() {
       </Panel>
     );
 
+  const beginSetup = () => base && void startSetup(base).then((s) => (setSetup(s), setSetupErr(s.error ?? null))).catch((e: Error) => setSetupErr(e.message));
+  const changed = used.some((v) => photos[v.id]?.was);
   const ready = setup?.comfy && setup.models;
   const p = setup?.progress;
   return (
@@ -283,7 +379,7 @@ export function Print3D() {
                   {p?.total_mb ? ` · ${(p.done_mb! / 1000).toFixed(1)} of ${(p.total_mb / 1000).toFixed(1)} GB` : ""}
                 </p>
               ) : (
-                <Btn className="mt-3" onClick={() => base && void startSetup(base).then((s) => (setSetup(s), setSetupErr(s.error ?? null))).catch((e: Error) => setSetupErr(e.message))}>
+                <Btn className="mt-3" onClick={beginSetup}>
                   {p?.error ? "Carry on downloading" : "Download 3D models"}
                 </Btn>
               )}
@@ -337,12 +433,49 @@ export function Print3D() {
                     <X className="h-4 w-4" aria-hidden />
                   </button>
                 )}
+                {ph?.was && <span className="absolute bottom-1 left-1 rounded-md bg-background/90 px-2 py-0.5 text-[11px] font-semibold text-foreground">Changed</span>}
               </div>
             );
           })}
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="mt-4">
+          <label className="text-sm text-foreground">
+            Describe a change or improvement (optional)
+            <textarea className={cn(inputCls, "mt-1 min-h-16")} rows={2} maxLength={500} value={ask} disabled={busy} placeholder="For example: close its mouth and add a small crown" onChange={(e) => setAsk(e.target.value)} />
+          </label>
+          <div className="mt-1 flex flex-wrap gap-2">
+            {IDEAS.map((t) => (
+              <button key={t} disabled={busy} onClick={() => setAsk((a) => (a.includes(t) ? a : [a.trim().replace(/\.$/, ""), t].filter(Boolean).join(". ")))} className="rounded-lg border border-border/70 bg-background/40 px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:text-foreground disabled:opacity-40">
+                {t}
+              </button>
+            ))}
+          </div>
+          {changed && !busy && (
+            <p className="mt-2 text-sm text-foreground">
+              These are your changed photos. Happy? Make it printable. If not, reword it and change them again.{" "}
+              <button className="font-semibold text-primary underline" onClick={undoChange}>
+                Use my own photos
+              </button>
+            </p>
+          )}
+          {ask.trim() && setup && ready && !setup.edit && !busy && (
+            <div className="mt-2 text-sm text-muted-foreground">
+              {!setup.style
+                ? "This arrives with the laptop's next kit update, within half an hour."
+                : setup.setting_up
+                  ? `${p?.step ?? "Downloading"}${p?.total_mb ? ` · ${(p.done_mb! / 1000).toFixed(1)} of ${(p.total_mb / 1000).toFixed(1)} GB` : ""}`
+                  : `Changing photos with words needs one more download (${setup.missing_gb} GB). ${p?.error ?? ""}`}
+              {setup.style && !setup.setting_up && (
+                <Btn className="mt-2 block" variant="ghost" onClick={beginSetup}>
+                  Download the photo editor
+                </Btn>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-sm text-foreground">
             Height in mm
             <input className={cn(inputCls, "mt-1")} type="number" inputMode="decimal" min={5} max={1000} value={height} disabled={busy} onChange={(e) => setHeight(e.target.value)} />
@@ -350,12 +483,26 @@ export function Print3D() {
           </label>
           <label className="text-sm text-foreground">
             Printer
-            <select className={cn(inputCls, "mt-1")} value={printer} disabled={busy} onChange={(e) => setPrinter(e.target.value as PrinterId)}>
+            <select className={cn(inputCls, "mt-1")} value={printer} disabled={busy} onChange={(e) => {
+                setPrinter(e.target.value as PrinterId);
+                try {
+                  localStorage.setItem(PRINTER_KEY, e.target.value);
+                } catch {
+                  // storage is off: it's asked again next time
+                }
+              }}>
               {PRINTERS.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.label}: {x.hint.toLowerCase()}
                 </option>
               ))}
+            </select>
+          </label>
+          <label className="text-sm text-foreground">
+            Accuracy
+            <select className={cn(inputCls, "mt-1")} value={tries} disabled={busy} onChange={(e) => setTries(Number(e.target.value) as 1 | 3)}>
+              <option value={3}>Best: 3 tries, keeps the closest to your photos</option>
+              <option value={1}>Quick: 1 try</option>
             </select>
           </label>
         </div>
@@ -372,7 +519,12 @@ export function Print3D() {
             </>
           ) : (
             <>
-              <Btn disabled={!photos.front || !sizeOk || !ready} onClick={() => void makeOnGpu()}>
+              {ask.trim() && ask.trim() !== applied && setup?.edit && (
+                <Btn disabled={!photos.front} onClick={() => void changePhotos()}>
+                  {changed ? "Change them again" : "Change my photos first"}
+                </Btn>
+              )}
+              <Btn variant={ask.trim() && ask.trim() !== applied && setup?.edit ? "ghost" : "primary"} disabled={!photos.front || !sizeOk || !ready} onClick={() => void makeOnGpu()}>
                 Make it printable
               </Btn>
               <Btn variant="ghost" disabled={!photos.front || !sizeOk || !setup?.comfy} onClick={() => setAskMeshy(true)}>
@@ -395,7 +547,7 @@ export function Print3D() {
             </div>
           </div>
         )}
-        {error && (
+        {error && !result && (
           <p role="alert" className="mt-3 text-sm text-destructive">
             {error}
           </p>
@@ -412,13 +564,22 @@ export function Print3D() {
                 : result.report.reasons.join(" ")}
             </p>
           </div>
-          {result.preview && (
-            <div className="mt-3">
-              <Suspense fallback={<div className="h-72 rounded-xl bg-background/60 sm:h-96" />}>
-                <ModelView stl={result.preview} />
-              </Suspense>
-              <p className="mt-1 text-xs text-muted-foreground">Drag to spin. Compare it with your object before you print: the checks prove it prints, not that a hidden side was guessed right.</p>
-            </div>
+          {result.match !== null && (
+            <p className="mt-2 text-sm text-foreground">
+              Its outline matches your {result.views.length === 1 ? "photo" : `${result.views.length} photos`} {Math.round(result.match * 100)}%
+              {result.match < 0.8 ? ". That's low: check it closely, or add more sides and make it again." : "."}
+            </p>
+          )}
+          {result.report.ok && !result.shape && <p className="mt-2 text-sm text-muted-foreground">The 3D view didn't load. Check it again to see it and download it.</p>}
+          {result.report.ok && result.shape && base && (
+            <Suspense fallback={<div className="mt-3 h-80 rounded-xl bg-background/60 sm:h-[28rem]" />}>
+              <PrintStyle key={result.id} base={base} id={result.id} report={result.report} shape={result.shape} views={result.views} front={result.front} printer={result.printer} onError={setError} />
+            </Suspense>
+          )}
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {error}
+            </p>
           )}
           {[...warn, ...result.report.notes].length > 0 && (
             <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
@@ -427,24 +588,18 @@ export function Print3D() {
               ))}
             </ul>
           )}
-          <div className="mt-4 flex flex-wrap gap-2">
-            {result.report.ok ? (
-              (["model.3mf", "model.stl"] as const).map((f) => (
-                <Btn key={f} variant={f === "model.3mf" ? "primary" : "ghost"} disabled={saving !== null} onClick={() => void save(f)}>
-                  <span className="flex items-center gap-2">
-                    {saving === f ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
-                    {f === "model.3mf" ? "Download 3MF" : "Download STL"}
-                  </span>
-                </Btn>
-              ))
-            ) : result.report.min_height_mm && result.report.min_height_mm <= 1000 ? (
-              <Btn onClick={() => setHeight(String(result.report.min_height_mm))}>Set height to {result.report.min_height_mm} mm</Btn>
-            ) : null}
-          </div>
+          {(() => {
+            const fix = result.report.min_height_mm ?? result.report.max_height_mm;
+            return !result.report.ok && fix && fix >= 5 && fix <= 1000 ? (
+              <Btn className="mt-4" onClick={() => setHeight(String(fix))}>
+                Set height to {fix} mm
+              </Btn>
+            ) : null;
+          })()}
         </Panel>
       )}
       {model && !busy && (
-        <Btn variant="ghost" className="self-start" disabled={!sizeOk} onClick={() => void run((s) => check(model.m, model.by, s))}>
+        <Btn variant="ghost" className="self-start" disabled={!sizeOk} onClick={() => void run(async (s) => setResult(await check(model.m, model.views, "", s)))}>
           Check again at {height} mm
         </Btn>
       )}
