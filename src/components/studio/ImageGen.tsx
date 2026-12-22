@@ -1,3 +1,4 @@
+import { newJobId } from "@/lib/jobs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Sparkles,
@@ -324,7 +325,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
     const timer = setInterval(() => setElapsed((Date.now() - t0) / 1000), 500);
     try {
       const graph = txt2imgWorkflow(opts);
-      const q = await queueComfy(comfyUrl, graph);
+      const q = await queueComfy(comfyUrl, graph, { id: newJobId(), kind: "image", title: opts.prompt });
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI did not accept the job");
       setGpuBusy(true);
       const res = await watchRender(comfyUrl, q.promptId, {
@@ -402,7 +403,7 @@ export function ImageGen({ initialPrompt }: { initialPrompt?: string } = {}) {
       const v = { ...DEFAULT_VIDEO };
       if (videoCap.suggestedCheckpoint) v.svdCheckpoint = videoCap.suggestedCheckpoint;
       const graph = svdAnimateWorkflow(shot.opts, v);
-      const q = await queueComfy(comfyUrl, graph);
+      const q = await queueComfy(comfyUrl, graph, { id: newJobId(), kind: "video", title: shot.prompt });
       if (!q.ok || !q.promptId) throw new Error(q.message || "ComfyUI rejected the job");
       setStatus(null);
       setGpuBusy(true);

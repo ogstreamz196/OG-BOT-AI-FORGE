@@ -210,12 +210,14 @@ export async function comfyRefusal(res: Response): Promise<string> {
 export async function queueComfy(
   baseUrl: string,
   graph: Record<string, unknown>,
+  /** What the job history should say about it (src/lib/jobs.ts). */
+  og?: { id: string; kind: string; title: string; total?: number },
 ): Promise<{ ok: boolean; promptId?: string; message: string }> {
   try {
     const res = await fetch(`${baseUrl.replace(/\/$/, "")}/prompt`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: graph }),
+      body: JSON.stringify({ prompt: graph, ...(og ? { extra_data: { og } } : {}) }),
     });
     if (!res.ok) return { ok: false, message: await comfyRefusal(res) };
     const data = (await res.json()) as { prompt_id?: string };

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { prepareEngine, useDriveLink } from "@/lib/drive-link";
+import { driveLink, prepareEngine, useDriveLink } from "@/lib/drive-link";
+import { leadJob } from "@/lib/jobs";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import {
   Send,
@@ -309,6 +310,15 @@ export function Chat() {
 
     const ctl = new AbortController();
     abortRef.current = ctl;
+    const l = driveLink.get();
+    const job = (l.mode === "local" || l.mode === "remote") && l.base
+      ? leadJob(l.base, { kind: "build", title: text, meta: { project: workspace.get().project } }, () => ctl.abort())
+      : null;
+    let reply = "";
+    const closeJob = (state: "done" | "failed" | "stopped", error = "") => {
+      const w = workspace.get();
+      job?.close(state, { error, ...(reply ? { meta: { reply: reply.slice(0, 1500) }, project: { name: w.project, files: w.files } } : {}) });
+    };
     try {
       const b = brain.get();
       let model = models.activeTag() ?? "qwen2.5-coder:14b";
@@ -372,6 +382,7 @@ export function Chat() {
       }
 
       push({ role: "ai", text: `Writing it with ${model}…` });
+      job?.step(`Writing it with ${model}`);
       setProgress(null);
       const opts: NonNullable<Parameters<typeof generateEdit>[4]> = {
         system: b.systemPrompt,
@@ -382,6 +393,8 @@ export function Chat() {
       const edit = await generateEdit(ollama, model, text, workspace.get().files, opts);
       setProgress(null);
       apply(edit.files, edit.message);
+      reply = edit.message || "Done.";
+      job?.step("Checking the site");
 
       // Check the result like a developer would; if something's broken, OG BOT fixes it (up to 2 tries).
       setChecking(true);
@@ -413,10 +426,12 @@ export function Chat() {
             }
           : { role: "sys", text: "✓ Checked: the site runs with no errors." },
       );
+      closeJob("done", issues.length ? `${issues.length} problem${issues.length > 1 ? "s" : ""} left to fix.` : "");
       setBusy(false);
     } catch (e) {
       setProgress(null);
       setChecking(false);
+      closeJob(ctl.signal.aborted ? "stopped" : "failed", ctl.signal.aborted ? "" : "The AI engine didn't answer.");
       if (ctl.signal.aborted) {
         push({ role: "sys", text: "Stopped. Nothing was changed." });
         setBusy(false);

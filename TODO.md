@@ -205,4 +205,5 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 - [x] Change history (real commits, view + undo) replaced the fake GitHub Sync.
 - [x] Print 3D: photo → checked STL/3MF (kit 1.9.9), Meshy as backup.
 - [x] Print 3D: H3C, colour/texture/base/name editor, describe-a-change prompt, best of 3 tries, finer detail (kit 1.9.15).
+- [x] Job history on every device, jobs carry on when the studio is closed (kit 1.9.18).
 - [ ] Print 3D: first real render on the docked RTX 5080 (needs the owner's laptop), then print a known object and measure it.

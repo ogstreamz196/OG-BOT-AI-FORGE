@@ -192,6 +192,13 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   Forge's own Ollama starts; `%LOCALAPPDATA%\Ollama` (its chats and settings) stays. The Intel needs its Ollama app: never there.
 - Kit 1.9.16: `disk_map` (Pocket only, once a day, read-only) measures what fills C:; `diag.storage.system_drive.biggest` in the
   heartbeat. Program folder names only, never file names, the account name or what's inside personal folders. Ask before deleting any of it.
+- Kit 1.9.18 job history (the owner, 2026-12-22: "if I exit or move between devices I can see job history or current sessions"):
+  `scripts/og_jobs.py` (`JobBook`, loaded by `kit_module`) keeps `logs/jobs.json` on each computer. `/og/jobs` GET, POST `{job, project}`,
+  `{stop}`, `{remove}`; the other computer's copy arrives over the home Wi-Fi (`{copy}`, that door only). Studio: `src/lib/jobs.ts`,
+  `JobHistory.tsx` (Tools → Job history, top bar, Recent jobs on Create). Every `queueComfy` call passes a tag (`extra_data.og`: id, kind, title,
+  total); work with several steps uses `leadJob` and calls `close`. Closing a screen never cancels a render. A 3D print left halfway is
+  checked by the computer itself (`_check_alone`). New job types: add the tag, nothing else.
+  Also 1.9.18: only real work counts as AI use (`real_use`), not the studio's 15 s status checks.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

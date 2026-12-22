@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.17"
+VERSION = "1.9.18"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -804,6 +804,14 @@ IDLE_UNLOAD_DOCKED_MIN = 60  # docked, the chat model has the card to itself: ke
 last_use: dict = {"ollama": 0.0, "comfy": 0.0, "comfy_freed": True}
 
 
+def real_use(port: int, method: str, target: str) -> bool:
+    """Is this request work for the AI? An open studio also asks every 15 s whether the engines are there; that used to
+    count, so idle models were never unloaded and "wait until the AI is free" never ended (fixed in 1.9.18). Tested."""
+    if method != "POST":
+        return False
+    return port == COMFY_PORT or target.startswith(("/api/chat", "/api/generate", "/api/embed", "/api/pull", "/v1/"))
+
+
 def note_use(port: int) -> None:
     if port == OLLAMA_PORT:
         last_use["ollama"] = time.time()
@@ -1405,6 +1413,10 @@ def make_handler(cfg: dict, lan: bool = False):
                 if self.allowed():
                     self.print_route(path)
                 return
+            if path == "/og/jobs" or path.startswith("/og/jobs/"):
+                if self.allowed():
+                    self.jobs_route(path)
+                return
             if path == "/og/status":
                 if self.command == "GET" and self.allowed():
                     self.reply(200, status_body())
@@ -1447,6 +1459,33 @@ def make_handler(cfg: dict, lan: bool = False):
 
         do_GET = do_POST = do_DELETE = route
 
+        def jobs_route(self, path: str):
+            """Job history: GET /og/jobs, POST {job, project} {stop} {remove} {copy}, GET /og/jobs/<id>/project."""
+            book = job_book()
+            if book is None:
+                self.reply(503, {"error": "The job history isn't on this computer yet"})
+            elif path != "/og/jobs":
+                bits = path.split("/")[3:]
+                found = book.project(bits[0]) if len(bits) == 2 and bits[1] == "project" and self.command == "GET" else None
+                self.reply(200 if found else 404, found or {"error": "not found"})
+            elif self.command == "GET":
+                self.reply(200, book.view())
+            else:
+                b = self.body_json()
+                if lan and "copy" in b:
+                    self.reply(200, {"copied": book.copy(b["copy"])})
+                elif isinstance(b.get("job"), dict):
+                    j = book.update(b["job"], b.get("project"))
+                    self.reply(200 if j else 400, {"state": j["state"]} if j else {"error": "that job isn't this computer's"})
+                elif b.get("stop"):
+                    j = book.stop(str(b["stop"]))
+                    self.reply(200 if j else 404, {"state": j["state"]} if j else {"error": "that job isn't on this computer"})
+                elif isinstance(b.get("remove"), list):
+                    book.remove(b["remove"])
+                    self.reply(200, {"ok": True})
+                else:
+                    self.reply(400, {"error": "send job, stop or remove"})
+
         def print_route(self, path: str):
             """Print 3D: /og/print/setup, POST /og/print, /og/print/<id>, /og/print/<id>/<file>."""
             desk = print_desk()
@@ -1459,7 +1498,13 @@ def make_handler(cfg: dict, lan: bool = False):
             elif path == "/og/print/setup":
                 self.reply(200, desk.start_setup(self.body_json().get("models") is not False) if post else desk.status())
             elif path == "/og/print" and post:
-                code, body = desk.start(self.body_json())
+                b, book = self.body_json(), job_book()
+                if book and book.stopped({"id": b.get("session")}):
+                    self.reply(409, {"error": "Stopped."})
+                    return
+                code, body = desk.start(b)
+                if book and code == 200 and b.get("session"):
+                    book.checking(str(b["session"]), body["id"], "styled" if b.get("style") else "print")
                 self.reply(code, body)
             else:
                 bits = path.split("/")[3:]
@@ -1499,7 +1544,19 @@ def make_handler(cfg: dict, lan: bool = False):
                         return
                 except Exception:  # noqa: BLE001
                     pass
-            note_use(port)
+            book = tag = None
+            if port == COMFY_PORT and body and self.command == "POST" and urlsplit(target).path == "/prompt":
+                try:  # a render: into the job history
+                    tag = (json.loads(body).get("extra_data") or {}).get("og") or {}
+                    book = job_book()
+                except Exception:  # noqa: BLE001
+                    pass
+                if book and book.stopped(tag):
+                    self.reply(409, {"error": {"message": "Stopped."}})  # from another device
+                    return
+            heard, working = b"", real_use(port, self.command, target)
+            if working:
+                note_use(port)
             try:
                 before_engine(port, self.command, target)
             except Exception as e:  # noqa: BLE001
@@ -1522,11 +1579,21 @@ def make_handler(cfg: dict, lan: bool = False):
             self.send_header("Content-Type", resp.getheader("Content-Type", "application/octet-stream"))
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
+            if book and resp.status == 200:
+                try:  # noted before the answer goes back, so it's in the book even if the device is gone
+                    heard = resp.read()
+                    pid = json.loads(heard).get("prompt_id")
+                    if pid:
+                        book.queued(tag, str(pid))
+                except Exception as e:  # noqa: BLE001
+                    log(f"Job history: {type(e).__name__}")
             try:
                 while True:
-                    chunk = resp.read1(65536)
+                    chunk, heard = heard or resp.read1(65536), b""
                     if not chunk:
                         break
+                    if working:
+                        note_use(port)  # a long answer is still being written
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
                     self.wfile.flush()
                 self.wfile.write(b"0\r\n\r\n")
@@ -1942,9 +2009,12 @@ def disk_map(root: str, me: str, least: float = 5e8, most: int = 40, rest=lambda
     closed = 0
     root, me = root.rstrip("\\/") + os.sep, os.path.normcase(me)
     todo = [(root, "", True)]             # folder, the label its files count for, may it be split up?
+    seen = 0
     while todo:
         folder, label, split = todo.pop()
-        rest()
+        seen += 1
+        if seen % 50 == 0:
+            rest()                        # Windows makes the shortest pause 15 ms: once per folder took an hour
         try:
             entries = list(os.scandir(folder))
         except OSError:
@@ -2044,7 +2114,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -2130,22 +2200,81 @@ def print_desk(fetch=fetch_bytes):
     knew about, so the first use downloads og_print.py itself. None when it can't be had."""
     with _print_lock:
         if _print["desk"] is None:
-            path = os.path.join(HERE, "og_print.py")
             try:
-                if not os.path.exists(path):
-                    data = fetch(KIT_RAW + "og_print.py")
-                    compile(data.decode("utf-8"), "og_print.py", "exec")
-                    with open(path + ".new", "wb") as f:
-                        f.write(data)
-                    os.replace(path + ".new", path)
-                import importlib.util
-                spec = importlib.util.spec_from_file_location("og_print", path)
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                _print["desk"] = mod.PrintDesk(HERE, ROOT, log)
+                _print["desk"] = kit_module("og_print", fetch).PrintDesk(HERE, ROOT, log)
             except Exception as e:  # noqa: BLE001
                 log(f"Print 3D isn't available: {e}")
         return _print["desk"]
+
+
+def kit_module(name: str, fetch=fetch_bytes):
+    """Load one of the kit's own Python files, downloading it first if this computer doesn't have it yet."""
+    path = os.path.join(HERE, name + ".py")
+    if not os.path.exists(path):
+        data = fetch(KIT_RAW + name + ".py")
+        compile(data.decode("utf-8"), name + ".py", "exec")
+        with open(path + ".new", "wb") as f:
+            f.write(data)
+        os.replace(path + ".new", path)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def comfy_call(path: str, body: dict | None = None):
+    req = urllib.request.Request(f"http://127.0.0.1:{COMFY_PORT}{path}", method="GET" if body is None else "POST",
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def comfy_progress(pid: str) -> dict:
+    with _progress_lock:
+        return dict(COMFY_PROGRESS.get(pid) or {})
+
+
+_book: dict = {"it": None, "retry": 0.0}
+_book_lock = threading.Lock()
+
+
+def job_book(fetch=fetch_bytes):
+    """Kit 1.9.18 job history (og_jobs.py). None when it can't be had: renders carry on without it."""
+    with _book_lock:
+        if _book["it"] is None and time.time() >= _book["retry"]:
+            try:
+                _book["it"] = kit_module("og_jobs", fetch).JobBook(
+                    os.path.join(HERE, "logs"), lan_me, comfy_call, desk=print_desk, log=log, progress=comfy_progress,
+                    off=forge_is_off, error_text=comfy_error_text)
+            except Exception as e:  # noqa: BLE001
+                _book["retry"] = time.time() + 300
+                log(f"The job history isn't available: {e}")
+        return _book["it"]
+
+
+def jobs_loop() -> None:
+    """Follow every job to its end and keep the other computer's copy up to date (home Wi-Fi)."""
+    while True:
+        time.sleep(4)
+        try:
+            book = job_book()
+            busy = bool(book and book.tick())
+            for p in lan_live() if book else []:
+                key = lan_load()["trust"].get(p["id"])
+                items = book.news(p["id"]) if key else []
+                if items:
+                    conn, r = lan_request(p, key, "POST", "/og/jobs", json.dumps({"copy": items}).encode())
+                    r.read()
+                    conn.close()
+                    if r.status == 200:
+                        book.told(p["id"], items)
+            if not busy:
+                time.sleep(6)
+        except Exception as e:  # noqa: BLE001
+            log(f"Job history: {type(e).__name__}")
+            time.sleep(30)
 
 
 def print_resume() -> None:
@@ -3958,6 +4087,7 @@ def main() -> None:
     threading.Thread(target=disk_map_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()
     threading.Thread(target=print_resume, daemon=True).start()
+    threading.Thread(target=jobs_loop, daemon=True).start()
     if cfg.get("home_link", True):
         threading.Thread(target=lan_door_loop, args=(cfg,), daemon=True).start()
         threading.Thread(target=lan_beacon_loop, args=(cfg,), daemon=True).start()

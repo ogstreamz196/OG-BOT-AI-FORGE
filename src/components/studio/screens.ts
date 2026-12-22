@@ -18,6 +18,7 @@ const defs = {
   Forge: screen(() => import("./Forge"), "Forge"),
   ImageGen: screen(() => import("./ImageGen"), "ImageGen"),
   Print3D: screen(() => import("./Print3D"), "Print3D"),
+  JobHistory: screen(() => import("./JobHistory"), "JobHistory"),
   Music: screen(() => import("./Music"), "Music"),
   Hardware: screen(() => import("./Hardware"), "Hardware"),
   Sentinel: screen(() => import("./Sentinel"), "Sentinel"),

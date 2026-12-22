@@ -216,6 +216,7 @@ export type PrintReport = {
   min_height_mm?: number;
   max_height_mm?: number;
   supports?: boolean;
+  printer?: PrinterId;
 };
 export type PrintJob = { id: string; state: "running" | "done"; step?: string; report?: PrintReport; error?: string };
 export type PrintSetup = {
@@ -259,12 +260,13 @@ export async function checkModel(
   printer: PrinterId,
   onStep: (s: string) => void,
   signal?: AbortSignal,
+  session?: string,
 ): Promise<{ id: string; report: PrintReport }> {
-  return printJob(base, { ...model, height_mm: heightMm, printer }, onStep, signal);
+  return printJob(base, { ...model, height_mm: heightMm, printer, session }, onStep, signal);
 }
 
 /** Build the coloured, textured, based version of a model that passed. */
-export const styleModel = (base: string, style: StyleBody, onStep: (s: string) => void, signal?: AbortSignal) => printJob(base, { style }, onStep, signal);
+export const styleModel = (base: string, style: StyleBody, onStep: (s: string) => void, signal?: AbortSignal, session?: string) => printJob(base, { style, session }, onStep, signal);
 
 async function printJob(base: string, body: unknown, onStep: (s: string) => void, signal?: AbortSignal): Promise<{ id: string; report: PrintReport }> {
   const { id } = await getJson<{ id: string }>(`${base}/og/print`, post(body));

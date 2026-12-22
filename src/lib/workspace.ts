@@ -139,6 +139,15 @@ export const workspace = {
     projects[name] = { ...(TEMPLATES[template] ?? BLANK) };
     set({ project: name, files: { ...projects[name]! }, active: "index.html" });
   },
+  /** Open a project that came from another device. Never overwrites one here: a clash gets a number. Returns its name. */
+  adopt(name: string, files: Files) {
+    const same = (f?: Files) => !!f && Object.keys(f).length === Object.keys(files).length && Object.keys(files).every((k) => f[k] === files[k]);
+    let as = name;
+    for (let n = 2; projects[as] && !same(projects[as]); n++) as = `${name}-${n}`;
+    projects[as] = { ...files };
+    set({ project: as, files: { ...files }, active: "index.html" in files ? "index.html" : (Object.keys(files)[0] ?? "index.html") });
+    return as;
+  },
   reset() {
     remember();
     set({ files: { ...(TEMPLATES[state.project] ?? BLANK) } });

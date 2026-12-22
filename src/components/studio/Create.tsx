@@ -19,6 +19,7 @@ import { pingComfy } from "@/lib/image-gen";
 import { models } from "@/lib/models";
 import { useGallery } from "@/lib/gallery";
 import { CreationImage } from "./CreationImage";
+import { RecentJobs } from "./JobHistory";
 import {
   classifyCreation,
   creationRouterPrompt,
@@ -259,7 +260,7 @@ export function Create() {
       {note && <div className="mt-1 text-[11px] text-destructive">{note}</div>}
       {llmCount === 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
-          <span className="flex-1 text-foreground/90">
+          <span className="min-w-60 flex-1 text-foreground/90">
             <b>Turn on a machine to create.</b> Enhance and making things need OG BOT&apos;s AI on
             the Intel PC, the Pocket 4 or the RTX 5080 dock. New computer or old kit? Run the
             1-click setup.
@@ -370,6 +371,8 @@ export function Create() {
             <span className="block text-xs text-muted-foreground">Turn a photo into a 3D printer file. Beast mode only.</span>
           </span>
         </button>
+
+        <RecentJobs />
 
         <section aria-label="Ideas to try">
           <p className="og-eyebrow mb-2">Try one</p>

@@ -69,7 +69,7 @@ function Swatches({ palette, value, onPick, label }: { palette: string[]; value:
 }
 
 /** Colour, texture and base for a model that passed the print check, live; the laptop builds and re-checks the file. */
-export function PrintStyle({ base, id, report, shape, views, front, printer, onError }: { base: string; id: string; report: PrintReport; shape: Shape; views: PhotoView[]; front: Quarter; printer: PrinterId; onError: (m: string | null) => void }) {
+export function PrintStyle({ base, id, report, shape, views, front, printer, session, onError }: { base: string; id: string; report: PrintReport; shape: Shape; views: PhotoView[]; front: Quarter; printer: PrinterId; session?: string | undefined; onError: (m: string | null) => void }) {
   const raw = useRef<{ front: Quarter; rgb: Uint8Array } | null>(null);
   const fromPhotos = (f: Quarter, many: number) => {
     if (raw.current?.front !== f) raw.current = { front: f, rgb: photoColours(shape, views, f) };
@@ -215,7 +215,7 @@ export function PrintStyle({ base, id, report, shape, views, front, printer, onE
             body.base = plate.view;
             if (plate.name) body.text = { polys: plate.name.letters.flatMap((x) => [x.outline, ...x.holes]), rise: plate.name.rise, colour: plate.name.colour };
           }
-          const r = await styleModel(base, body, (step) => setBusy({ file, step }), ac.signal);
+          const r = await styleModel(base, body, (step) => setBusy({ file, step }), ac.signal, session);
           if (!r.report.ok) throw new Error(r.report.reasons.join(" "));
           setBuilt({ look, name: typed, ...r });
           from = r.id;

@@ -1,3 +1,4 @@
+import { newJobId } from "@/lib/jobs";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Clapperboard,
@@ -318,8 +319,9 @@ export function MusicVideo({ initialPrompt }: { initialPrompt?: string } = {}) {
         ? batch()
         : comfyBatch(vEngine, list, { cutSec: cut, ...(vEngine === "custom" ? { template } : {}) });
     if (!items) return;
+    const og = { id: newJobId(), kind: "video", title: songTitle.trim() || themes.slice(0, 60) || "Music video", total: items.length };
     for (const it of items) {
-      const r = await queueComfy(comfyUrl, it.prompt);
+      const r = await queueComfy(comfyUrl, it.prompt, og);
       setQueued((q) => ({ ...q, [it.scene_id]: r.ok ? "queued" : r.message }));
       if (r.ok && r.promptId) setPromptIds((p) => ({ ...p, [it.scene_id]: r.promptId! }));
     }

@@ -25,6 +25,7 @@ import {
   Sparkles,
   Terminal,
   Box,
+  History,
 } from "lucide-react";
 import { SplitView } from "@/components/studio/SplitView";
 import { EngineBadge } from "@/components/studio/EngineBadge";
@@ -49,6 +50,7 @@ const {
   Forge,
   ImageGen,
   Print3D,
+  JobHistory,
   Music,
   Hardware,
   Sentinel,
@@ -60,6 +62,7 @@ const {
   MusicVideo,
   SetupGuide,
 } = screens;
+import { JobsButton } from "@/components/studio/JobHistory";
 import { DevSignIn } from "@/components/studio/DevSignIn";
 import { useDevAuth } from "@/lib/dev-auth";
 import { useDriveLink } from "@/lib/drive-link";
@@ -102,6 +105,7 @@ type ToolId =
   | "forge"
   | "image"
   | "print3d"
+  | "history"
   | "music"
   | "hardware"
   | "sentinel"
@@ -139,6 +143,14 @@ const TOOLS: {
     icon: Box,
     C: Print3D,
     dev: true,
+  },
+  {
+    id: "history",
+    label: "Job history",
+    hint: "What's running and what's done",
+    group: "Make",
+    icon: History,
+    C: JobHistory,
   },
   {
     id: "music",
@@ -309,7 +321,11 @@ function Studio() {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
-      if (TOOLS.some((t) => t.id === id) || id === "settings" || id === "dash")
+      if (id === "build") {
+        setView("build");
+        setOverlayRaw(null);
+        setBack(null);
+      } else if (TOOLS.some((t) => t.id === id) || id === "settings" || id === "dash")
         setOverlayRaw(id as Overlay);
     };
     window.addEventListener(OPEN_TOOL_EVENT, onOpen);
@@ -459,6 +475,7 @@ function Studio() {
               <Eye className="h-4 w-4" /> <span className="hidden xl:inline">Customer view</span>
             </button>
           )}
+          <JobsButton active={overlay === "history"} onClick={() => setOverlay("history")} />
           {effectiveDev && (
             <>
               <IconBtn

@@ -1522,6 +1522,210 @@ class PrintDeskTests(unittest.TestCase):
             ogds.HERE, ogds._print["desk"] = here, desk
 
 
+class RealUseTests(unittest.TestCase):
+    def test_asking_if_the_engine_is_there_is_not_use(self):
+        o, c = ogds.OLLAMA_PORT, ogds.COMFY_PORT
+        for port, method, target in ((o, "GET", "/api/tags"), (o, "GET", "/api/ps"), (o, "POST", "/api/show"), (c, "GET", "/queue")):
+            self.assertFalse(ogds.real_use(port, method, target), target)
+        for port, target in ((o, "/api/chat"), (o, "/api/generate"), (o, "/api/pull"), (o, "/v1/chat/completions"), (c, "/prompt")):
+            self.assertTrue(ogds.real_use(port, "POST", target), target)
+
+
+class JobHistoryTests(unittest.TestCase):
+    """Job history (kit 1.9.18): jobs reach their end with nobody watching, on any device."""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.now, self.hist = [1_000_000.0], {}
+        self.queue = {"queue_running": [], "queue_pending": []}
+        self.asked, self.desk, self.who = [], None, ["pocket"]
+        self.mod = ogds.kit_module("og_jobs")
+        self.book = self.make()
+
+    def tearDown(self):
+        ogds.shutil.rmtree(self.d, ignore_errors=True)
+
+    def make(self, me=None):
+        def comfy(path, body=None):
+            if body is not None:
+                self.asked.append((path, body)); return {}
+            if path == "/queue":
+                return self.queue
+            pid = path.split("/")[-1]
+            return {pid: self.hist[pid]} if pid in self.hist else {}
+        return self.mod.JobBook(self.d if me is None else os.path.join(self.d, me), lambda: me or self.who[0], comfy,
+                                desk=lambda: self.desk, clock=lambda: self.now[0], log=lambda m: None)
+
+    def item(self, sid):
+        return next(j for j in self.book.view()["items"] if j["id"] == sid)
+
+    def test_a_render_is_followed_after_the_studio_closes(self):
+        self.book.queued({"id": "job-aaaa", "kind": "image", "title": "a fox"}, "p1")
+        self.queue["queue_running"] = [[0, "p1"]]
+        self.assertTrue(self.book.tick()); self.assertEqual(self.item("job-aaaa")["step"], "Working")
+        self.queue["queue_running"] = []
+        self.hist["p1"] = {"status": {"status_str": "success"}, "outputs": {"9": {"images": [
+            {"filename": "x.png", "subfolder": "", "type": "temp"}, {"filename": "a.png", "subfolder": "", "type": "output"}]}, "3": {"text": ["hi"]}}}
+        self.book.tick()
+        j = self.item("job-aaaa")
+        self.assertEqual((j["state"], [f["filename"] for f in j["files"]]), ("done", ["a.png"]))
+        self.assertFalse(self.book.tick())
+        self.assertEqual(self.make().view()["items"][0]["state"], "done")  # kept over a restart
+
+    def test_failed_stopped_and_lost_renders_say_so(self):
+        for pid in ("p1", "p2", "p3"):
+            self.book.queued({}, pid)  # from an older page: no name, still kept
+        self.hist["p1"] = {"status": {"status_str": "error", "messages": [["execution_error", {"exception_message": "boom"}]]}}
+        self.hist["p2"] = {"status": {"status_str": "error", "messages": [["execution_interrupted", {}]]}}
+        self.book.tick(); self.now[0] += 60; self.book.tick()
+        self.assertEqual([self.item(f"run-p{i}")["state"] for i in (1, 2, 3)], ["failed", "stopped", "running"])
+        self.assertEqual(self.item("run-p1")["error"], "boom")
+        self.now[0] += 60; self.book.tick()
+        self.assertEqual(self.item("run-p3")["state"], "failed")
+
+    def test_many_scenes_are_one_job(self):
+        tag = {"id": "job-video", "kind": "video", "title": "song", "total": 3}
+        done = {"status": {"status_str": "success"}, "outputs": {}}
+        self.book.queued(tag, "p1"); self.hist["p1"] = done
+        self.book.tick()
+        self.assertEqual((self.item("job-video")["state"], self.item("job-video")["finished"]), ("running", 1))
+        for p in ("p2", "p3"):
+            self.book.queued(tag, p); self.hist[p] = done
+        self.book.tick()
+        self.assertEqual(self.item("job-video")["state"], "done")
+
+    def desk_stub(self, ok=True):
+        class Desk:
+            jobs, asked = {}, []
+            def start(s, b):
+                s.asked.append(b); jid = f"20261222-00000{len(s.asked)}-abcdef"
+                s.jobs[jid] = {"state": "running", "step": "Checking"}
+                return 200, {"id": jid}
+            def job(s, jid):
+                return s.jobs.get(jid)
+        Desk.jobs, Desk.asked = {}, []
+        self.desk = Desk()
+        return self.desk
+
+    def test_a_3d_model_is_finished_when_the_studio_was_closed_halfway(self):
+        desk, sid = self.desk_stub(), "job-print"
+        self.book.update({"id": sid, "kind": "print", "title": "3D", "meta": {"height_mm": 80, "printer": "h3c", "evil": {}}})
+        self.book.queued({"id": sid}, "p1")
+        self.hist["p1"] = {"status": {"status_str": "success"}, "outputs": {"5": {"images": [{"filename": "m.png", "type": "output"}],
+                                                                                "3d": [{"filename": "m.glb", "subfolder": "3d", "type": "output"}]}}}
+        self.book.tick()
+        self.assertEqual((self.item(sid)["state"], desk.asked), ("running", []))  # the studio is still there
+        self.now[0] += 200; self.book.tick()
+        self.assertEqual(desk.asked, [{"comfy": {"filename": "m.glb", "subfolder": "3d", "type": "output"}, "height_mm": 80, "printer": "h3c"}])
+        jid = next(iter(desk.jobs)); desk.jobs[jid] = {"state": "done", "report": {"ok": True}}
+        self.book.tick()
+        self.assertEqual((self.item(sid)["state"], self.item(sid)["print"]), ("done", jid))
+        # colours later, from any device
+        self.book.checking(sid, "20261222-000009-abcdef", "styled")
+        self.assertEqual(self.item(sid)["state"], "running")
+        desk.jobs["20261222-000009-abcdef"] = {"state": "done", "report": {"ok": True}}
+        self.book.tick()
+        self.assertEqual((self.item(sid)["state"], self.item(sid)["styled"]), ("done", "20261222-000009-abcdef"))
+
+    def test_a_model_that_fails_its_check_is_never_called_done(self):
+        desk, sid = self.desk_stub(), "job-print"
+        self.book.update({"id": sid, "kind": "print", "title": "3D"})
+        self.book.checking(sid, "20261222-000001-abcdef", "print")
+        desk.jobs["20261222-000001-abcdef"] = {"state": "done", "report": {"ok": False, "reasons": ["too thin"]}}
+        self.now[0] += 200; self.book.tick()
+        self.assertEqual((self.item(sid)["state"], self.item(sid)["error"], self.item(sid)["print"]), ("failed", "too thin", ""))
+
+    def test_stop_from_another_device(self):
+        self.book.update({"id": "job-print", "kind": "print", "title": "3D"})
+        self.book.queued({"id": "job-print"}, "p1"); self.queue["queue_running"] = [[0, "p1"]]
+        self.assertEqual(self.book.stop("job-print")["state"], "stopped")
+        self.assertIn(("/interrupt", {}), self.asked)
+        self.assertTrue(self.book.stopped({"id": "job-print"}))
+        self.assertEqual(self.book.update({"id": "job-print", "state": "running"})["state"], "stopped")
+        self.asked.clear(); self.book.queued({"id": "job-next", "kind": "image"}, "p2")  # p1 still leaving the card
+        self.book.stop("job-next")
+        self.assertNotIn(("/interrupt", {}), self.asked)  # never someone else's render
+
+    def test_builds_keep_the_website_and_say_when_they_were_cut_off(self):
+        b = {"id": "job-build", "kind": "build", "title": "a cafe site"}
+        self.book.update(b); self.now[0] += 200; self.book.tick()
+        self.assertEqual(self.item("job-build")["state"], "interrupted")
+        self.book.update({**b, "state": "done", "meta": {"reply": "Made it"}}, {"name": "cafe", "files": {"index.html": "<h1>", "x": 5}})
+        self.assertEqual(self.book.project("job-build"), {"name": "cafe", "files": {"index.html": "<h1>"}})
+        self.assertEqual(self.item("job-build")["meta"]["project"], "cafe")
+        for bad in ("../jobs", "", "job-nope"):
+            self.assertIsNone(self.book.project(bad))
+        self.book.remove(["job-build"])
+        self.assertIsNone(self.book.project("job-build")); self.assertEqual(self.book.view()["items"], [])
+
+    def test_the_other_computer_gets_a_copy(self):
+        self.book.queued({"id": "job-aaaa", "kind": "image", "title": "a fox"}, "p1")
+        intel = self.make("intel")
+        items = self.book.news("intel"); self.assertEqual(len(items), 1)
+        self.assertEqual(intel.copy(items), 1); self.book.told("intel", items)
+        self.assertEqual(self.book.news("intel"), [])
+        self.assertEqual(intel.view()["items"][0]["machine"], "pocket")
+        self.now[0] += 500; intel.tick()
+        self.assertEqual(intel.view()["items"][0]["state"], "running")  # only its own computer decides
+        self.assertIsNone(intel.stop("job-aaaa"))
+        self.assertEqual(self.book.copy([{**items[0], "title": "changed"}]), 0)  # nobody rewrites our own jobs
+        self.assertEqual(intel.copy([{"id": "../../x", "machine": "pocket"}, "junk", {"id": "job-bbbb", "machine": "evil"}]), 0)
+        intel.remove(["job-aaaa"]); self.assertEqual(intel.copy(items), 0)
+
+    def test_the_list_never_grows_forever(self):
+        for i in range(self.mod.JOBS_MAX + 5):
+            self.now[0] += 1; self.book.queued({"id": f"job-{i:04}"}, f"p{i}")
+        self.assertEqual(len(self.book.jobs), self.mod.JOBS_MAX); self.assertNotIn("job-0000", self.book.jobs)
+
+    def test_over_http(self):
+        """A real render request through the drive server lands in the book, and its answer still reaches the studio."""
+        from unittest import mock
+        import threading, urllib.error, urllib.request
+        from http.server import BaseHTTPRequestHandler
+        got = []
+
+        class Comfy(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                got.append(ogds.json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                body = b'{"prompt_id": "abc-123", "number": 1}'
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+        comfy = ogds.ThreadingHTTPServer(("127.0.0.1", 0), Comfy)
+        srv = ogds.ThreadingHTTPServer(("127.0.0.1", 0), ogds.make_handler({**ogds.DEFAULT_CONFIG}))
+        for s in (comfy, srv):
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        def call(path, body=None, headers=None):
+            r = urllib.request.Request(base + path, data=None if body is None else ogds.json.dumps(body).encode(), headers=headers or {})
+            return ogds.json.load(urllib.request.urlopen(r, timeout=5))
+        with mock.patch.dict(ogds._book, {"it": self.book}), mock.patch.object(ogds, "COMFY_PORT", comfy.server_address[1]), \
+                mock.patch.object(ogds, "forge_is_off", lambda: False), mock.patch.object(ogds, "before_engine", lambda *a: None):
+            try:
+                body = {"prompt": {"1": {}}, "extra_data": {"og": {"id": "job-aaaa", "kind": "image", "title": "a fox"}}}
+                self.assertEqual(call("/comfy/prompt", body), {"prompt_id": "abc-123", "number": 1})
+                self.assertEqual(got, [body])
+                self.assertEqual(call("/og/jobs")["items"][0]["title"], "a fox")
+                self.assertEqual(call("/og/jobs", {"stop": "job-aaaa"}), {"state": "stopped"})
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    call("/comfy/prompt", body)
+                self.assertEqual((e.exception.code, len(got)), (409, 1))
+                call("/og/jobs", {"job": {"id": "job-site", "kind": "build", "title": "t", "state": "done"}, "project": {"name": "n", "files": {"a": "b"}}})
+                self.assertEqual(call("/og/jobs/job-site/project"), {"name": "n", "files": {"a": "b"}})
+                for path, b, code in (("/og/jobs/x/y", None, 404), ("/og/jobs", {"copy": []}, 400), ("/og/jobs", {"stop": "nope"}, 404)):
+                    with self.assertRaises(urllib.error.HTTPError) as e:
+                        call(path, b)
+                    self.assertEqual(e.exception.code, code, path)
+                with self.assertRaises(urllib.error.HTTPError) as e:  # from the internet without a sign-in
+                    call("/og/jobs", None, {"CF-Connecting-IP": "1.2.3.4", "Cf-Ray": "x"})
+                self.assertEqual(e.exception.code, 401)
+            finally:
+                for s in (srv, comfy):
+                    s.shutdown(); s.server_close()
+
+
 try:
     import trimesh, manifold3d, pymeshfix, fast_simplification  # noqa: E401,F401
     MESH = True

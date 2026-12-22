@@ -19,6 +19,7 @@ import driveWatcher from "../../../scripts/drive-watcher.ps1?raw";
 import driveServer from "../../../scripts/og-drive-server.py?raw";
 import selfRepair from "../../../scripts/og_self_repair.py?raw";
 import printDesk from "../../../scripts/og_print.py?raw";
+import jobBook from "../../../scripts/og_jobs.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
 import { useEngineStatus } from "@/lib/engine-status";
@@ -54,6 +55,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_print.py",
     content: printDesk,
     what: "Print 3D: checks and repairs a 3D model and saves printer-ready files.",
+  },
+  {
+    name: "og_jobs.py",
+    content: jobBook,
+    what: "Job history: follows every job to its end, so you can leave or change device.",
   },
   {
     name: "launch-hub.bat",

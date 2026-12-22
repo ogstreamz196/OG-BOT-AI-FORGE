@@ -5,6 +5,8 @@ import { prepareEngine, setGpuBusy, useDriveLink } from "@/lib/drive-link";
 import { cancelRender } from "@/lib/comfy-progress";
 import { queueComfy, randomSeed, viewUrl } from "@/lib/image-gen";
 import { supabase } from "@/lib/supabase";
+import { leadJob, openedPrint, useJobs, type LeadJob } from "@/lib/jobs";
+import { openTool } from "@/lib/open-tool";
 import {
   checkModel,
   comfyCanPrint,
@@ -53,7 +55,7 @@ type Photo = { canvas: HTMLCanvasElement; url: string; was?: Photo };
 const IDEAS = ["Make it sharp and clean, remove blur and glare", "Remove everything around the object", "Make thin parts thicker and sturdier"];
 type Photos = Partial<Record<ViewId, Photo>>;
 type Model = { comfy: OutFile } | { url: string };
-type Result = { id: string; report: PrintReport; shape: Shape | null; views: PhotoView[]; front: Quarter; match: number | null; printer: PrinterId };
+type Result = { id: string; report: PrintReport; shape: Shape | null; views: PhotoView[]; front: Quarter; match: number | null; printer: PrinterId; session?: string | undefined };
 type Cut = { masks: HTMLCanvasElement[]; boxes: Box[]; notes: string[]; views: PhotoView[] };
 
 async function loadPhoto(file: Blob, max = 3072): Promise<Photo> {
@@ -65,6 +67,16 @@ async function loadPhoto(file: Blob, max = 3072): Promise<Photo> {
   canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();
   return { canvas, url: canvas.toDataURL("image/jpeg", 0.8) };
+}
+
+/** A tiny picture of the front photo, so the job is easy to spot in the history. */
+function thumb(c: HTMLCanvasElement): string {
+  const k = 96 / Math.max(c.width, c.height);
+  const t = document.createElement("canvas");
+  t.width = Math.max(1, Math.round(c.width * k));
+  t.height = Math.max(1, Math.round(c.height * k));
+  t.getContext("2d")!.drawImage(c, 0, 0, t.width, t.height);
+  return t.toDataURL("image/jpeg", 0.6);
 }
 
 async function upload(comfy: string, canvas: HTMLCanvasElement, name: string): Promise<string> {
@@ -130,14 +142,21 @@ export function Print3D() {
   const [ask, setAsk] = useState("");
   const [applied, setApplied] = useState("");
   const [tries, setTries] = useState<1 | 3>(3);
-  const [step, setStep] = useState<string | null>(null);
+  const [step, showStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warn, setWarn] = useState<string[]>([]);
   const [model, setModel] = useState<{ m: Model; views: PhotoView[] } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [askMeshy, setAskMeshy] = useState(false);
   const abort = useRef<AbortController | null>(null);
-  useEffect(() => () => abort.current?.abort(), []);
+  // Leaving this screen doesn't stop the work: it carries on, and Job history has it.
+  const lead = useRef<LeadJob | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const setStep = (t: string | null) => {
+    showStep(t);
+    if (t) lead.current?.step(t);
+  };
+  const elsewhere = useJobs().find((j) => j.kind === "print" && j.state === "running");
 
   const refresh = useCallback(async () => {
     if (!base) return;
@@ -159,16 +178,27 @@ export function Print3D() {
   const sizeOk = Number.isFinite(mm) && mm >= 5 && mm <= 1000;
   const busy = step !== null;
 
-  const run = async (job: (signal: AbortSignal) => Promise<void>) => {
+  const run = async (kind: "print" | "image", title: string, job: (signal: AbortSignal) => Promise<Result | null | void>) => {
     const ac = new AbortController();
     abort.current = ac;
     setError(null);
     setResult(null);
+    const front = photos.front;
+    const led = (lead.current = leadJob(
+      base!,
+      { kind, title, meta: { height_mm: mm, printer: kitPrinter, ...(front ? { thumb: thumb(front.canvas) } : {}) } },
+      () => ac.abort(),
+    ));
+    await led.ready;
     try {
-      await job(ac.signal);
+      const r = await job(ac.signal);
+      if (r && !r.report.ok) led.close("failed", { error: r.report.reasons.join(" ") });
+      else led.close(ac.signal.aborted && !r ? "stopped" : "done", r ? { print: r.id } : {});
     } catch (e) {
+      led.close(ac.signal.aborted ? "stopped" : "failed", { error: ac.signal.aborted ? "" : (e as Error).message });
       if (!ac.signal.aborted) setError((e as Error).message);
     } finally {
+      lead.current = null;
       setStep(null);
     }
   };
@@ -179,8 +209,8 @@ export function Print3D() {
   const check = async (m: Model, views: PhotoView[], label: string, signal: AbortSignal): Promise<Result> => {
     const say = (t: string) => setStep(label + t);
     say("Checking and repairing");
-    const r = await checkModel(base!, m, mm, kitPrinter, say, signal);
-    const out: Result = { ...r, shape: null, views, front: 0, match: null, printer };
+    const r = await checkModel(base!, m, mm, kitPrinter, say, signal, lead.current?.id);
+    const out: Result = { ...r, shape: null, views, front: 0, match: null, printer, session: lead.current?.id };
     if (!r.report.ok) return out;
     try {
       const shape = readShape(readStl(await (await printFile(base!, r.id, "preview.stl")).arrayBuffer()));
@@ -192,7 +222,7 @@ export function Print3D() {
 
   const comfyRun = async (graph: Record<string, unknown>, label: string, signal: AbortSignal) => {
     const comfy = `${base}/comfy`;
-    const q = await queueComfy(comfy, graph);
+    const q = await queueComfy(comfy, graph, lead.current ? { id: lead.current.id, kind: lead.current.kind, title: lead.current.title } : undefined);
     if (!q.ok || !q.promptId) throw new Error(q.message);
     const t0 = Date.now();
     try {
@@ -238,7 +268,7 @@ export function Print3D() {
 
   /** Change the photos with words. Always from the photos as added, so wording can be tuned without wearing them out. */
   const changePhotos = () =>
-    run(async (signal) => {
+    run("image", `Photo change: ${ask.trim()}`, async (signal) => {
       const comfy = `${base}/comfy`;
       const words = ask.trim();
       setGpuBusy(true);
@@ -275,8 +305,9 @@ export function Print3D() {
     setApplied("");
   };
 
+  const printTitle = `3D print, ${height} mm${applied ? `: ${applied}` : ""}`;
   const makeOnGpu = () =>
-    run(async (signal) => {
+    run("print", printTitle, async (signal) => {
       const comfy = `${base}/comfy`;
       setGpuBusy(true);
       setModel(null);
@@ -324,10 +355,11 @@ export function Print3D() {
         setGpuBusy(false);
         if (best) (setModel({ m: best.m, views: best.views }), setResult(best)); // also after Stop: the best so far
       }
+      return best;
     });
 
   const makeWithMeshy = () =>
-    run(async (signal) => {
+    run("print", `${printTitle} (Meshy)`, async (signal) => {
       setAskMeshy(false);
       setModel(null);
       setWarn([]);
@@ -342,8 +374,32 @@ export function Print3D() {
       const url = await meshyModel(token, images, (p) => setStep(`Meshy is building it · ${p}%`), signal);
       const views = cut?.views ?? [];
       setModel({ m: { url }, views });
-      setResult(await check({ url }, views, "", signal));
+      const made = await check({ url }, views, "", signal);
+      setResult(made);
+      return made;
     });
+
+  // Opened from Job history, maybe on another device than the one that made it.
+  useEffect(() => {
+    const want = base ? openedPrint.take() : null;
+    if (!want || !base) return;
+    showStep("Opening your model");
+    void (async () => {
+      try {
+        const r = await fetch(`${base}/og/print/${want.id}`);
+        const report = r.ok ? ((await r.json()) as { report?: PrintReport }).report : undefined;
+        if (!report) throw new Error("That model isn't on this computer any more.");
+        const shape = readShape(readStl(await (await printFile(base, want.id, "preview.stl")).arrayBuffer()));
+        setResult({ id: want.id, report, shape, views: [], front: 0, match: null, printer: report.printer ?? printer, session: want.session });
+        setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        showStep(null);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base]);
 
   if (!beast)
     return (
@@ -359,6 +415,14 @@ export function Print3D() {
   const p = setup?.progress;
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      {elsewhere && !busy && (
+        <div role="status" className="og-hairline flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card/60 p-3 text-sm text-foreground">
+          <span>A 3D print is already being made. {elsewhere.step}</span>
+          <Btn variant="ghost" onClick={() => openTool("history")}>
+            See it
+          </Btn>
+        </div>
+      )}
       {!ready && (
         <Panel title="One-time setup">
           {setupErr ? (
@@ -554,6 +618,7 @@ export function Print3D() {
         )}
       </Panel>
 
+      <div ref={resultRef} className="empty:hidden">
       {result && (
         <Panel title={result.report.ok ? "Ready to print" : "Not printable yet"}>
           <div className="flex items-start gap-2 text-sm text-foreground">
@@ -573,7 +638,7 @@ export function Print3D() {
           {result.report.ok && !result.shape && <p className="mt-2 text-sm text-muted-foreground">The 3D view didn't load. Check it again to see it and download it.</p>}
           {result.report.ok && result.shape && base && (
             <Suspense fallback={<div className="mt-3 h-80 rounded-xl bg-background/60 sm:h-[28rem]" />}>
-              <PrintStyle key={result.id} base={base} id={result.id} report={result.report} shape={result.shape} views={result.views} front={result.front} printer={result.printer} onError={setError} />
+              <PrintStyle key={result.id} base={base} id={result.id} report={result.report} shape={result.shape} views={result.views} front={result.front} printer={result.printer} session={result.session} onError={setError} />
             </Suspense>
           )}
           {error && (
@@ -598,8 +663,13 @@ export function Print3D() {
           })()}
         </Panel>
       )}
+      </div>
       {model && !busy && (
-        <Btn variant="ghost" className="self-start" disabled={!sizeOk} onClick={() => void run(async (s) => setResult(await check(model.m, model.views, "", s)))}>
+        <Btn variant="ghost" className="self-start" disabled={!sizeOk} onClick={() => void run("print", printTitle, async (s) => {
+          const made = await check(model.m, model.views, "", s);
+          setResult(made);
+          return made;
+        })}>
           Check again at {height} mm
         </Btn>
       )}
