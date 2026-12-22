@@ -220,6 +220,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `%ProgramData%\\OG-BOT\\gpu.json` (`cards_loop`, every 5 s; the other PC hears `card` in the hello) for which card is free: not rendering
   (or within 3 min of it), not chatting, not in game mode. The idle check asks Ollama when it last answered (`ollama_last_used`),
   so the engine's work keeps the model loaded. The reading side is `gpu-seat.ts` + `local-ai.ts` in the OG BOT repo.
+- Kit 1.9.23 (the owner, 2026-12-22: "Give me a 1 click file on desktop to run"): the Intel gets "OG BOT reconnect signal engine.bat" (`reconnect_step`) until its
+  signal engine has updated (it then writes `ENGINE_STATUS`). It opens the PC engine page, then runs OG BOT's `?file=reconnect-setup`. Progress: `diag.reconnect`.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

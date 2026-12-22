@@ -1318,6 +1318,29 @@ class ForgeSwitchTests(unittest.TestCase):
         self.assertFalse(ogds.lan_firewall_bat(d, run))
         self.assertFalse(os.path.exists(path))
 
+    def test_one_click_engine_reconnect_file(self):
+        """The owner, 2026-12-22: "Give me a 1 click file on desktop to run"."""
+        import re, tempfile
+        from unittest import mock
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        path, keep = os.path.join(d, ogds.RECONNECT_BAT), {"desk": d, "done_at": 0.0}
+        self.assertEqual(ogds.reconnect_file(d, False, 1000, keep), "waiting for one click")
+        raw = open(path, "rb").read()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
+        text = raw.decode("ascii")
+        self.assertIn("-Verb RunAs", text)
+        self.assertIn("file=reconnect-setup", text)
+        self.assertLess(text.index("admin/signals?tab=engine"), text.index("-Verb RunAs"))  # the page opens as the owner
+        for label in re.findall(r"goto (\w+)", text):
+            self.assertIn(f"\r\n:{label}\r\n", text)
+        self.assertEqual(ogds.reconnect_file(d, True, 2000, keep), "engine updated")
+        self.assertTrue(os.path.exists(path))   # its window may still be open
+        ogds.reconnect_file(d, True, 2601, keep)
+        self.assertFalse(os.path.exists(path))
+        with mock.patch.object(ogds, "machine_id", lambda hw: "pocket"), \
+             mock.patch.object(ogds, "reconnect_file", lambda *a: self.fail("only the Intel gets it")):
+            ogds.reconnect_step()
+
     def test_desktop_switches_script(self):
         ps = ogds.switches_script(r"E:\OFFLINE FORGE\OG BOT\python\pythonw.exe",
                                   r"E:\OFFLINE FORGE\OG BOT\OG-BOT\og-drive-server.py", r"E:\OFFLINE FORGE\OG BOT\OG-BOT")

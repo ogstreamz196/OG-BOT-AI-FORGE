@@ -38,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.22"
+VERSION = "1.9.23"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1167,11 +1167,78 @@ def apps_keeper_step(app: str, running: bool, installed: bool, keep_on: bool, no
     return True
 
 
+# Kit 1.9.23 (the owner, 2026-12-22: "Give me a 1 click file on desktop to run"): OG BOT stopped taking the Intel's
+# engine key on 13 December, so the engine there got no updates. This file opens the page to approve the code on, then
+# runs OG BOT's own reconnect script. Engines since 17 December write ENGINE_STATUS: once that's there, it's done.
+RECONNECT_BAT = "OG BOT reconnect signal engine.bat"
+RECONNECT_TEXT = r"""@echo off
+title OG BOT reconnect signal engine
+rem Gives the signal engine on this PC a new key, once you approve the code on ogbot.co.uk.
+net session >nul 2>&1
+if not errorlevel 1 goto admin
+start "" "https://ogbot.co.uk/admin/signals?tab=engine"
+set "OGME=%~f0"
+powershell -NoProfile -Command "Start-Process -FilePath $env:OGME -Verb RunAs"
+if errorlevel 1 echo You need to click Yes when Windows asks. Double-click this file to try again.
+if errorlevel 1 pause
+exit /b
+:admin
+set "OGPS=%TEMP%\og-signal-engine-reconnect.ps1"
+curl -fsSL -o "%OGPS%" "https://ogbot.co.uk/api/public/signal-engine?file=reconnect-setup"
+if errorlevel 1 goto offline
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OGPS%"
+if errorlevel 1 exit /b 1
+(goto) 2>nul & del "%~f0"
+:offline
+echo.
+echo  Couldn't reach ogbot.co.uk. Check the internet connection and double-click this file again.
+echo.
+pause
+"""
+reconnect_keep: dict = {"desk": "", "done_at": 0.0}
+
+
+def reconnect_file(desk: str, updated: bool, now: float, keep: dict) -> str:
+    """Keeps the one-click file on the desktop until the engine has updated. Tested."""
+    path = os.path.join(desk, RECONNECT_BAT)
+    there = os.path.exists(path)
+    if updated:
+        keep["done_at"] = keep["done_at"] or now
+        if there and now - keep["done_at"] > 600:  # its window may still be open
+            os.remove(path)
+        return "engine updated"
+    if not there:
+        with open(path, "w", encoding="ascii", newline="\r\n") as f:
+            f.write(RECONNECT_TEXT)
+        log(f"Desktop: double-click '{RECONNECT_BAT}' once and click Yes")
+    return "waiting for one click"
+
+
+def reconnect_step() -> None:
+    if machine_id(state["hardware"]) != "intel":
+        return
+    try:
+        desk = reconnect_keep["desk"]
+        if not desk:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+                               capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+            desk = r.stdout.strip()
+            if not os.path.isdir(desk):
+                state["reconnect"] = "no desktop folder"
+                return
+            reconnect_keep["desk"] = desk
+        state["reconnect"] = reconnect_file(desk, os.path.exists(ENGINE_STATUS), time.time(), reconnect_keep)
+    except Exception as e:  # noqa: BLE001
+        state["reconnect"] = type(e).__name__
+        log(f"Reconnect file skipped: {e}")
+
+
 def apps_keeper_loop() -> None:
     if not IS_WIN:
         return
     while True:
         time.sleep(60)
+        reconnect_step()
         try:
             st = apps_status()
             state["apps"] = st
@@ -1809,7 +1876,7 @@ def register(cfg: dict) -> None:
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
-            "clear_note": state.get("clear_note"), "at": int(time.time())}
+            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "at": int(time.time())}
     try:
         with open(os.path.join(HERE, "logs", "cleared.json"), encoding="utf-8") as f:
             diag["storage"] = {**(diag["storage"] or {}), "cleared": json.load(f)}  # as it stands now, even half-way
