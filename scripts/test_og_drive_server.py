@@ -541,6 +541,27 @@ class BeastTuneTests(unittest.TestCase):
         self.assertIn("ollama_default_models", r["ai"])
         self.assertNotIn("some person", json.dumps(r))
 
+    def test_disk_map_adds_up_and_keeps_private_names_out(self):
+        import json, tempfile
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        me = os.path.join(d, "Users", "some person")
+
+        def put(size, *parts):
+            p = os.path.join(d, *parts); os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.truncate(size)
+        put(9000, "pagefile.sys"); put(5000, "Program Files", "Big App", "deep", "a.bin"); put(100, "Program Files", "Small", "b")
+        put(7000, "Users", "some person", "Documents", "secret plans", "x.doc"); put(3000, "Users", "other person", "y")
+        put(4000, "Users", "some person", "AppData", "Local", "Temp", "z", "t")
+        os.symlink(os.path.join(d, "Program Files"), os.path.join(d, "linked"))
+        r = ogds.disk_map(d, me, least=1000, rest=lambda: None)
+        got = {x["name"].replace("/", "\\"): x for x in r["biggest"]}
+        self.assertEqual(list(got), ["pagefile.sys", "Users\\You\\Documents", "Program Files\\Big App",
+                                     "Users\\You\\AppData\\Local\\Temp", "Users\\another account"])
+        for word in ("some person", "other person", "secret", "x.doc"):
+            self.assertNotIn(word, json.dumps(r))
+        self.assertEqual(ogds.disk_map(d, me, least=1000, most=2, rest=lambda: None)["biggest"], r["biggest"][:2])
+
     def test_idle_minutes(self):
         self.assertEqual(ogds.idle_minutes({}, "ultra"), 60)
         self.assertEqual(ogds.idle_minutes({}, "handheld"), 15)

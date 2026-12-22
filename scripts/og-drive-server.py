@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.15"
+VERSION = "1.9.16"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1918,7 +1918,83 @@ def storage_report() -> dict:
             out["removed"] = json.load(f)
     except (OSError, ValueError):
         pass
+    try:
+        with open(os.path.join(HERE, "logs", "disk-map.json"), encoding="utf-8") as f:
+            out["system_drive"] = json.load(f)
+    except (OSError, ValueError):
+        pass
     return out
+
+
+# Folders worth looking inside; everything else is one total (kit 1.9.16; the owner, 2026-12-22: "what is taking up so
+# much space on c drive"). Only sizes and program folder names leave the PC: never file names, the account's name, or
+# what's inside Documents, Pictures and the like.
+SPLIT_UP = {"", "program files", "program files (x86)", "programdata", "programdata\\package cache", "users", "users\\you",
+            "users\\you\\appdata", "users\\you\\appdata\\local", "users\\you\\appdata\\local\\programs",
+            "users\\you\\appdata\\local\\packages", "users\\you\\appdata\\roaming", "users\\you\\appdata\\locallow",
+            "program files (x86)\\steam", "program files (x86)\\steam\\steamapps", "program files (x86)\\steam\\steamapps\\common",
+            "program files\\epic games", "program files\\modifiablewindowsapps", "xboxgames", "games", "windows"}
+
+
+def disk_map(root: str, me: str, least: float = 5e8, most: int = 40, rest=lambda: time.sleep(0.001)) -> dict:
+    """What fills a drive: its biggest folders, read-only. Links and cloud files that aren't on the disk don't count. Tested."""
+    sizes: dict[str, int] = {}
+    closed = 0
+    root, me = root.rstrip("\\/") + os.sep, os.path.normcase(me)
+    todo = [(root, "", True)]             # folder, the label its files count for, may it be split up?
+    while todo:
+        folder, label, split = todo.pop()
+        rest()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            closed += 1                   # Windows keeps some folders to itself (restore points)
+            continue
+        for e in entries:
+            try:
+                st = e.stat(follow_symlinks=False)
+                flags = getattr(st, "st_file_attributes", 0)
+                if e.is_symlink() or flags & 0x400:            # a link or junction: counted where it really is
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    inside = split
+                    name = label
+                    if split:
+                        own = os.path.normcase(e.path) == me
+                        name = "\\".join(filter(None, [label, "You" if own else e.name]))
+                        if label.lower() == "users" and not own and e.name.lower() not in ("public", "default"):
+                            name = "Users\\another account"
+                        inside = name.lower() in SPLIT_UP
+                    todo.append((e.path, name, inside))
+                elif not flags & 0x441000:                     # OneDrive files kept only online
+                    at = e.name if split and not label and e.name.lower().endswith(".sys") else (label + " (loose files)" if split else label)
+                    sizes[at] = sizes.get(at, 0) + st.st_size
+            except OSError:
+                continue
+    big = sorted(((n, s) for n, s in sizes.items() if s >= least), key=lambda x: -x[1])[:most]
+    return {"at": int(time.time()), "counted_gb": round(sum(sizes.values()) / 1e9, 1), "closed": closed,
+            "biggest": [{"name": n.strip(), "gb": round(s / 1e9, 1)} for n, s in big]}
+
+
+def disk_map_loop(cfg: dict) -> None:
+    """Once a day on the Pocket 4, whose C: is nearly full. The answer waits in logs/disk-map.json between starts."""
+    if not IS_WIN or machine_id(state["hardware"]) != "pocket":
+        return
+    saved = os.path.join(HERE, "logs", "disk-map.json")
+    time.sleep(120)
+    while True:
+        try:
+            if not os.path.exists(saved) or time.time() - os.path.getmtime(saved) > 86400:
+                found = disk_map(os.environ.get("SystemDrive", "C:"), os.environ.get("USERPROFILE", ""))
+                os.makedirs(os.path.dirname(saved), exist_ok=True)
+                with open(saved, "w", encoding="utf-8") as f:
+                    json.dump(found, f)
+                state["storage"] = storage_report()
+                if state["online"] and state["public_url"]:
+                    register(cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"Disk map skipped: {e}")
+        time.sleep(3600)
 
 
 def storage_loop(cfg: dict) -> None:
@@ -3861,6 +3937,7 @@ def main() -> None:
     threading.Thread(target=intel_cleanup, daemon=True).start()
     threading.Thread(target=remove_ollama_app, daemon=True).start()
     threading.Thread(target=storage_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=disk_map_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()
     threading.Thread(target=print_resume, daemon=True).start()
     if cfg.get("home_link", True):
