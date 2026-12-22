@@ -129,3 +129,4 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
   itself: copies while running, tests the copy, switches over, compares every file, then removes the old folder. It waits and says why
   in Settings → Machines if D: is missing, a plug-in drive or too full. `WHAT IS WHERE.txt` there explains the subfolders.
 - Kit 1.9.13: the switch-over to a new home is done by the kit itself (`--switch-to`), and goes back if the new home stays silent.
+- Kit 1.9.14: the Pocket has only the Forge's own Ollama (`OG BOT\ollama\bin`); the separate app on C: is removed. The Intel still uses the app.

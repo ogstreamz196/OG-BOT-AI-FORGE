@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.13"
+VERSION = "1.9.14"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2396,6 +2396,64 @@ def pocket_tidy() -> None:
         f.write(str(int(time.time())))
 
 
+# The separate Ollama app on the Pocket's C: (kit 1.9.14; the owner, 2026-12-22: "Yes remove the Ollama app from C drive").
+# Not its own uninstaller: that stops every Ollama on the computer and can remove models. The app's own chats and
+# settings (%LOCALAPPDATA%\Ollama) stay.
+REMOVE_OLLAMA_PS = r"""$ErrorActionPreference = 'SilentlyContinue'
+$d = '@DIR@'
+$in = { param($p) $p -and $p.Trim('"').StartsWith($d + '\', [StringComparison]::OrdinalIgnoreCase) }
+Get-CimInstance Win32_Process | Where-Object { & $in $_.ExecutablePath } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Start-Sleep 3
+Remove-Item -LiteralPath $d -Recurse -Force
+if (Test-Path -LiteralPath $d) { exit 1 }
+foreach ($l in @('Ollama.lnk', 'Startup\Ollama.lnk')) { Remove-Item -LiteralPath (Join-Path $env:APPDATA ('Microsoft\Windows\Start Menu\Programs\' + $l)) -Force }
+Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { & $in $_.GetValue('UninstallString') } | Remove-Item -Recurse -Force
+$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+$old = $k.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+if ($old) {
+  $new = @($old -split ';' | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ne $d }) -join ';'
+  if ($new -ne $old) { $k.SetValue('Path', $new, $k.GetValueKind('Path')) }
+}
+exit 0
+"""
+
+
+def remove_ollama_app(delay_s: float = 240) -> bool:
+    """Once, on the Pocket 4 home, and only when the Forge's own Ollama works. Tested."""
+    marker = os.path.join(HERE, "logs", "ollama-app-removed")
+    app = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama")
+    if not os.environ.get("LOCALAPPDATA") or machine_id(state["hardware"]) != "pocket" or not is_home_root() or os.path.exists(marker):
+        return False
+    time.sleep(delay_s)
+    try:
+        if os.path.isdir(app):
+            own = os.path.join(ROOT, "ollama", "bin", "ollama.exe")
+            flags = 0x08000000 if IS_WIN else 0
+            if not os.path.exists(own) or subprocess.run([own, "--version"], capture_output=True, timeout=60, creationflags=flags).returncode:
+                log("The Ollama app on C: stays: the Forge's own Ollama doesn't start")
+                return False
+            while time.time() - last_use["ollama"] < 120:  # let a chat finish
+                time.sleep(10)
+            size = folder_size(app)
+            r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                                REMOVE_OLLAMA_PS.replace("@DIR@", app.replace("'", "''"))],
+                               capture_output=True, timeout=300, creationflags=flags)
+            if r.returncode or os.path.isdir(app):
+                log("Part of the Ollama app on C: is still in use; trying again at the next start")
+                return False
+            log(f"Removed the separate Ollama app from C: ({size / 1e9:.1f} GB freed)")
+            if not port_open(OLLAMA_PORT):
+                start_engines(state["tier"])  # it was the one running
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+        state["storage"] = storage_report()
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"Removing the Ollama app: {e}; trying again at the next start")
+        return False
+
+
 # ── 5c. home Wi-Fi link (kit 1.9.7) ────────────────────────────────────────────
 # The owner, 2026-12-17: "Make the Pocket and Intel connect over home Wi-Fi without internet as primary
 # connection." Each drive server says hello on the home network (UDP broadcast, no secrets in it) and opens a
@@ -3796,6 +3854,7 @@ def main() -> None:
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     threading.Thread(target=intel_cleanup, daemon=True).start()
+    threading.Thread(target=remove_ollama_app, daemon=True).start()
     threading.Thread(target=storage_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()
     threading.Thread(target=print_resume, daemon=True).start()

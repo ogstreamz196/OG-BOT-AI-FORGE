@@ -177,6 +177,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   Kit 1.9.13: `switch_to_home`'s detached PowerShell never ran on Windows (both moves only finished at a restart). `run_switch` now
   starts this program again with `--switch-to` (`cmd /c start`, like `restart_self`); `switch_helper` stops the old home, starts the
   new one and goes back if it doesn't answer in 4 minutes (`logs/switch-failed-<version>`). Never use DETACHED_PROCESS for PowerShell.
+- Kit 1.9.14: `remove_ollama_app` removes the separate Ollama app from the Pocket's C: once (owner approved 2026-12-22), only when the
+  Forge's own Ollama starts; `%LOCALAPPDATA%\Ollama` (its chats and settings) stays. The Intel needs its Ollama app: never there.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

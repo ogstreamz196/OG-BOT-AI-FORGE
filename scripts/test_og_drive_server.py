@@ -751,6 +751,38 @@ class RelocateTests(unittest.TestCase):
         self.assertEqual((c[:3], c[-2:]), (["cmd", "/c", "start"], ["--switch-to", self.new]))
         self.assertNotIn("creationflags", k)  # detached is what never ran
 
+    def test_ollama_app_goes_once_and_only_when_the_forge_has_its_own(self):
+        """The owner, 2026-12-22: "Yes remove the Ollama app from C drive"."""
+        from types import SimpleNamespace
+        from unittest import mock
+        app = os.path.join(self.d, "local", "Programs", "Ollama")
+        self.put(self.d, "local/Programs/Ollama/ollama.exe", "x"); self.put(self.d, "local/Ollama/db.sqlite", "chats")
+        ran, started = [], []
+
+        def run(cmd, **k):
+            ran.append(cmd)
+            if cmd[0] == "powershell":
+                shutil.rmtree(app)
+            return SimpleNamespace(returncode=0)
+        who = ["intel"]
+        with self.at(self.new), mock.patch.dict(ogds.os.environ, {"LOCALAPPDATA": os.path.join(self.d, "local")}), \
+                mock.patch.object(ogds, "machine_id", lambda h: who[0]), mock.patch.object(ogds, "is_home_root", lambda *a: True), \
+                mock.patch.object(ogds.subprocess, "run", run), mock.patch.object(ogds, "port_open", lambda p: False), \
+                mock.patch.object(ogds, "start_engines", started.append), mock.patch.dict(ogds.last_use, {"ollama": 0}), \
+                mock.patch.dict(ogds.state, {"storage": None}):
+            self.assertFalse(ogds.remove_ollama_app(0))  # the Intel runs on that app
+            who[0] = "pocket"
+            self.assertFalse(ogds.remove_ollama_app(0))  # the Forge has no Ollama of its own here
+            self.assertTrue(os.path.isdir(app)); self.assertEqual(ran, [])
+            self.put(self.new, "ollama/bin/ollama.exe", "x")
+            self.assertTrue(ogds.remove_ollama_app(0))
+            self.assertFalse(ogds.remove_ollama_app(0))  # once: one installed later stays
+        self.assertEqual([c[0] for c in ran][1:], ["powershell"])
+        self.assertIn(app, ran[1][-1]); self.assertEqual(len(started), 1)
+        self.assertTrue(os.path.exists(os.path.join(self.d, "local", "Ollama", "db.sqlite")))
+        for o, c in ("{}", "()", "[]"):
+            self.assertEqual(ogds.REMOVE_OLLAMA_PS.count(o), ogds.REMOVE_OLLAMA_PS.count(c))
+
     def test_a_copy_that_doesnt_start_is_never_used(self):
         self.assertIsNotNone(ogds.new_home_works(self.new))
 
