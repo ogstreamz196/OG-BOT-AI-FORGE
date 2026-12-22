@@ -9,11 +9,11 @@ The owner, 2026-12-22, asked to clear these five leftovers: "Yes clear". Nothing
   5. Windows.old, the previous Windows: needs an administrator, so a one-click file goes on the desktop. It looks for
      personal files first and clears nothing if it finds any; Windows' own Disk Cleanup does the clearing.
 """
-import ctypes
 import json
 import os
 import shutil
 import stat
+import subprocess
 import time
 
 BAT = "OG BOT clear old Windows.bat"
@@ -175,18 +175,20 @@ def clear_folder(p: str) -> int:
     return before - (size_of(p) if os.path.isdir(p) else 0)
 
 
-def empty_bin(drive: str) -> int:
-    """Empty one drive's recycle bin the way Explorer does. Returns the bytes freed."""
-    class Info(ctypes.Structure):
-        _fields_ = [("cbSize", ctypes.c_ulong), ("i64Size", ctypes.c_longlong), ("i64NumItems", ctypes.c_longlong)]
-    info = Info()
-    info.cbSize = ctypes.sizeof(Info)
-    root = ctypes.c_wchar_p(drive.rstrip("\\") + "\\")
-    if ctypes.windll.shell32.SHQueryRecycleBinW(root, ctypes.byref(info)) or not info.i64NumItems:
-        return 0
-    if ctypes.windll.shell32.SHEmptyRecycleBinW(None, root, 7):  # no questions, no window, no sound
-        raise OSError("the recycle bin didn't empty")
-    return info.i64Size
+def empty_bin(drive: str, run=subprocess.run) -> int:
+    """Empty one drive's recycle bin with Windows' own command. Its own process with a time limit: asked from inside the
+    drive server it never came back on the Pocket (kit 1.9.20). Returns the bytes freed."""
+    letter = drive[:1]
+    before = shutil.disk_usage(drive + os.sep).free
+    r = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             f"$ErrorActionPreference='Stop'; try {{ Clear-RecycleBin -DriveLetter {letter} -Force -Confirm:$false }} catch {{ exit 1 }}"],
+            capture_output=True, timeout=900, creationflags=0x08000000)
+    freed = max(0, shutil.disk_usage(drive + os.sep).free - before)
+    if r.returncode and not freed:  # Windows also says "failed" for a bin that's already empty: then the folder is tiny
+        left = size_of(os.path.join(drive + os.sep, "$Recycle.Bin"))
+        if left > 1_000_000:
+            raise OSError("Windows didn't empty it")
+    return freed
 
 
 def read(path: str) -> dict:
@@ -205,6 +207,12 @@ class Clearer:
         self.logs, self.env, self.desk, self.running, self.log, self.bin = logs, env, desk, running, log, bin_
         self.saved, self.old_report = os.path.join(logs, "cleared.json"), os.path.join(logs, "windows-old.json")
 
+    def save(self, d: dict) -> None:
+        os.makedirs(self.logs, exist_ok=True)
+        with open(self.saved + ".part", "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(self.saved + ".part", self.saved)
+
     def step(self) -> bool:
         """One round. True when nothing is left to do."""
         d = read(self.saved)
@@ -212,9 +220,11 @@ class Clearer:
         jobs = {k: (lambda ps=ps: sum(clear_folder(p) for p in ps)) for k, ps in leftovers(self.env).items()}
         jobs["recycle_bin"] = lambda: self.bin(self.env.get("SystemDrive") or "C:")
         waiting = []
+        notes = d["notes"] = {}
         for label, job in jobs.items():
             if label in done:
                 continue
+            self.save({**d, "doing": label})  # shows where it is, and where it stopped
             if label == "gradle" and self.running(("java.exe", "studio64.exe", "gradle.exe")) or label == "npm" and self.running(("npm.exe",)):
                 waiting.append(label)  # it's being used: later
                 continue
@@ -223,12 +233,16 @@ class Clearer:
                 self.log(f"Cleared from C: {label.replace('_', ' ')} ({done[label]} GB)")
             except Exception as e:  # noqa: BLE001
                 waiting.append(label)
+                notes[label] = f"{type(e).__name__} {getattr(e, 'winerror', None) or ''}".strip()
                 self.log(f"Clearing {label}: {type(e).__name__}; trying again soon")
         d["waiting"], d["at"] = waiting, int(time.time())
-        d["windows_old"] = self.windows_old()
-        os.makedirs(self.logs, exist_ok=True)
-        with open(self.saved, "w", encoding="utf-8") as f:
-            json.dump(d, f)
+        self.save(d)
+        try:
+            d["windows_old"] = self.windows_old()
+        except OSError as e:
+            d["windows_old"] = {"state": "no file on the desktop yet"}
+            notes["windows_old"] = f"{type(e).__name__} {getattr(e, 'winerror', None) or ''}".strip()
+        self.save(d)
         return not waiting and d["windows_old"].get("state") in ("gone", "mostly", "found")
 
     def windows_old(self) -> dict:

@@ -38,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.20"
+VERSION = "1.9.21"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1777,7 +1777,13 @@ def register(cfg: dict) -> None:
     # A small health report rides along (read by a Claude with database access when a machine is unreachable).
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
-            "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"), "at": int(time.time())}
+            "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
+            "clear_note": state.get("clear_note"), "at": int(time.time())}
+    try:
+        with open(os.path.join(HERE, "logs", "cleared.json"), encoding="utf-8") as f:
+            diag["storage"] = {**(diag["storage"] or {}), "cleared": json.load(f)}  # as it stands now, even half-way
+    except (OSError, ValueError):
+        pass
     body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"],
                        "p_hardware": {**state["hardware"], "diag": diag},
                        "p_machine": state["hardware"].get("machine") or "primary"}).encode()
@@ -2168,6 +2174,7 @@ def clear_loop(cfg: dict) -> None:
                 if state["online"] and state["public_url"]:
                     register(cfg)
         except Exception as e:  # noqa: BLE001
+            state["clear_note"] = type(e).__name__
             log(f"Clearing C: {e}")
         if done:
             return

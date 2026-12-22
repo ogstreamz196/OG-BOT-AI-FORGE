@@ -204,6 +204,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   "OG BOT clear old Windows.bat" on the desktop looks for personal files first, clears nothing if it finds any (or can't open a folder), else
   runs Windows' own Disk Cleanup for that one item. Results: `diag.storage.cleared` (`freed_gb`, `waiting`, `windows_old.state`: waiting for
   one click / found / gone / mostly / failed). `found` means ask the owner. Nothing else on C: is approved.
+  Kit 1.9.21: every step is saved as it goes (`doing`, `notes`, `diag.clear_note`) and the recycle bin has a time limit; 1.9.20 freed 15 GB, then said nothing.
 - Kit 1.9.20 card file (the owner, 2026-12-22: "use the 5080 for all analysts when free"): OG BOT's signal engine asks Ollama straight, so it reads
   `%ProgramData%\\OG-BOT\\gpu.json` (`cards_loop`, every 5 s; the other PC hears `card` in the hello) for which card is free: not rendering
   (or within 3 min of it), not chatting, not in game mode. The idle check asks Ollama when it last answered (`ollama_last_used`),

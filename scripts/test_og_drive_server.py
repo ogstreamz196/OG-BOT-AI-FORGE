@@ -2014,6 +2014,25 @@ class ClearTests(unittest.TestCase):
         self.assertTrue(self.clearer().step())
         self.assertFalse(os.path.exists(jar))
 
+    def test_says_where_it_is_and_what_went_wrong(self):
+        import types
+        from unittest import mock
+        self.put(self.local, "CrashDumps", "a.dmp")
+        self.put(self.sys, "Windows.old", "Windows", "a.dll")
+        saved = os.path.join(self.logs, "cleared.json")
+        seen = []
+        bin_ = lambda d: seen.append(self.mod.read(saved)) or 0  # noqa: E731
+        with mock.patch.object(self.mod.Clearer, "windows_old", mock.Mock(side_effect=PermissionError(13, "no"))):
+            self.assertFalse(self.clearer(bin_=bin_).step())
+        self.assertEqual(seen[0]["doing"], "recycle_bin")        # a hang here would show
+        self.assertIn("crash_files", seen[0]["freed_gb"])        # and what's done is already saved
+        d = self.mod.read(saved)
+        self.assertEqual(d["notes"], {"windows_old": "PermissionError"})
+        self.assertNotIn("doing", d)
+        self.assertNotIn(self.d, str(d))
+        ok = lambda *a, **k: types.SimpleNamespace(returncode=1)  # noqa: E731
+        self.assertGreaterEqual(self.mod.empty_bin(self.sys, ok), 0)  # already empty: Windows says "failed", that's fine
+
     def test_windows_old_only_with_the_owners_click(self):
         old = self.put(self.sys, "Windows.old", "Windows", "a.dll")
         bat = os.path.join(self.desk, self.mod.BAT)
