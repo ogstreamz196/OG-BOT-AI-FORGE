@@ -19,6 +19,7 @@ Standard library only (Python 3.8+).
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import hashlib
 import http.client
@@ -37,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.18"
+VERSION = "1.9.19"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1990,6 +1991,11 @@ def storage_report() -> dict:
             out["system_drive"] = json.load(f)
     except (OSError, ValueError):
         pass
+    try:
+        with open(os.path.join(HERE, "logs", "cleared.json"), encoding="utf-8") as f:
+            out["cleared"] = json.load(f)  # sizes and counts only
+    except (OSError, ValueError):
+        pass
     return out
 
 
@@ -2064,7 +2070,45 @@ def disk_map_loop(cfg: dict) -> None:
                     register(cfg)
         except Exception as e:  # noqa: BLE001
             log(f"Disk map skipped: {e}")
-        time.sleep(3600)
+        time.sleep(600)
+
+
+def programs_running(names: tuple[str, ...]) -> bool:
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
+                         timeout=30, creationflags=0x08000000).stdout.lower()
+    return any(f'"{n}"' in out for n in names)
+
+
+def clear_loop(cfg: dict) -> None:
+    """Kit 1.9.19 (the owner, 2026-12-22: "Yes clear"): five leftovers off the Pocket's C:, once (og_clear.py)."""
+    if not IS_WIN or machine_id(state["hardware"]) != "pocket" or not is_home_root():
+        return
+    time.sleep(60)
+    before = None
+    while True:
+        done = False
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+                               capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+            desk = r.stdout.strip()
+            logs = os.path.join(HERE, "logs")
+            done = kit_module("og_clear").Clearer(logs, os.environ, desk if os.path.isdir(desk) else "",
+                                                  programs_running, log=log).step()
+            now = storage_report()
+            told = {k: v for k, v in (now.get("cleared") or {}).items() if k != "at"}
+            if told != before:
+                if before is not None or told.get("freed_gb"):
+                    with contextlib.suppress(OSError):
+                        os.remove(os.path.join(logs, "disk-map.json"))  # measured again within 10 minutes
+                before = told
+                state["storage"] = now
+                if state["online"] and state["public_url"]:
+                    register(cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"Clearing C: {e}")
+        if done:
+            return
+        time.sleep(300)
 
 
 def storage_loop(cfg: dict) -> None:
@@ -2114,7 +2158,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -4085,6 +4129,7 @@ def main() -> None:
     threading.Thread(target=remove_ollama_app_loop, daemon=True).start()
     threading.Thread(target=storage_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=disk_map_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=clear_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()
     threading.Thread(target=print_resume, daemon=True).start()
     threading.Thread(target=jobs_loop, daemon=True).start()

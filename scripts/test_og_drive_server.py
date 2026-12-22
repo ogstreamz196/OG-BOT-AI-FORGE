@@ -1890,5 +1890,119 @@ class PrintStyleRulesTests(unittest.TestCase):
             self.assertIsInstance(ogp.read_style(bad), str, bad)
 
 
+class ClearTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.mod = ogds.kit_module("og_clear")
+        self.home, self.local = os.path.join(self.d, "me"), os.path.join(self.d, "me", "AppData", "Local")
+        self.sys, self.desk, self.logs = (os.path.join(self.d, n) for n in ("sys", "desk", "logs"))
+        os.makedirs(self.sys); os.makedirs(self.desk)
+        self.env = {"USERPROFILE": self.home, "LOCALAPPDATA": self.local, "SystemDrive": self.sys}
+
+    def put(self, *p):
+        path = os.path.join(*p)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("x" * 100)
+        return path
+
+    def clearer(self, running=lambda names: False, bin_=lambda d: 5_800_000_000):
+        return self.mod.Clearer(self.logs, self.env, self.desk, running, log=lambda s: None, bin_=bin_)
+
+    def test_only_the_approved_folders_go(self):
+        h, lo = self.home, self.local
+        gone = [self.put(h, ".gradle", "caches", "a", "b.jar"), self.put(h, ".gradle", "wrapper", "dists", "g.zip"),
+                self.put(lo, "CrashDumps", "app.dmp"), self.put(lo, "npm-cache", "_cacache", "x")]
+        os.chmod(gone[0], 0o400)
+        kept = [self.put(h, ".gradle", "gradle.properties"), self.put(h, ".gradle", "init.d", "k.gradle"),
+                self.put(h, ".android", "debug.keystore"), self.put(lo, "npm-cache", "_npx", "p"),
+                self.put(h, "Documents", "d.txt"), self.put(self.d, "elsewhere", "real.txt")]
+        os.symlink(os.path.join(self.d, "elsewhere"), os.path.join(h, ".gradle", "caches", "link"))
+        self.assertTrue(self.clearer().step())             # no Windows.old here: all done
+        for p in gone:
+            self.assertFalse(os.path.exists(p), p)
+        for p in kept:
+            self.assertTrue(os.path.exists(p), p)
+        d = self.mod.read(os.path.join(self.logs, "cleared.json"))
+        self.assertEqual(d["freed_gb"]["recycle_bin"], 5.8)
+        self.assertEqual(d["windows_old"]["state"], "gone")
+        self.assertNotIn(self.d, str(d))                   # no paths leave the PC
+        again = self.put(lo, "CrashDumps", "new.dmp")      # only once: what comes later stays
+        self.clearer(bin_=lambda x: self.fail("emptied twice")).step()
+        self.assertTrue(os.path.exists(again))
+
+    def test_a_linked_folder_is_left_alone(self):
+        real = self.put(self.d, "real", "keep.txt")
+        os.makedirs(self.local)
+        os.symlink(os.path.dirname(real), os.path.join(self.local, "CrashDumps"))
+        self.clearer().step()
+        self.assertTrue(os.path.exists(real))
+
+    def test_waits_while_in_use_and_after_an_error(self):
+        jar = self.put(self.home, ".gradle", "caches", "b.jar")
+
+        def bad(_):
+            raise OSError("in use")
+        self.assertFalse(self.clearer(lambda names: "java.exe" in names, bad).step())
+        self.assertTrue(os.path.exists(jar))
+        self.assertEqual(self.mod.read(os.path.join(self.logs, "cleared.json"))["waiting"], ["gradle", "recycle_bin"])
+        self.assertTrue(self.clearer().step())
+        self.assertFalse(os.path.exists(jar))
+
+    def test_windows_old_only_with_the_owners_click(self):
+        old = self.put(self.sys, "Windows.old", "Windows", "a.dll")
+        bat = os.path.join(self.desk, self.mod.BAT)
+        self.assertFalse(self.clearer().step())
+        self.assertTrue(os.path.exists(old))               # the kit itself never touches it
+        text = open(bat, "rb").read()
+        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
+        self.assertIn(b"-Verb RunAs", text)
+        self.assertNotIn(b"@PS1@", text)
+        self.assertIn(os.path.join(self.logs, "clear-windows-old.ps1").encode(), text)
+        for state, finished in (("failed", False), ("found", True), ("mostly", True)):
+            with open(os.path.join(self.logs, "windows-old.json"), "w", encoding="ascii") as f:
+                f.write('{"state":"%s","files":3,"at":1}' % state)
+            self.assertEqual(self.clearer().step(), finished, state)
+            self.assertEqual(os.path.exists(bat), not finished)
+
+    def test_the_loop_runs_and_reports(self):
+        import types
+        from unittest import mock
+        jar = self.put(self.home, ".gradle", "caches", "b.jar")
+        self.put(self.logs, "disk-map.json")
+        sent = []
+        run = lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=self.desk if a[0][0] == "powershell" else "")  # noqa: E731
+        mod = self.mod
+        orig = mod.Clearer.__init__
+
+        def init(me, *a, **k):
+            orig(me, *a, **{**k, "bin_": lambda d: 0})
+        old = {k: ogds.state[k] for k in ("online", "public_url", "hardware")}
+        ogds.state.update(online=True, public_url="u", hardware={"machine": "pocket"})
+        try:
+            with mock.patch.multiple(ogds, IS_WIN=True, HERE=os.path.dirname(self.logs), machine_id=lambda h: "pocket",
+                                     is_home_root=lambda: True, kit_module=lambda n: mod, register=lambda c: sent.append(dict(ogds.state["storage"]))), \
+                 mock.patch.object(ogds, "storage_report", lambda: {"cleared": mod.read(os.path.join(self.logs, "cleared.json"))}), \
+                 mock.patch.object(mod.Clearer, "__init__", init), mock.patch.object(ogds.subprocess, "run", run), \
+                 mock.patch.object(ogds.time, "sleep", lambda s: None), mock.patch.dict(os.environ, self.env):
+                ogds.clear_loop({})
+        finally:
+            ogds.state.update(old)
+        self.assertFalse(os.path.exists(jar))
+        self.assertEqual(sent[0]["cleared"]["windows_old"]["state"], "gone")
+        self.assertFalse(os.path.exists(os.path.join(self.logs, "disk-map.json")))
+
+    def test_the_script_looks_before_it_clears(self):
+        ps = self.mod.PS1
+        self.assertLess(ps.index("Save 'found'"), ps.index("/sagerun:719"))
+        self.assertLess(ps.index("exit 1"), ps.index("Start-Process"))
+        self.assertIn("if ($script:n -or $script:shut)", ps)  # a folder it can't open counts as "don't"
+        self.assertNotIn("Remove-Item ", ps)               # only Windows' own Disk Cleanup removes anything
+        self.assertEqual(ps.count("{"), ps.count("}"))
+        self.assertTrue(ps.isascii() and self.mod.BAT_TEXT.isascii())
+
+
 if __name__ == "__main__":
     unittest.main()

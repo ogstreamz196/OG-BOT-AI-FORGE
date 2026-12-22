@@ -20,6 +20,7 @@ import driveServer from "../../../scripts/og-drive-server.py?raw";
 import selfRepair from "../../../scripts/og_self_repair.py?raw";
 import printDesk from "../../../scripts/og_print.py?raw";
 import jobBook from "../../../scripts/og_jobs.py?raw";
+import clearUp from "../../../scripts/og_clear.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
 import { useEngineStatus } from "@/lib/engine-status";
@@ -60,6 +61,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_jobs.py",
     content: jobBook,
     what: "Job history: follows every job to its end, so you can leave or change device.",
+  },
+  {
+    name: "og_clear.py",
+    content: clearUp,
+    what: "Clears the leftovers you approved from the Pocket's C: drive, once.",
   },
   {
     name: "launch-hub.bat",

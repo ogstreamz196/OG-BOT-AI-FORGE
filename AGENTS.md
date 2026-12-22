@@ -199,6 +199,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   total); work with several steps uses `leadJob` and calls `close`. Closing a screen never cancels a render. A 3D print left halfway is
   checked by the computer itself (`_check_alone`). New job types: add the tag, nothing else.
   Also 1.9.18: only real work counts as AI use (`real_use`), not the studio's 15 s status checks.
+- Kit 1.9.19 C: clean-up (the owner, 2026-12-22: "Yes clear", Pocket home only): `scripts/og_clear.py` (`Clearer`, from `clear_loop`) clears, once
+  each, Gradle's caches (never its settings), crash files, npm's download cache and the recycle bin. `Windows.old` needs an administrator:
+  "OG BOT clear old Windows.bat" on the desktop looks for personal files first, clears nothing if it finds any (or can't open a folder), else
+  runs Windows' own Disk Cleanup for that one item. Results: `diag.storage.cleared` (`freed_gb`, `waiting`, `windows_old.state`: waiting for
+  one click / found / gone / mostly / failed). `found` means ask the owner. Nothing else on C: is approved.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says
