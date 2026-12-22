@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.12"
+VERSION = "1.9.13"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2934,16 +2934,16 @@ def handover_due(here: str, home_txt: str | None, exists=os.path.exists) -> str 
     return home if exists(os.path.join(home, "OG-BOT", "launch-hub.bat")) else None
 
 
-def switch_command(root: str, vbs: str) -> str:
-    """PowerShell that stops everything running from the drive (this server too) and the old watcher, then
-    starts the watcher in home mode. Built from one template so the braces always match. Pure + tested."""
-    q = lambda s: s.replace("'", "''")  # noqa: E731
-    template = ("Start-Sleep 3; $r='@ROOT@'; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and "
+def stop_command(root: str, keep_pid: int) -> str:
+    """PowerShell that stops everything running from that folder and the old watcher, but not the helper that runs it,
+    nor an Explorer window that shows the folder. Built from one template so the braces always match. Pure + tested."""
+    template = ("$r='@ROOT@'; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ProcessId -ne @KEEP@ -and "
                 "(($_.ExecutablePath -and $_.ExecutablePath.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) -or "
-                "($_.CommandLine -and ($_.CommandLine.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or "
+                "($_.CommandLine -and $_.Name -match '^(python|pythonw|powershell|cmd|ollama|cloudflared|node|git)' -and "
+                "($_.CommandLine.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or "
                 "$_.CommandLine.Contains('drive-watcher.ps1')))) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
-                "-ErrorAction SilentlyContinue }; Start-Sleep 3; Start-Process wscript.exe -ArgumentList ('\"' + '@VBS@' + '\"')")
-    return template.replace("@ROOT@", q(root)).replace("@VBS@", q(vbs))
+                "-ErrorAction SilentlyContinue }")
+    return template.replace("@ROOT@", root.replace("'", "''")).replace("@KEEP@", str(int(keep_pid)))
 
 
 def move_home_due(cfg: dict, machine: str, root: str = ROOT) -> str | None:
@@ -3221,7 +3221,7 @@ def switch_to_home(home: str) -> None:
             f.write(f'@start "OG-BOT" /min "{launcher}" auto\r\n')
     if not IS_WIN:
         return
-    run_switch(vbs)
+    run_switch(home)
 
 
 def startup_vbs() -> str:
@@ -3229,10 +3229,73 @@ def startup_vbs() -> str:
     return os.path.join(startup, "og-bot-drive-watcher.vbs")
 
 
-def run_switch(vbs: str) -> None:
-    log("Pocket 4 home ready: switching from the drive now")
-    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", switch_command(ROOT, vbs)],
-                     creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window, detached
+def run_switch(new: str) -> None:
+    """Hand over to the new home: a second copy of this program (`--switch-to`, started like a kit update restarts)
+    does it. Until kit 1.9.12 a detached PowerShell was meant to, which Windows never ran: only the next restart of the
+    Pocket moved it over."""
+    log(f"New home ready: switching to {new} now")
+    subprocess.Popen(["cmd", "/c", "start", "OG-BOT switch", "/min", sys.executable,
+                      os.path.join(HERE, "og-drive-server.py"), "--switch-to", new], cwd=HERE)
+
+    def still_here() -> None:
+        time.sleep(420)  # the helper stops this program long before that
+        move_stage("failed", to=new[:1], error="the switch-over didn't happen; it's done at the next restart of this computer")
+    threading.Thread(target=still_here, daemon=True).start()
+
+
+def switch_failed_file() -> str:
+    return os.path.join(HERE, "logs", f"switch-failed-{VERSION}")
+
+
+def server_answers() -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/og/status", timeout=5) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def start_server_at(root: str) -> None:
+    py = os.path.join(root, "ComfyUI_windows_portable", "python_embeded", "python.exe")
+    kit = os.path.join(root, "OG-BOT")
+    subprocess.Popen(["cmd", "/c", "start", "OG-BOT drive server", "/min", py if os.path.exists(py) else sys.executable,
+                      os.path.join(kit, "og-drive-server.py")], cwd=kit)
+
+
+def stop_old_home() -> bool:
+    """Stop everything of the old home except this helper. True when its drive server is gone."""
+    for _ in range(3):
+        subprocess.run(["powershell", "-NoProfile", "-Command", stop_command(ROOT, os.getpid())],
+                       capture_output=True, timeout=120, creationflags=0x08000000 if IS_WIN else 0)
+        for _ in range(10):
+            if not port_open(PORT):
+                return True
+            time.sleep(1)
+    return False
+
+
+def switch_helper(new: str, wait_s: int = 240) -> bool:
+    """`--switch-to <home>`: stop the old home, start the new one, go back to the old one if it doesn't answer. Tested."""
+    ok = False
+    time.sleep(3)  # let the one that started this finish what it was saying
+    if stop_old_home():
+        start_server_at(new)
+        end = time.time() + wait_s
+        while not ok and time.time() < end:
+            time.sleep(3)
+            ok = server_answers()
+    if not ok and is_home_root():
+        log(f"{new} didn't start: staying on {ROOT}")
+        with open(home_file(), "w", encoding="utf-8") as f:
+            f.write(ROOT + "\n")
+        os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
+        with open(switch_failed_file(), "w", encoding="utf-8") as f:
+            f.write(new + "\n")
+        if not port_open(PORT):
+            start_server_at(ROOT)
+    if os.path.exists(startup_vbs()):  # the watcher, reading home.txt afresh
+        subprocess.Popen(["wscript.exe", startup_vbs()], creationflags=0x08000000 if IS_WIN else 0)
+    return ok
 
 
 def home_loop(cfg: dict) -> None:
@@ -3245,8 +3308,17 @@ def home_loop(cfg: dict) -> None:
         except OSError:
             ready = None
         if ready and os.path.exists(startup_vbs()):
-            log(f"Pocket 4 home: the move to {ready} finished earlier; handing over from the drive now")
-            run_switch(startup_vbs())
+            log(f"Pocket 4 home: the move to {ready} finished earlier; handing over now")
+            if is_home_root():
+                while move_blocked():
+                    time.sleep(30)
+                try:
+                    copy_home(ready)  # what changed since the copy, this kit included
+                except Exception as e:  # noqa: BLE001
+                    move_stage("failed", to=ready[:1], error=str(e)[:300])
+                    return
+                move_stage("switching over", to=ready[:1])
+            run_switch(ready)
             return
     home = move_home_due(cfg, machine_id(state["hardware"]))
     if home:
@@ -3417,6 +3489,9 @@ def relocate(cfg: dict) -> bool:
     if cfg.get("move_home") is False or os.path.splitdrive(ROOT)[0][:1].upper() == letter:
         return False
     new = os.path.join(letter + ":" + os.sep, *HOME_SUB)
+    if os.path.exists(switch_failed_file()):  # don't stop and start the Forge over and over
+        move_stage("failed", to=letter, error="the copy there didn't start, so the Forge stays where it was")
+        return False
     try:
         kind, bus, free, old_drive = drive_facts(letter)
         need = sum(os.path.getsize(p) for r in move_files(ROOT)
@@ -3676,6 +3751,9 @@ def main() -> None:
     if "--forge" in sys.argv:  # the FORGE ON / FORGE OFF desktop switches
         i = sys.argv.index("--forge")
         forge_cli((sys.argv[i + 1] if len(sys.argv) > i + 1 else "on").lower() != "off")
+        return
+    if "--switch-to" in sys.argv:
+        switch_helper(sys.argv[sys.argv.index("--switch-to") + 1])
         return
     if "--move-home" in sys.argv:  # setup option P: the same move, in a window, without the machine check
         state["hardware"] = scan_hardware()

@@ -719,6 +719,38 @@ class RelocateTests(unittest.TestCase):
         ogds.remove_tree(self.new)
         self.assertFalse(os.path.exists(self.new))
 
+    def switch(self, stops, answers):
+        from unittest import mock
+        started, vbs, home = [], self.put(self.d, "watch.vbs", ""), self.put(self.d, "home.txt", self.new)
+        with self.at(self.old), mock.patch.object(ogds, "stop_old_home", lambda: stops), mock.patch.object(ogds, "is_home_root", lambda *a: True), mock.patch.object(ogds, "server_answers", lambda: answers), \
+                mock.patch.object(ogds, "start_server_at", started.append), mock.patch.object(ogds, "startup_vbs", lambda: vbs), \
+                mock.patch.object(ogds, "home_file", lambda: home), mock.patch.object(ogds, "port_open", lambda p: not stops), \
+                mock.patch.object(ogds.subprocess, "Popen", lambda c, **k: started.append(c[0])), mock.patch.object(ogds.time, "sleep", lambda s: None):
+            ok = ogds.switch_helper(self.new, wait_s=0.05)
+            blocked = os.path.exists(ogds.switch_failed_file()) and not ogds.relocate({})
+        with open(home) as f:
+            return ok, started, f.read().strip(), blocked
+
+    def test_switch_over(self):
+        """Kit 1.9.12 on the Pocket sat at "switching over": nothing ever stopped the old one."""
+        self.assertEqual(self.switch(True, True), (True, [self.new, "wscript.exe"], self.new, False))
+
+    def test_switch_goes_back_when_the_new_home_is_silent(self):
+        self.assertEqual(self.switch(True, False), (False, [self.new, self.old, "wscript.exe"], self.old, True))
+
+    def test_switch_leaves_a_server_it_cant_stop(self):
+        self.assertEqual(self.switch(False, True), (False, ["wscript.exe"], self.old, True))
+
+    def test_run_switch_starts_the_helper_like_an_update_restart(self):
+        from unittest import mock
+        calls = []
+        with mock.patch.object(ogds.subprocess, "Popen", lambda c, **k: calls.append((c, k))), \
+                mock.patch.object(ogds.threading, "Thread", mock.MagicMock()):
+            ogds.run_switch(self.new)
+        c, k = calls[0]
+        self.assertEqual((c[:3], c[-2:]), (["cmd", "/c", "start"], ["--switch-to", self.new]))
+        self.assertNotIn("creationflags", k)  # detached is what never ran
+
     def test_a_copy_that_doesnt_start_is_never_used(self):
         self.assertIsNotNone(ogds.new_home_works(self.new))
 
@@ -981,15 +1013,14 @@ class PocketHomeTests(unittest.TestCase):
         ogds.remove_parts(os.path.join(d, "out"))
         self.assertEqual(os.listdir(os.path.join(d, "out")), ["big.safetensors"])
 
-    def test_switch_command_is_valid_powershell_shape(self):
-        ps = ogds.switch_command(r"X:\OFFLINE AI", r"C:\Users\me\Start Menu\og'vbs.vbs")
-        self.assertEqual(ps.count("{"), ps.count("}"))  # 1.9.1-1.9.4 had a stray } and never ran
-        self.assertNotIn("}}", ps)
-        self.assertNotIn("{{", ps)
-        self.assertIn(r"$r='X:\OFFLINE AI'", ps)
-        self.assertIn("og''vbs.vbs", ps)  # quotes escaped for PowerShell
-        self.assertIn("Stop-Process", ps)
-        self.assertIn("Start-Process wscript.exe", ps)
+    def test_stop_command_is_valid_powershell_shape(self):
+        ps = ogds.stop_command(r"X:\OFFLINE AI's", 4321)
+        self.assertEqual(ps.count("{"), ps.count("}"))
+        self.assertEqual(ps.count("("), ps.count(")"))
+        self.assertIn(r"$r='X:\OFFLINE AI''s'", ps)
+        self.assertIn("-ne 4321", ps)  # the helper keeps itself
+        self.assertNotIn("@", ps)
+        self.assertIn("drive-watcher.ps1", ps)
 
     def test_handover_when_the_move_finished_but_the_drive_still_runs(self):
         home = os.path.join("E:" + os.sep, "OFFLINE FORGE", "OG BOT")

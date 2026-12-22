@@ -174,6 +174,9 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   organise properly"): `relocate` (from `home_loop`) copies `OFFLINE FORGE\\OG BOT` while the Forge runs, tries the copy
   (`new_home_works`), then `switch_to_home`; the new home's `finish_relocation` compares every file by SHA-256 before it removes the
   old folder. Never onto a plug-in drive or without space (`drive_refusal`, shown in Settings → Machines). Restarts resume it.
+  Kit 1.9.13: `switch_to_home`'s detached PowerShell never ran on Windows (both moves only finished at a restart). `run_switch` now
+  starts this program again with `--switch-to` (`cmd /c start`, like `restart_self`); `switch_helper` stops the old home, starts the
+  new one and goes back if it doesn't answer in 4 minutes (`logs/switch-failed-<version>`). Never use DETACHED_PROCESS for PowerShell.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says
