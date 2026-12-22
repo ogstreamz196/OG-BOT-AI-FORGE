@@ -38,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.19"
+VERSION = "1.9.20"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -831,6 +831,68 @@ def idle_minutes(cfg: dict, tier: str) -> float:
     return float(cfg.get("idle_unload_min", default) or 0)
 
 
+# ── which graphics card is free (kit 1.9.20) ──
+# The owner, 2026-12-22: "use the 5080 for all analysts when free". OG BOT's signal engine asks the card straight, not
+# through this server, so it can't see a render, a chat or game mode. It reads this file instead; other PCs on the
+# home Wi-Fi hear it in the hello (beacon_body). Only addresses and free/busy, nothing private.
+CARDS_FILE = os.path.join(os.environ.get("ProgramData") or os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "ProgramData"), "OG-BOT", "gpu.json")
+CARD_QUIET_S = 180  # this long after the owner's last chat the card is free again
+CARD_WHY = ("in game mode", "rendering", "being used by the studio")
+
+
+def card_state(now: float | None = None) -> str | None:
+    """"" when the RTX 5080 is free, else what it's doing; None when it isn't docked here. Tested."""
+    if state["tier"] != "ultra":
+        return None
+    if forge_is_off():
+        return CARD_WHY[0]
+    now = now or time.time()
+    desk = _print["desk"]
+    if comfy_working() or (desk and desk.busy()):
+        state["rendered_at"] = now
+    if now - max(state.get("rendered_at", 0.0), last_use["comfy"]) < CARD_QUIET_S:
+        return CARD_WHY[1]  # and a few minutes after it, for the next try
+    if now - last_use["ollama"] < CARD_QUIET_S:
+        return CARD_WHY[2]
+    if state.get("gpu_owner") == "comfy" and free_comfy_vram():
+        state["gpu_owner"], last_use["comfy_freed"] = "ollama", True  # room for the 14B; the next render loads its own again
+    return ""
+
+
+def cards_now(mine: str | None, peers: list[dict]) -> list[dict]:
+    """This PC's card first, then the home network's. Pure + tested."""
+    out = [] if mine is None else [{"ip": "127.0.0.1", "free": not mine, "why": mine}]
+    return out + [{"ip": p["ip"], "free": not p["card"], "why": p["card"]} for p in peers if p.get("card") is not None]
+
+
+def cards_loop() -> None:
+    while True:
+        try:
+            state["card"] = card_state()
+            os.makedirs(os.path.dirname(CARDS_FILE), exist_ok=True)
+            with open(CARDS_FILE + ".part", "w", encoding="utf-8") as f:
+                json.dump({"at": int(time.time()), "cards": cards_now(state["card"], lan_live())}, f)
+            os.replace(CARDS_FILE + ".part", CARDS_FILE)
+        except Exception as e:  # noqa: BLE001
+            if not state.get("card_note"):
+                log(f"The signal engine can't be told when the card is free: {e}")
+            state["card_note"] = f"{type(e).__name__}"
+        time.sleep(5)
+
+
+def ollama_last_used(now: float) -> float:
+    """When a loaded model last answered anyone, the signal engine included: it expires OLLAMA_KEEP_ALIVE (24 h) after
+    its last answer. 0 when unknown. Without this the model was unloaded and loaded again all day. Tested."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/ps", timeout=5) as r:
+            ends = [str(m.get("expires_at", "")) for m in json.load(r).get("models", [])]
+        import datetime
+        at = max(datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", e).replace("Z", "+00:00")).timestamp() for e in ends) - 86400
+        return at if 0 <= now - at < 86400 else 0.0
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 def idle_loop(cfg: dict) -> None:
     """Every minute: unload the chat model and the image models once they've sat unused for a while.
     They load again by themselves on the next chat or render."""
@@ -839,7 +901,8 @@ def idle_loop(cfg: dict) -> None:
         now = time.time()
         minutes = idle_minutes(cfg, state["tier"])
         try:
-            if idle_due(now, last_use["ollama"], minutes) and ollama_loaded():
+            if (idle_due(now, last_use["ollama"], minutes) and ollama_loaded()
+                    and (forge_is_off() or idle_due(now, ollama_last_used(now), minutes))):
                 free_ollama_vram(f"memory (unused for {int(minutes)} min)")
             if (not last_use["comfy_freed"] and idle_due(now, last_use["comfy"], minutes)
                     and free_comfy_vram()):
@@ -1714,7 +1777,7 @@ def register(cfg: dict) -> None:
     # A small health report rides along (read by a Claude with database access when a machine is unreachable).
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
-            "storage": state.get("storage"), "at": int(time.time())}
+            "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"), "at": int(time.time())}
     body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"],
                        "p_hardware": {**state["hardware"], "diag": diag},
                        "p_machine": state["hardware"].get("machine") or "primary"}).encode()
@@ -2799,9 +2862,9 @@ def lan_check(key: str, header: str | None, method: str, path: str, now: float |
     return hmac.compare_digest(sig, lan_sign(key, ts, method, path))
 
 
-def beacon_body(me: str, trusts: list[str]) -> bytes:
+def beacon_body(me: str, trusts: list[str], card: str | None = None) -> bytes:
     return json.dumps({"og": "forge", "v": 1, "id": me, "port": LAN_PORT, "kit": VERSION,
-                       "trusts": sorted(trusts)[:8]}).encode()
+                       "trusts": sorted(trusts)[:8], "card": card}).encode()
 
 
 def parse_beacon(data: bytes, ip: str, me: str) -> dict | None:
@@ -2816,7 +2879,9 @@ def parse_beacon(data: bytes, ip: str, me: str) -> dict | None:
     if not LAN_ID.fullmatch(pid) or pid == me or not isinstance(port, int) or not 1 <= port <= 65535:
         return None
     trusts = [t for t in (b.get("trusts") or []) if isinstance(t, str) and LAN_ID.fullmatch(t)][:8]
-    return {"id": pid, "ip": ip, "port": port, "kit": str(b.get("kit", ""))[:16], "trusts": trusts}
+    card = b.get("card")
+    return {"id": pid, "ip": ip, "port": port, "kit": str(b.get("kit", ""))[:16], "trusts": trusts,
+            "card": None if card is None else card if card in ("", *CARD_WHY) else CARD_WHY[2]}
 
 
 def lan_live(now: float | None = None) -> list[dict]:
@@ -3007,10 +3072,12 @@ def lan_beacon_loop(cfg: dict) -> None:
                 time.sleep(30)
 
     threading.Thread(target=listen, daemon=True).start()
+    said = None
     while True:
         try:
             d = lan_load()
-            body = beacon_body(lan_me(), list(d["trust"]))
+            said = state.get("card")
+            body = beacon_body(lan_me(), list(d["trust"]), said)
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             for ip in hello_targets(d["seen"]):
@@ -3021,7 +3088,10 @@ def lan_beacon_loop(cfg: dict) -> None:
             s.close()
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(LAN_BEACON_S)
+        for _ in range(LAN_BEACON_S // 2):
+            time.sleep(2)
+            if state.get("card") != said:
+                break  # a render started or ended: say so at once
 
 
 _pushed: dict[str, float] = {}
@@ -4130,6 +4200,8 @@ def main() -> None:
     threading.Thread(target=storage_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=disk_map_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=clear_loop, args=(cfg,), daemon=True).start()
+    if IS_WIN:
+        threading.Thread(target=cards_loop, daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()
     threading.Thread(target=print_resume, daemon=True).start()
     threading.Thread(target=jobs_loop, daemon=True).start()

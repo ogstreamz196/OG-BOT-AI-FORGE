@@ -1890,6 +1890,69 @@ class PrintStyleRulesTests(unittest.TestCase):
             self.assertIsInstance(ogp.read_style(bad), str, bad)
 
 
+class CardTests(unittest.TestCase):
+    """The owner, 2026-12-22: "use the 5080 for all analysts when free"."""
+
+    def test_free_only_when_nobody_uses_it(self):
+        from unittest import mock
+        it = {"off": False, "render": False}
+        freed = []
+        now = 10_000.0
+        with mock.patch.dict(ogds.state, {"tier": "ultra", "gpu_owner": "comfy", "rendered_at": 0.0}), \
+                mock.patch.dict(ogds.last_use, {"ollama": 0.0, "comfy": 0.0}), \
+                mock.patch.dict(ogds._print, {"desk": None}), \
+                mock.patch.multiple(ogds, forge_is_off=lambda: it["off"], comfy_working=lambda: it["render"],
+                                    free_comfy_vram=lambda: freed.append(1) or True):
+            it["render"] = True
+            self.assertEqual(ogds.card_state(now), "rendering")
+            it["render"] = False
+            self.assertEqual(ogds.card_state(now + 100), "rendering")   # the owner may render again
+            self.assertEqual(freed, [])
+            self.assertEqual(ogds.card_state(now + 200), "")
+            self.assertEqual(ogds.card_state(now + 201), "")
+            self.assertEqual(freed, [1])                                # image models off the card, once
+            ogds.last_use["ollama"] = now + 210
+            self.assertEqual(ogds.card_state(now + 220), "being used by the studio")
+            self.assertEqual(ogds.card_state(now + 400), "")
+            it["off"] = True
+            self.assertEqual(ogds.card_state(now + 400), "in game mode")
+            ogds.state["tier"] = "handheld"
+            self.assertIsNone(ogds.card_state(now + 400))               # undocked: no card
+
+    def test_the_other_pc_hears_it(self):
+        def heard(card):
+            return ogds.parse_beacon(ogds.beacon_body("pocket", [], card), "192.168.1.9", "intel")["card"]
+        self.assertEqual([heard(None), heard(""), heard("rendering"), heard("<b>")], [None, "", "rendering", "being used by the studio"])
+        peers = [{"ip": "192.168.1.9", "card": "rendering"}, {"ip": "192.168.1.8", "card": None}, {"ip": "192.168.1.7"}]
+        self.assertEqual(ogds.cards_now("", peers), [{"ip": "127.0.0.1", "free": True, "why": ""}, {"ip": "192.168.1.9", "free": False, "why": "rendering"}])
+        self.assertEqual(ogds.cards_now(None, []), [])
+
+    def test_last_answer_counts_the_signal_engine(self):
+        import datetime, io, json
+        from unittest import mock
+        now = 1_800_000_000.0
+        ends = lambda s: datetime.datetime.fromtimestamp(s, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")  # noqa: E731
+        for expires, want in ((ends(now + 86400 - 30), now - 30), ("0001-01-01T00:00:00Z", 0.0), (ends(now + 300), now + 300 - 86400), ("x", 0.0)):
+            body = json.dumps({"models": [{"name": "qwen2.5:14b", "expires_at": expires}]}).encode()
+            with mock.patch.object(ogds.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body)):
+                self.assertEqual(ogds.ollama_last_used(now), want)
+
+    def test_the_file_is_written(self):
+        import json, tempfile
+        from unittest import mock
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "OG-BOT", "gpu.json")
+
+        class Stop(BaseException):
+            pass
+        with mock.patch.multiple(ogds, CARDS_FILE=path, card_state=lambda: "", lan_live=lambda: []), \
+                mock.patch.object(ogds.time, "sleep", mock.Mock(side_effect=Stop)), mock.patch.dict(ogds.state, {"card": None}):
+            with self.assertRaises(Stop):
+                ogds.cards_loop()
+        with open(path) as f:
+            self.assertEqual(json.load(f)["cards"], [{"ip": "127.0.0.1", "free": True, "why": ""}])
+
+
 class ClearTests(unittest.TestCase):
     def setUp(self):
         import tempfile
