@@ -141,6 +141,18 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   with a GitHub remote fresh (`archive/HEAD.zip`), copies the rest, always adds ComfyUI-Manager, pip-installs
   requirements with ComfyUI's python; during the move, or on the home's start (`nodes_loop`, `logs/nodes-done`). Setup option P runs the same with
   `og-drive-server.py --move-home`; option D deletes home.txt.
+- Print 3D (kit 1.9.9; the owner, 2026-12-22: "I want image to 3d printable ... it cant fail", beast mode only).
+  `Print3D.tsx` + `src/lib/print3d.ts`: 1-4 photos → cut out (BiRefNet) → every view framed at one scale (`frameViews`:
+  matched by height) → Pixal3D (MIT) with ComfyUI's built-in Pixal3D/TRELLIS.2 nodes, shape only, `RemeshMesh` solid →
+  `POST /og/print`. Out of GPU memory retries at 1024 detail. `scripts/og_print.py` runs under ComfyUI's Python: repairs,
+  sizes in mm, flat base, wall thickness, then reads the saved STL back like a slicer (`slicer_ok`); a model that fails any
+  check is `blocked` and `PrintDesk.file` never serves it. `/og/print/setup` downloads the models once (14.6 GB, pinned
+  size + SHA-256, resumes). Older kits only update files they know, so `print_desk` fetches og_print.py itself; do the same
+  for any future new kit file. Backup engine: Meshy through the hub function `forge-meshy` (source `hub/forge-meshy`,
+  deployed to the OGSTREAMZ hub, checks the Forge sign-in, D.EV only, 20 credits, asks first). `image_enhancement` stays
+  false: measured 2026-12-22, on = a solid shape became a hollow vase 9% too wide; off = 0.5 mm average error at 100 mm.
+  Don't use Hunyuan3D: its licence excludes the UK. Mesh tests in test_og_drive_server.py need
+  `pip install trimesh networkx manifold3d pymeshfix fast_simplification`; they're skipped without them.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

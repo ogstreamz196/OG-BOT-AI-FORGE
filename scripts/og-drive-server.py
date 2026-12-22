@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.8"
+VERSION = "1.9.9"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1283,6 +1283,10 @@ def make_handler(cfg: dict, lan: bool = False):
                 if self.allowed():
                     self.reply(200, prepare_engine(str(self.body_json().get("for", ""))))
                 return
+            if path == "/og/print" or path.startswith("/og/print/"):
+                if self.allowed():
+                    self.print_route(path)
+                return
             if path == "/og/status":
                 if self.command == "GET" and self.allowed():
                     self.reply(200, status_body())
@@ -1324,6 +1328,43 @@ def make_handler(cfg: dict, lan: bool = False):
             self.reply(404, {"error": "not found"})
 
         do_GET = do_POST = do_DELETE = route
+
+        def print_route(self, path: str):
+            """Print 3D: /og/print/setup, POST /og/print, /og/print/<id>, /og/print/<id>/<file>."""
+            desk = print_desk()
+            if desk is None:
+                self.reply(503, {"error": "Print 3D isn't on this computer yet"})
+                return
+            post = self.command == "POST"
+            if post and forge_is_off():
+                self.reply(503, {"error": "Forge is off on this computer (game mode)", "forge_off": True})
+            elif path == "/og/print/setup":
+                self.reply(200, desk.start_setup(self.body_json().get("models") is not False) if post else desk.status())
+            elif path == "/og/print" and post:
+                code, body = desk.start(self.body_json())
+                self.reply(code, body)
+            else:
+                bits = path.split("/")[3:]
+                job = desk.job(bits[0]) if bits and not post else None
+                found = desk.file(bits[0], bits[1]) if job and len(bits) == 2 else None
+                if found:
+                    self.send_file(*found)
+                elif job and len(bits) == 1:
+                    self.reply(200, job)
+                else:
+                    self.reply(404, {"error": "not found"})
+
+        def send_file(self, path: str, ctype: str):
+            with open(path, "rb") as f:
+                self.send_response(200)
+                self.cors()
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(os.path.getsize(path)))
+                self.end_headers()
+                try:
+                    shutil.copyfileobj(f, self.wfile, 1 << 16)
+                except CLIENT_GONE:
+                    pass
 
         def proxy(self, port: int, target: str):
             length = int(self.headers.get("Content-Length") or 0)
@@ -1713,7 +1754,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -1788,6 +1829,33 @@ def fetch_bytes(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "og-drive", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
+
+
+_print_lock = threading.Lock()
+_print: dict = {"desk": None}
+
+
+def print_desk(fetch=fetch_bytes):
+    """Kit 1.9.9 Print 3D (og_print.py). A computer updating from an older kit only fetched the files that kit
+    knew about, so the first use downloads og_print.py itself. None when it can't be had."""
+    with _print_lock:
+        if _print["desk"] is None:
+            path = os.path.join(HERE, "og_print.py")
+            try:
+                if not os.path.exists(path):
+                    data = fetch(KIT_RAW + "og_print.py")
+                    compile(data.decode("utf-8"), "og_print.py", "exec")
+                    with open(path + ".new", "wb") as f:
+                        f.write(data)
+                    os.replace(path + ".new", path)
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("og_print", path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _print["desk"] = mod.PrintDesk(HERE, ROOT, log)
+            except Exception as e:  # noqa: BLE001
+                log(f"Print 3D isn't available: {e}")
+        return _print["desk"]
 
 
 def check_kit_update(fetch=fetch_bytes, restart=True) -> dict:

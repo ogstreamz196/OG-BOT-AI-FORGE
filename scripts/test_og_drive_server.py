@@ -991,5 +991,187 @@ class ForgeSwitchTests(unittest.TestCase):
             shutil.rmtree(d)
 
 
+pspec = importlib.util.spec_from_file_location("ogp", os.path.join(os.path.dirname(__file__), "og_print.py"))
+ogp = importlib.util.module_from_spec(pspec); pspec.loader.exec_module(ogp)
+
+
+class PrintDeskTests(unittest.TestCase):
+    """Kit 1.9.9: Print 3D."""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.desk = ogp.PrintDesk(os.path.dirname(os.path.abspath(__file__)), self.d, lambda m: None)
+
+    def wait(self, jid):
+        import time
+        for _ in range(200):
+            j = self.desk.job(jid)
+            if j["state"] == "done":
+                return j
+            time.sleep(0.02)
+        self.fail("job never finished")
+
+    def fake_comfy(self, report):
+        """ComfyUI's Python replaced by one that writes a report like og_print.py does."""
+        import json, types
+        os.makedirs(os.path.dirname(self.desk.python)); open(self.desk.python, "w").close()
+        os.makedirs(os.path.join(self.desk.comfy, "output", "3d"))
+        open(os.path.join(self.desk.comfy, "output", "3d", "a.glb"), "w").close()
+
+        def run(args, timeout):
+            if "--out" in args:
+                out = args[args.index("--out") + 1]
+                for n in ogp.FILES:
+                    with open(os.path.join(out, n), "wb") as f:
+                        f.write(b"solid")
+                with open(os.path.join(out, "report.json"), "w") as f:
+                    json.dump(report, f)
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        self.desk._run = run
+
+    def test_only_meshys_file_host(self):
+        self.assertTrue(ogp.meshy_url_ok("https://assets.meshy.ai/a/model.glb?Expires=1"))
+        for bad in ("http://assets.meshy.ai/a.glb", "https://assets.meshy.ai.evil.com/a", "https://evil@assets.meshy.ai/a",
+                    "https://assets.meshy.ai:8443/a", "file:///etc/passwd", "https://127.0.0.1/a", "https://[bad"):
+            self.assertFalse(ogp.meshy_url_ok(bad), bad)
+
+    def test_refuses_bad_requests(self):
+        ok = {"height_mm": 100, "printer": "fdm"}
+        self.assertEqual(self.desk.start({**ok, "url": "https://assets.meshy.ai/a.glb"})[0], 503)  # no ComfyUI here
+        self.fake_comfy({"ok": True})
+        self.assertEqual(self.desk.start({**ok, "url": "https://evil.com/a.glb"})[0], 400)
+        for h in (0, 4, 1001, "x", None, float("nan")):
+            self.assertEqual(self.desk.start({"height_mm": h, "printer": "fdm", "comfy": {"filename": "a.glb"}})[0], 400, h)
+        self.assertEqual(self.desk.start({"height_mm": 50, "printer": "laser"})[0], 400)
+        for c in ({"filename": "../../x.glb"}, {"subfolder": "/etc", "filename": "passwd"}, {"filename": "no.glb"}, {}):
+            self.assertEqual(self.desk.start({**ok, "comfy": c})[0], 404, c)
+
+    def test_blocked_models_never_hand_out_files(self):
+        self.fake_comfy({"ok": False, "status": "blocked", "reasons": ["thin"], "notes": []})
+        code, b = self.desk.start({"height_mm": 100, "printer": "fdm", "comfy": {"subfolder": "3d", "filename": "a.glb"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.wait(b["id"])["report"]["reasons"], ["thin"])
+        self.assertIsNone(self.desk.file(b["id"], "model.stl"))
+
+    def test_over_http(self):
+        import threading, urllib.error, urllib.request
+        self.fake_comfy({"ok": True, "status": "ready", "reasons": [], "notes": []})
+        old = ogds._print["desk"]; ogds._print["desk"] = self.desk
+        off = ogds.forge_is_off; ogds.forge_is_off = lambda: False
+        srv = ogds.ThreadingHTTPServer(("127.0.0.1", 0), ogds.make_handler({**ogds.DEFAULT_CONFIG}))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}/og/print"
+        try:
+            def post(path, body):
+                return ogds.json.load(urllib.request.urlopen(urllib.request.Request(
+                    base + path, data=ogds.json.dumps(body).encode(), method="POST"), timeout=5))
+            self.assertFalse(ogds.json.load(urllib.request.urlopen(base + "/setup", timeout=5))["models"])
+            jid = post("", {"height_mm": 100, "printer": "fdm", "comfy": {"subfolder": "3d", "filename": "a.glb"}})["id"]
+            self.wait(jid)
+            with urllib.request.urlopen(f"{base}/{jid}/model.3mf", timeout=5) as r:
+                self.assertEqual((r.read(), r.headers["Content-Type"]), (b"solid", "model/3mf"))
+            for bad in (f"/{jid}/report.json", f"/{jid}/..%2f..", "/nope", "/../og-drive.json", ""):
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(base + bad, timeout=5)
+                self.assertEqual(e.exception.code, 404, bad)
+            with self.assertRaises(urllib.error.HTTPError) as e:  # from the internet without a sign-in
+                urllib.request.urlopen(urllib.request.Request(f"{base}/{jid}", headers={"CF-Connecting-IP": "1.2.3.4", "Cf-Ray": "x"}), timeout=5)
+            self.assertEqual(e.exception.code, 401)
+            self.desk.jobs.clear()  # a restarted server still knows finished jobs
+            self.assertEqual(self.desk.job(jid)["state"], "done")
+        finally:
+            srv.shutdown(); srv.server_close()
+            ogds._print["desk"] = old; ogds.forge_is_off = off
+
+    def test_downloads_resume_and_are_verified(self):
+        import hashlib, io
+        data = os.urandom(5000); sha = hashlib.sha256(data).hexdigest()
+        path = os.path.join(self.d, "m", "x.safetensors")
+        asked = []
+
+        class R(io.BytesIO):
+            status = 206
+
+        def opener(req, timeout):
+            rng = req.headers.get("Range"); asked.append(rng)
+            return R(data[int(rng[6:-1]):] if rng else data)
+        os.makedirs(os.path.dirname(path))
+        with open(path + ".part", "wb") as f:
+            f.write(data[:2000])
+        ogp.download("https://x", path, len(data), sha, opener=opener)
+        self.assertEqual(asked, ["bytes=2000-"])
+        self.assertEqual(open(path, "rb").read(), data)
+        os.remove(path)
+        with self.assertRaises(OSError):
+            ogp.download("https://x", path, len(data), "0" * 64, opener=opener)
+        self.assertFalse(os.path.exists(path) or os.path.exists(path + ".part"))
+
+    def test_older_kits_fetch_the_new_file_once(self):
+        """Kit 1.9.8 updates only the files it knew, so 1.9.9 fetches og_print.py on first use."""
+        here, desk = ogds.HERE, ogds._print["desk"]
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "og_print.py"), "rb").read()
+        asked = []
+        try:
+            ogds.HERE, ogds._print["desk"] = self.d, None
+            got = ogds.print_desk(lambda u: asked.append(u) or src)
+            self.assertIsNotNone(got)
+            self.assertIs(ogds.print_desk(), got)
+            self.assertEqual(asked, [ogds.KIT_RAW + "og_print.py"])
+        finally:
+            ogds.HERE, ogds._print["desk"] = here, desk
+
+
+try:
+    import trimesh, manifold3d, pymeshfix, fast_simplification  # noqa: E401,F401
+    MESH = True
+except ImportError:
+    MESH = False
+
+
+@unittest.skipUnless(MESH, "mesh tools not installed")
+class PrintCheckTests(unittest.TestCase):
+    """The rule: a file is only handed out when it prints."""
+
+    def go(self, mesh, height=50, printer="fdm"):
+        import tempfile
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        src = os.path.join(d, "in.glb"); mesh.export(src)
+        self.out = os.path.join(d, "out")
+        return ogp.prepare(src, self.out, height, printer)
+
+    def has_files(self):
+        return os.path.exists(os.path.join(self.out, "model.stl"))
+
+    def test_size_and_standing_up(self):
+        r = self.go(trimesh.creation.box((1, 2, 0.5)))  # GLB is Y-up: 2 becomes the height
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["size_mm"], [25.0, 12.5, 50.0])
+        back = trimesh.load(os.path.join(self.out, "model.stl"))
+        self.assertTrue(back.is_watertight)
+        self.assertAlmostEqual(back.bounds[0][2], 0, places=3)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "model.3mf")))
+
+    def test_holes_are_closed(self):
+        m = trimesh.creation.icosphere(subdivisions=4)
+        m.update_faces([i % 97 != 0 for i in range(len(m.faces))])
+        self.assertFalse(m.is_watertight)
+        r = self.go(m)
+        self.assertTrue(r["ok"], r)
+
+    def test_round_bottom_gets_a_flat_base_and_keeps_its_height(self):
+        r = self.go(trimesh.creation.icosphere(subdivisions=4))
+        self.assertGreater(r["base_mm2"], 20)
+        self.assertEqual(r["size_mm"][2], 50.0)
+
+    def test_thin_is_blocked_with_the_height_that_works(self):
+        thin = trimesh.creation.box((1, 1, 0.01))
+        r = self.go(thin)
+        self.assertFalse(r["ok"]); self.assertFalse(self.has_files())
+        self.assertGreaterEqual(r["min_height_mm"], 100)
+        self.assertTrue(self.go(thin, r["min_height_mm"] + 5)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ import {
   LifeBuoy,
   Sparkles,
   Terminal,
+  Box,
 } from "lucide-react";
 import { SplitView } from "@/components/studio/SplitView";
 import { EngineBadge } from "@/components/studio/EngineBadge";
@@ -47,6 +48,7 @@ const {
   Dashboard,
   Forge,
   ImageGen,
+  Print3D,
   Music,
   Hardware,
   Sentinel,
@@ -99,6 +101,7 @@ type ToolId =
   | "setup"
   | "forge"
   | "image"
+  | "print3d"
   | "music"
   | "hardware"
   | "sentinel"
@@ -126,6 +129,15 @@ const TOOLS: {
     group: "Make",
     icon: ImageIcon,
     C: ImageGen,
+    dev: true,
+  },
+  {
+    id: "print3d",
+    label: "Print 3D",
+    hint: "Photo to 3D printer file",
+    group: "Make",
+    icon: Box,
+    C: Print3D,
     dev: true,
   },
   {

@@ -8,6 +8,7 @@ import {
   Loader2,
   Zap,
   Code2,
+  Box,
 } from "lucide-react";
 import { Btn, inputCls } from "./ui";
 import { cn } from "@/lib/utils";
@@ -356,6 +357,19 @@ export function Create() {
             {imageText}
           </span>
         </div>
+
+        <button
+          onClick={() => openTool("print3d")}
+          className="og-hairline flex items-center gap-3 rounded-xl bg-card/50 p-3 text-left transition hover:bg-primary/10"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+            <Box className="h-4 w-4" aria-hidden />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-foreground">Print 3D</span>
+            <span className="block text-xs text-muted-foreground">Turn a photo into a 3D printer file. Beast mode only.</span>
+          </span>
+        </button>
 
         <section aria-label="Ideas to try">
           <p className="og-eyebrow mb-2">Try one</p>

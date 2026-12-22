@@ -18,6 +18,7 @@ import uninstallAutostart from "../../../scripts/uninstall-autostart.bat?raw";
 import driveWatcher from "../../../scripts/drive-watcher.ps1?raw";
 import driveServer from "../../../scripts/og-drive-server.py?raw";
 import selfRepair from "../../../scripts/og_self_repair.py?raw";
+import printDesk from "../../../scripts/og_print.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
 import { useEngineStatus } from "@/lib/engine-status";
@@ -48,6 +49,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og-drive-server.py",
     content: driveServer,
     what: "The drive's brain: hardware scan, starts the engines, remote access, weekly model refresh.",
+  },
+  {
+    name: "og_print.py",
+    content: printDesk,
+    what: "Print 3D: checks and repairs a 3D model and saves printer-ready files.",
   },
   {
     name: "launch-hub.bat",

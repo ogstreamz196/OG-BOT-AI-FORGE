@@ -17,6 +17,7 @@ const defs = {
   Dashboard: screen(() => import("./Dashboard"), "Dashboard"),
   Forge: screen(() => import("./Forge"), "Forge"),
   ImageGen: screen(() => import("./ImageGen"), "ImageGen"),
+  Print3D: screen(() => import("./Print3D"), "Print3D"),
   Music: screen(() => import("./Music"), "Music"),
   Hardware: screen(() => import("./Hardware"), "Hardware"),
   Sentinel: screen(() => import("./Sentinel"), "Sentinel"),

@@ -203,3 +203,5 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 - [x] Dashboard tabs + health overview; Tools grouped with hints; Esc / Back navigation.
 - [x] Real live hardware stats from the drive (replaced the simulated gauges).
 - [x] Change history (real commits, view + undo) replaced the fake GitHub Sync.
+- [x] Print 3D: photo → checked STL/3MF (kit 1.9.9), Meshy as backup.
+- [ ] Print 3D: first real render on the docked RTX 5080 (needs the owner's laptop), then print a known object and measure it.
