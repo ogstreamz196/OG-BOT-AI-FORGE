@@ -93,6 +93,8 @@ export type Machine = {
 };
 /** `hardware.diag.move_home` of a heartbeat (kit 1.9.3 adds MB progress within a file). */
 export type MoveHome = {
+  /** The drive letter it moves to (kit 1.9.12; older kits only moved to E:). */
+  to?: string;
   stage: string;
   at: number;
   done?: number;
@@ -107,8 +109,9 @@ export type MoveHome = {
 /** One line for the Pocket's move to E:, or null when there's none. Pure + tested. */
 export function moveNote(m: MoveHome | null | undefined, nowMs = Date.now()): string | null {
   if (!m?.stage) return null;
-  if (m.stage === "failed") return `Move to E: stopped: ${m.error ?? "unknown error"}. It tries again at the next start.`;
-  if (m.stage === "waiting") return `Move to E: waiting · ${m.error ?? "not enough space"}`;
+  const to = `${m.to ?? "E"}:`;
+  if (m.stage === "failed") return `Move to ${to} stopped: ${m.error ?? "unknown error"}. It tries again at the next start.`;
+  if (m.stage === "waiting") return `Move to ${to} waiting · ${m.error ?? "not enough space"}`;
   const quietMin = Math.floor((nowMs / 1000 - m.at) / 60);
   const stale = quietMin >= 20 ? ` · no news for ${quietMin >= 120 ? `${Math.floor(quietMin / 60)} h` : `${quietMin} min`}` : "";
   if (m.stage === "copying models" && m.of) {
@@ -117,11 +120,11 @@ export function moveNote(m: MoveHome | null | undefined, nowMs = Date.now()): st
       m.file_mb && m.mb !== undefined
         ? ` · ${(m.mb / 1024).toFixed(1)} of ${(m.file_mb / 1024).toFixed(1)} GB${m.mb_s ? ` at ${m.mb_s} MB/s` : ""}`
         : "";
-    return `Moving to E: · copying models, ${file}${mb}${stale}`;
+    return `Moving to ${to} · copying models, ${file}${mb}${stale}`;
   }
   if (m.stage === "downloading AI models" && m.of)
-    return `On E: · downloading AI models, ${(m.done ?? 0) + 1} of ${m.of}${m.file ? ` (${m.file})` : ""}${stale}`;
-  return `Moving to E: · ${m.stage}${stale}`;
+    return `On ${to} · downloading AI models, ${(m.done ?? 0) + 1} of ${m.of}${m.file ? ` (${m.file})` : ""}${stale}`;
+  return `Moving to ${to} · ${m.stage}${stale}`;
 }
 export type DriveLink = {
   mode: DriveMode;

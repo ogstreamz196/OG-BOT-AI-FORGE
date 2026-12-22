@@ -504,6 +504,43 @@ class BeastTuneTests(unittest.TestCase):
             ogds.warm_up(0)  # a render has the card
             self.assertEqual(asked, [])
 
+    def test_only_14b_models_go_and_only_once(self):
+        """The owner, 2026-12-22: "Yes delete the 14B models from Intel"."""
+        import io, json, tempfile
+        from unittest import mock
+        have = ["qwen2.5-coder:14b", "phi4:14b", "mistral-nemo:12b", "dolphin3:8b", "llama3.2:3b", "qwen2.5:1.5b"]
+        self.assertEqual(ogds.big_models_to_remove(have), ["qwen2.5-coder:14b", "phi4:14b"])
+        self.assertEqual(ogds.big_models_to_remove(["qwen2.5-coder:14b"]), [])  # never leave it with nothing
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        gone = []
+
+        def urlopen(req, timeout=0):
+            if isinstance(req, str):
+                return io.BytesIO(json.dumps({"models": [{"name": n, "size": 9e9} for n in have]}).encode())
+            self.assertEqual((req.get_method(), req.full_url.rsplit("/", 1)[1]), ("DELETE", "delete"))
+            gone.append(json.loads(req.data)["model"])
+            return io.BytesIO(b"")
+        with mock.patch.object(ogds, "HERE", d), mock.patch.object(ogds.time, "sleep", lambda s: None), \
+                mock.patch.object(ogds, "port_open", lambda p: True), mock.patch.object(ogds, "forge_is_off", lambda: False), \
+                mock.patch.object(ogds.urllib.request, "urlopen", urlopen):
+            with mock.patch.dict(ogds.state, {"hardware": {"smooth": False}}):
+                ogds.intel_cleanup()  # the Pocket keeps its 14B models
+            self.assertEqual(gone, [])
+            with mock.patch.dict(ogds.state, {"hardware": {"smooth": True}}):
+                ogds.intel_cleanup(); ogds.intel_cleanup()
+            self.assertEqual(gone, ["qwen2.5-coder:14b", "phi4:14b"])
+            self.assertEqual(ogds.storage_report()["removed"], {"removed": gone, "gb": 18.0})
+
+    def test_storage_report_has_no_names_in_it(self):
+        import json, tempfile
+        from unittest import mock
+        d = os.path.join(tempfile.mkdtemp(), "some person"); self.addCleanup(shutil.rmtree, os.path.dirname(d))
+        os.makedirs(os.path.join(d, ".ollama", "models"))
+        with mock.patch.dict(ogds.os.environ, {"USERPROFILE": d}):
+            r = ogds.storage_report()
+        self.assertIn("ollama_default_models", r["ai"])
+        self.assertNotIn("some person", json.dumps(r))
+
     def test_idle_minutes(self):
         self.assertEqual(ogds.idle_minutes({}, "ultra"), 60)
         self.assertEqual(ogds.idle_minutes({}, "handheld"), 15)
@@ -575,6 +612,115 @@ class BeastTuneTests(unittest.TestCase):
             self.assertFalse(ogds.repair_ready())  # the card is rendering: wait
             answers["/comfy/queue"], answers["/og/status"] = {}, {"beast": False}
             self.assertFalse(ogds.repair_ready())  # undocked: wait
+
+
+class RelocateTests(unittest.TestCase):
+    """The owner, 2026-12-22: "where ever it is, move it to d drive"."""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, True)
+        self.old, self.new = (os.path.join(self.d, x, *ogds.HOME_SUB) for x in ("old", "new"))
+        self.put(self.old, "ollama/models/blobs/sha256-a", "A" * 5000)
+        self.put(self.old, "OG-BOT/og-drive.json", '{"drive_key": "k"}')
+        self.put(self.old, "OG-BOT/logs/gallery.json", "[]")
+        self.put(self.old, "OG-BOT/logs/tidy-1.9.11", "1")
+        self.put(self.old, "OG-BOT/tunnel.json", "{}")
+        self.put(self.old, "prints/x/model.stl", "solid")
+
+    def put(self, root, rel, text):
+        path = os.path.join(root, *rel.split("/")); os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def at(self, root):
+        from unittest import mock
+        return mock.patch.multiple(ogds, ROOT=root, HERE=os.path.join(root, "OG-BOT"))
+
+    def read(self, root, rel):
+        with open(os.path.join(root, *rel.split("/"))) as f:
+            return f.read()
+
+    def test_which_drives_are_fine(self):
+        gb = 10**9
+        self.assertIsNone(ogds.drive_refusal(3, "NVMe", 500 * gb, 100 * gb, False))
+        self.assertIn("isn't there", ogds.drive_refusal(1, "", 0, 0, False))
+        self.assertIn("plug-in", ogds.drive_refusal(3, "USB", 500 * gb, 100 * gb, False))
+        self.assertIn("plug-in", ogds.drive_refusal(3, "NVMe", 500 * gb, 100 * gb, True))  # the old portable drive
+        self.assertIn("needs 121 GB", ogds.drive_refusal(3, "NVMe", 110 * gb, 100 * gb, False))
+        self.assertIn("couldn't check", ogds.drive_refusal(3, "", 500 * gb, 100 * gb, False))
+
+    def test_whole_move(self):
+        from unittest import mock
+        switched = []
+        with self.at(self.old), mock.patch.object(ogds, "drive_facts", lambda l: (3, "NVMe", 10**12, False)), \
+                mock.patch.object(ogds.os.path, "splitdrive", lambda p: ("E:", p)), mock.patch.object(ogds, "move_blocked", lambda: False), \
+                mock.patch.object(ogds, "switch_to_home", switched.append), mock.patch.object(ogds, "new_home_works", lambda n: None), \
+                mock.patch.object(ogds, "RELOCATE_TO", "D"), mock.patch.dict(ogds.state, {"move_home": None}):
+            real_join = os.path.join
+            with mock.patch.object(ogds.os.path, "join", lambda *a: self.new if a[0] == "D:" + os.sep else real_join(*a)):
+                self.assertTrue(ogds.relocate({}), ogds.state["move_home"])
+        self.assertEqual(switched, [self.new])
+        self.assertEqual(self.read(self.new, "prints/x/model.stl"), "solid")
+        self.assertIn('"home_drive": "D"', self.read(self.new, "OG-BOT/og-drive.json"))
+        self.assertIn('"drive_key": "k"', self.read(self.new, "OG-BOT/og-drive.json"))
+        self.assertFalse(os.path.exists(os.path.join(self.new, "OG-BOT", "tunnel.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.new, "OG-BOT", "logs", "tidy-1.9.11")))  # new desktop switches
+        self.assertTrue(os.path.exists(os.path.join(self.d, "new", "OFFLINE FORGE", "WHAT IS WHERE.txt")))
+        self.assertTrue(os.path.isdir(self.old))  # still there until the new home has checked it
+
+        # The new home: one file arrived late, one was damaged, one was changed here since.
+        self.put(self.old, "ComfyUI_windows_portable/ComfyUI/output/late.png", "png")
+        blob = os.path.join(self.new, "ollama", "models", "blobs", "sha256-a"); st = os.stat(blob)
+        with open(blob, "w") as f:
+            f.write("B" * 5000)
+        os.utime(blob, (st.st_atime, st.st_mtime))
+        g = self.put(self.new, "OG-BOT/logs/gallery.json", "[1]"); os.utime(g, (st.st_atime, st.st_mtime + 60))
+        with self.at(self.new), mock.patch.object(ogds, "port_open", lambda p: True), mock.patch.object(ogds, "forge_is_off", lambda: False), \
+                mock.patch.dict(ogds.state, {"move_home": None}):
+            self.assertTrue(ogds.finish_relocation(0), ogds.state["move_home"])
+            self.assertFalse(ogds.finish_relocation(0))  # once
+        self.assertFalse(os.path.exists(self.old))
+        self.assertEqual(self.read(self.new, "ollama/models/blobs/sha256-a"), "A" * 5000)
+        self.assertEqual(self.read(self.new, "ComfyUI_windows_portable/ComfyUI/output/late.png"), "png")
+        self.assertEqual(self.read(self.new, "OG-BOT/logs/gallery.json"), "[1]")
+
+    def test_old_copy_stays_when_anything_is_wrong(self):
+        from unittest import mock
+        shutil.copytree(self.old, self.new)
+        note = self.put(self.new, "OG-BOT/logs/moved-from.txt", self.old + "\n")
+        with self.at(self.new), mock.patch.object(ogds, "forge_is_off", lambda: False), mock.patch.dict(ogds.state, {"move_home": None}):
+            with mock.patch.object(ogds, "port_open", lambda p: False):
+                self.assertFalse(ogds.finish_relocation(0))  # the AI doesn't run there yet
+            n = iter(range(10**6))
+            with mock.patch.object(ogds, "port_open", lambda p: True), mock.patch.object(ogds, "file_sha", lambda p: str(next(n))):
+                self.assertFalse(ogds.finish_relocation(0))  # a file that won't copy
+            self.assertTrue(os.path.exists(os.path.join(self.old, "prints", "x", "model.stl")))
+            with open(note, "w") as f:
+                f.write(self.d + "\n")  # not a Forge folder: never touched
+            self.assertFalse(ogds.finish_relocation(0))
+        self.assertTrue(os.path.isdir(self.old))
+
+    def test_locked_and_read_only_files(self):
+        from unittest import mock
+        real = ogds.copy_kept
+
+        def locked(src, dst, progress=None):
+            if src.endswith("gallery.json"):
+                raise PermissionError(13, "in use")
+            real(src, dst, progress)
+        with self.at(self.old), mock.patch.object(ogds, "copy_kept", locked), mock.patch.dict(ogds.state, {"move_home": None}):
+            ogds.copy_home(self.new)
+        self.assertFalse(os.path.exists(os.path.join(self.new, "OG-BOT", "logs", "gallery.json")))
+        self.assertTrue(os.path.exists(os.path.join(self.new, "prints", "x", "model.stl")))  # the rest carried on
+        ro = os.path.join(self.new, "prints", "x", "model.stl"); os.chmod(ro, 0o444)
+        ogds.copy_kept(os.path.join(self.old, "prints", "x", "model.stl"), ro)
+        ogds.remove_tree(self.new)
+        self.assertFalse(os.path.exists(self.new))
+
+    def test_a_copy_that_doesnt_start_is_never_used(self):
+        self.assertIsNotNone(ogds.new_home_works(self.new))
 
 
 class ComfyKeeperTests(unittest.TestCase):

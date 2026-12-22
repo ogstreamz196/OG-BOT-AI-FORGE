@@ -124,3 +124,7 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 - Never ask the owner to type or copy a command on the Intel or Pocket: the kit does it, or leaves a one-click `.bat` on that desktop (see `lan_firewall_bat`).
 - Never send `num_ctx` to Ollama from the studio (it reloads the whole model); the kit sets the context size per computer.
 - AI mode colours: intel blue, laptop red/blue + silver, docked gold (`aiMode`, `html[data-ai-mode]`, styles.css). Keep all three distinct.
+
+- Kit 1.9.12 (2026-12-22): the Intel removes its 14B models once. The Pocket 4's home moves from E: to `D:\OFFLINE FORGE\OG BOT` by
+  itself: copies while running, tests the copy, switches over, compares every file, then removes the old folder. It waits and says why
+  in Settings → Machines if D: is missing, a plug-in drive or too full. `WHAT IS WHERE.txt` there explains the subfolders.

@@ -167,6 +167,13 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   really happened. `awake_loop`: the Intel never sleeps by itself, the Pocket not while the AI works. Smooth mode allows two
   loaded models. Self-repair on the Intel uses the docked Pocket's card over the home Wi-Fi (`chat_over_wifi`), else waits;
   nowhere does it start during a render (`repair_ready`). A cut-off Print 3D download carries on after a restart (`print_resume`).
+- Kit 1.9.12: `intel_cleanup` removes the 14B models from the smooth computer once (owner approved 2026-12-22; marker
+  `logs/big-models-removed`). `diag.storage` in the heartbeat lists drives (free/size/kind) and AI folder sizes by label
+  (`ai_places`); read it before moving or deleting anything on the owner's PCs.
+- The Pocket's home moves to D: (kit 1.9.12; the owner, 2026-12-22: "where ever it is, move it to d drive, create new folder and
+  organise properly"): `relocate` (from `home_loop`) copies `OFFLINE FORGE\\OG BOT` while the Forge runs, tries the copy
+  (`new_home_works`), then `switch_to_home`; the new home's `finish_relocation` compares every file by SHA-256 before it removes the
+  old folder. Never onto a plug-in drive or without space (`drive_refusal`, shown in Settings → Machines). Restarts resume it.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

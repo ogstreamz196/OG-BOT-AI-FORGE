@@ -37,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.11"
+VERSION = "1.9.12"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -611,6 +611,8 @@ def ai_busy() -> bool:
         return True
     desk = _print["desk"]
     if desk and desk.busy():
+        return True
+    if (state.get("move_home") or {}).get("stage") not in (None, "failed", "waiting"):
         return True
     if state["tier"] != "ultra" or not port_open(COMFY_PORT):
         return False
@@ -1644,7 +1646,7 @@ def register(cfg: dict) -> None:
     # A small health report rides along (read by a Claude with database access when a machine is unreachable).
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
-            "at": int(time.time())}
+            "storage": state.get("storage"), "at": int(time.time())}
     body = json.dumps({"p_key": cfg["drive_key"], "p_url": state["public_url"],
                        "p_hardware": {**state["hardware"], "diag": diag},
                        "p_machine": state["hardware"].get("machine") or "primary"}).encode()
@@ -1838,6 +1840,95 @@ def smooth_loop() -> None:
                 if not failed:
                     continue  # re-check: all in now
         time.sleep(3600)
+
+
+def big_models_to_remove(installed: list[str]) -> list[str]:
+    """The 14B models on a smooth computer, once it has a small one to work with. Pure + tested."""
+    if len(smooth_missing(installed)) == len(SMOOTH):
+        return []
+    return [m for m in installed if re.search(r":14b\b", m.lower())]
+
+
+def intel_cleanup() -> None:
+    """Once (the owner, 2026-12-22: "Yes delete the 14B models from Intel"): it's far too slow for them. A 14B the
+    owner installs there later is left alone."""
+    marker = os.path.join(HERE, "logs", "big-models-removed")
+    time.sleep(120)
+    while state["hardware"].get("smooth") and not os.path.exists(marker):
+        if not forge_is_off() and port_open(OLLAMA_PORT):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
+                    models = {m["name"]: m.get("size", 0) for m in json.load(r).get("models", [])}
+                todo = big_models_to_remove(list(models))
+                if todo or len(smooth_missing(list(models))) < len(SMOOTH):
+                    for name in todo:
+                        req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/delete", method="DELETE",
+                                                     data=json.dumps({"model": name}).encode(),
+                                                     headers={"Content-Type": "application/json"})
+                        urllib.request.urlopen(req, timeout=120).read()
+                    gb = sum(models[n] for n in todo) / 1e9
+                    if todo:
+                        log(f"Removed {', '.join(todo)} ({gb:.0f} GB)")
+                    os.makedirs(os.path.dirname(marker), exist_ok=True)
+                    with open(marker, "w", encoding="utf-8") as f:
+                        json.dump({"removed": todo, "gb": round(gb, 1)}, f)
+                    return
+            except Exception as e:  # noqa: BLE001
+                log(f"Removing the 14B models: {e}; trying again in 10 minutes")
+        time.sleep(600)
+
+
+# ── where the AI sits (kit 1.9.12): drives and AI folder sizes in the health report, so a move is never a guess ──
+def ai_places(env=os.environ) -> dict[str, str]:
+    """Known AI folders on this computer, by a plain label. Pure + tested."""
+    home, local, data = env.get("USERPROFILE", ""), env.get("LOCALAPPDATA", ""), env.get("ProgramData", "")
+    out = {"forge": ROOT}
+    if home:
+        out.update({"ollama_default_models": os.path.join(home, ".ollama", "models"),
+                    "huggingface": os.path.join(home, ".cache", "huggingface"),
+                    "lm_studio": os.path.join(home, ".lmstudio"),
+                    "comfyui_documents": os.path.join(home, "Documents", "ComfyUI")})
+    if local:
+        out.update({"ollama_app": os.path.join(local, "Programs", "Ollama"), "forge_first_setup": os.path.join(local, "OG-BOT")})
+    if data:
+        out["signal_engine_ai"] = os.path.join(data, "OG-SIGNAL-ENGINE", "Local-AI")
+    return out
+
+
+def storage_report() -> dict:
+    """Free space per drive and the size of each AI folder. No file names, no user names."""
+    drives = []
+    for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ" if IS_WIN else "":
+        root = letter + ":" + os.sep
+        try:
+            u = shutil.disk_usage(root)
+            kind = {2: "removable", 3: "fixed"}.get(ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root)), "other")
+            drives.append({"drive": letter, "free_gb": round(u.free / 1e9), "size_gb": round(u.total / 1e9), "kind": kind})
+        except OSError:
+            continue
+    places = {}
+    for label, path in ai_places().items():
+        if os.path.isdir(path):
+            places[label] = {"drive": os.path.splitdrive(os.path.realpath(path))[0][:2], "gb": round(folder_size(path) / 1e9, 1)}
+    out = {"drives": drives, "ai": places}
+    try:
+        with open(os.path.join(HERE, "logs", "big-models-removed"), encoding="utf-8") as f:
+            out["removed"] = json.load(f)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def storage_loop(cfg: dict) -> None:
+    time.sleep(180)
+    while True:
+        try:
+            state["storage"] = storage_report()
+            if state["online"] and state["public_url"]:
+                register(cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"Storage report skipped: {e}")
+        time.sleep(6 * 3600)
 
 
 def update_models() -> None:
@@ -3161,6 +3252,260 @@ def home_loop(cfg: dict) -> None:
     if home:
         log(f"Pocket 4 home: moving OG BOT to {home} in the background (the drive keeps working until it's ready)")
         move_home(cfg, home)
+        return
+    if IS_WIN and machine_id(state["hardware"]) == "pocket" and is_home_root():
+        finish_relocation()
+        relocate(cfg)
+
+
+# ── the home changes drive (kit 1.9.12; the owner, 2026-12-22: "where ever it is, move it to d drive, create new
+# folder and organise properly inside sub folders") ──
+# Everything is copied while the Forge keeps running, the copy is tried out, then it switches over like the first move.
+# The old folder is only removed by the new home, after it runs and every file has been compared.
+RELOCATE_TO = "D"  # og-drive.json "home_drive" overrides
+MOVED_FROM = "moved-from.txt"
+WHAT_IS_WHERE = """OFFLINE FORGE: everything for the local AI lives in here.
+
+OG BOT\\ollama\\models                                  chat and coding AI models
+OG BOT\\ollama\\bin                                     the program that runs them
+OG BOT\\ComfyUI_windows_portable\\ComfyUI\\models       image and 3D AI models
+OG BOT\\ComfyUI_windows_portable\\ComfyUI\\output       pictures it made
+OG BOT\\prints                                         3D printer files
+OG BOT\\projects                                       websites and apps you saved
+OG BOT\\OG-BOT                                         the Forge's own program and settings
+
+Please don't rename or move these folders: the Forge looks for them here.
+"""
+
+
+def move_skipped(rel: str) -> bool:
+    """Files that stay behind: logs and notes about this copy, caches. `rel` uses forward slashes. Pure + tested."""
+    parts = rel.split("/")
+    if "__pycache__" in parts or parts[0] == "_downloads":
+        return True
+    if parts[0] != "OG-BOT":
+        return False
+    return ("node_modules" in parts or parts[1:] in (["tunnel.json"], ["logs", "home-moved"], ["logs", "ollama-started.json"], ["logs", MOVED_FROM])
+            or (parts[1:2] == ["logs"] and (parts[-1].endswith(".log") or parts[-1].startswith("tidy-"))))
+
+
+def move_files(root: str) -> list[str]:
+    out = []
+    for d, _, files in os.walk(root):
+        for n in files:
+            rel = os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")
+            if not move_skipped(rel):
+                out.append(rel)
+    return sorted(out)
+
+
+def needs_copy(src: str, dst: str) -> bool:
+    """Missing, or older/different. A newer file at the new home is left alone. Tested."""
+    try:
+        d = os.stat(dst)
+    except OSError:
+        return True
+    s = os.stat(src)
+    if d.st_mtime > s.st_mtime + 2:
+        return False
+    return s.st_size != d.st_size or s.st_mtime > d.st_mtime + 2
+
+
+def file_sha(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 22), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def copy_kept(src: str, dst: str, progress=None) -> None:
+    if os.path.exists(dst):
+        os.chmod(dst, 0o666)  # Windows won't replace a read-only file (git's are)
+        os.remove(dst)
+    copy_whole(src, dst, progress)
+    shutil.copystat(src, dst)
+
+
+def remove_tree(path: str) -> None:
+    """rmtree that also removes read-only files; anything still in use is left."""
+    def again(func, p, _):
+        try:
+            os.chmod(p, 0o777)
+            func(p)
+        except OSError:
+            pass
+    shutil.rmtree(path, onerror=again)
+
+
+def drive_refusal(kind: int, bus: str, free: int, need: int, old_drive: bool) -> str | None:
+    """Why the Forge can't live on that drive, or None. Pure + tested."""
+    if kind != 3:
+        return "that drive isn't there, or isn't a built-in one"
+    if old_drive or bus.upper() in ("USB", "SD", "MMC"):
+        return "that's a plug-in drive: the Forge would stop when it's unplugged"
+    if not bus:
+        return "couldn't check what kind of drive it is"
+    if free < need + HOME_KEEP_FREE:
+        return f"needs {(need + HOME_KEEP_FREE) / 1e9:.0f} GB free, it has {free / 1e9:.0f} GB"
+    return None
+
+
+def drive_facts(letter: str) -> tuple[int, str, int, bool]:
+    root = letter + ":" + os.sep
+    kind = ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root))
+    if kind != 3:
+        return kind, "", 0, False
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Partition -DriveLetter {letter} | Get-Disk).BusType"],
+                       capture_output=True, text=True, timeout=60, creationflags=0x08000000)
+    return kind, (r.stdout or "").strip(), shutil.disk_usage(root).free, os.path.isdir(os.path.join(root, "OFFLINE AI"))
+
+
+def move_blocked() -> bool:
+    """Not while gaming, rendering, printing or downloading models."""
+    desk = _print["desk"]
+    return forge_is_off() or comfy_working() or bool(desk and desk.busy()) or (
+        os.path.exists(os.path.join(HERE, "logs", "pull-these.txt")))
+
+
+def copy_home(new: str, wait=lambda: None) -> int:
+    """Copy what's missing or changed. Returns how many files that was. Tested."""
+    todo = [r for r in move_files(ROOT) if needs_copy(os.path.join(ROOT, *r.split("/")), os.path.join(new, *r.split("/")))]
+    said = 0.0
+    for i, rel in enumerate(todo):
+        wait()
+        src, dst = os.path.join(ROOT, *rel.split("/")), os.path.join(new, *rel.split("/"))
+        size = os.path.getsize(src) if os.path.exists(src) else 0
+
+        def tell(done: int, total: int, bps: float, i=i) -> None:
+            state["move_home"] = {"stage": "copying models", "to": new[:1], "at": int(time.time()), "done": i, "of": len(todo),
+                                  "mb": done // 1024**2, "file_mb": total // 1024**2, "mb_s": round(bps / 1024**2)}
+        if time.time() - said > 15:
+            said = time.time()
+            tell(0, size, 0)
+        try:
+            copy_kept(src, dst, tell)
+        except FileNotFoundError:
+            continue  # a temporary file that's gone again
+        except PermissionError:
+            if size > 50e6:
+                raise
+            log(f"In use, comes over after the switch: {os.path.basename(src)}")  # finish_relocation copies it
+    return len(todo)
+
+
+def new_home_works(new: str) -> str | None:
+    """Try the copy's Python, server file and Ollama before relying on them. None = fine."""
+    py = os.path.join(new, "ComfyUI_windows_portable", "python_embeded", "python.exe")
+    me = os.path.join(new, "OG-BOT", "og-drive-server.py")
+    checks = [[py, "-c", "import ssl, json, ctypes, sys; compile(open(sys.argv[1], encoding='utf-8').read(), 'kit', 'exec')", me]]
+    exe = os.path.join(new, "ollama", "bin", "ollama.exe")
+    if os.path.exists(os.path.join(ROOT, "ollama", "bin", "ollama.exe")):
+        checks.append([exe, "--version"])
+    for c in checks:
+        try:
+            r = subprocess.run(c, capture_output=True, text=True, timeout=120, creationflags=0x08000000 if IS_WIN else 0)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"{os.path.basename(c[0])} doesn't start there ({e})"
+        if r.returncode:
+            return f"{os.path.basename(c[0])} doesn't start there"
+    return None if os.path.exists(os.path.join(new, "OG-BOT", "launch-hub.bat")) else "the starter file is missing"
+
+
+def relocate(cfg: dict) -> bool:
+    letter = (str(cfg.get("home_drive") or RELOCATE_TO).strip()[:1] or RELOCATE_TO).upper()
+    if cfg.get("move_home") is False or os.path.splitdrive(ROOT)[0][:1].upper() == letter:
+        return False
+    new = os.path.join(letter + ":" + os.sep, *HOME_SUB)
+    try:
+        kind, bus, free, old_drive = drive_facts(letter)
+        need = sum(os.path.getsize(p) for r in move_files(ROOT)
+                   for p in [os.path.join(ROOT, *r.split("/"))] if needs_copy(p, os.path.join(new, *r.split("/"))))
+        no = drive_refusal(kind, bus, free, need, old_drive)
+        if no:
+            move_stage("waiting", to=letter, error=no)
+            return False
+
+        def wait() -> None:
+            while move_blocked():
+                time.sleep(30)
+        wait()
+        move_stage("getting ready", to=letter)
+        copy_home(new, wait)
+        wait()
+        deadline = time.time() + 900  # let a chat finish
+        while time.time() - last_use["ollama"] < 120 and time.time() < deadline:
+            time.sleep(10)
+        move_stage("checking the copy", to=letter)
+        copy_home(new)  # what changed meanwhile
+        bad = new_home_works(new)
+        if bad:
+            move_stage("failed", to=letter, error=bad)
+            return False
+        kit = os.path.join(new, "OG-BOT")
+        c = {}
+        if os.path.exists(os.path.join(kit, "og-drive.json")):
+            with open(os.path.join(kit, "og-drive.json"), encoding="utf-8") as f:
+                c = json.load(f)
+        with open(os.path.join(kit, "og-drive.json"), "w", encoding="utf-8") as f:
+            json.dump({**c, "home_drive": letter}, f, indent=2)
+        os.makedirs(os.path.join(kit, "logs"), exist_ok=True)
+        with open(os.path.join(kit, "logs", MOVED_FROM), "w", encoding="utf-8") as f:
+            f.write(ROOT + "\n")
+        with open(os.path.join(os.path.dirname(new), "WHAT IS WHERE.txt"), "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(WHAT_IS_WHERE)
+        move_stage("switching over", to=letter)
+        switch_to_home(new)
+        return True
+    except Exception as e:  # noqa: BLE001
+        move_stage("failed", to=letter, error=str(e)[:300])
+        return False
+
+
+def finish_relocation(settle_s: float = 600) -> bool:
+    """On the new home: bring over anything still missing, compare every file, then remove the old folder. Tested."""
+    note = os.path.join(HERE, "logs", MOVED_FROM)
+    try:
+        with open(note, encoding="utf-8") as f:
+            old = f.readline().strip()
+    except OSError:
+        return False
+    same = os.path.normcase(os.path.realpath(old)) == os.path.normcase(os.path.realpath(ROOT))
+    if not old or same or not is_home_root(old) or not os.path.isdir(old):
+        os.remove(note)
+        return False
+    time.sleep(settle_s)
+    try:
+        if not forge_is_off() and not port_open(OLLAMA_PORT):
+            raise OSError("the AI engine isn't running on the new home yet")
+        move_stage("checking every file", to=ROOT[:1])
+        for rel in move_files(old):
+            src, dst = os.path.join(old, *rel.split("/")), os.path.join(ROOT, *rel.split("/"))
+            if needs_copy(src, dst):
+                copy_kept(src, dst)
+            if os.stat(dst).st_mtime > os.stat(src).st_mtime + 2:
+                continue  # used and changed here since
+            if file_sha(src) != file_sha(dst):
+                copy_kept(src, dst)
+                if file_sha(src) != file_sha(dst):
+                    raise OSError(f"{os.path.basename(dst)} didn't copy correctly")
+        size = folder_size(old)
+        remove_tree(old)
+        if os.path.isdir(old):
+            log("Some old files are still in use; removing them at the next start")
+        else:
+            os.remove(note)
+            try:
+                os.rmdir(os.path.dirname(old))  # only when nothing else is in it
+            except OSError:
+                pass
+        log(f"Moved to {ROOT}: every file checked, old folder removed ({size / 1e9:.0f} GB freed)")
+        state["move_home"] = None
+        state["storage"] = storage_report()
+        return True
+    except Exception as e:  # noqa: BLE001
+        move_stage("failed", to=ROOT[:1], error=f"running fine, but the old copy stays for now: {str(e)[:200]}")
+        return False
 
 
 def pull_pending() -> None:
@@ -3372,6 +3717,8 @@ def main() -> None:
     threading.Thread(target=smooth_loop, daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
+    threading.Thread(target=intel_cleanup, daemon=True).start()
+    threading.Thread(target=storage_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=awake_loop, daemon=True).start()
     threading.Thread(target=print_resume, daemon=True).start()
     if cfg.get("home_link", True):

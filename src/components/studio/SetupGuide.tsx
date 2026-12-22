@@ -612,7 +612,8 @@ export function SetupGuide() {
           in <span className="font-mono text-foreground">E:\OFFLINE FORGE\OG BOT</span>, copies only
           the AI and image models OG BOT uses that fit this hardware, downloads any required ones the
           drive lacks, then switches over. After that the drive isn't needed. Docking the RTX 5080
-          still turns on beast mode.
+          still turns on beast mode. From kit 1.9.12 it lives on D: instead when that&apos;s a built-in drive
+          with room.
         </p>
         <DriveSetupButton />
         <details className="mt-3 text-xs">
