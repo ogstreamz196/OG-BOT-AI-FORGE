@@ -3,6 +3,7 @@ import { Monitor, Tablet, Smartphone } from "lucide-react";
 import { Panel, Btn } from "./ui";
 import { cn } from "@/lib/utils";
 import { buildDoc, standaloneIndex, useWorkspace, workspace, type Files } from "@/lib/workspace";
+import { frameDoc } from "@/lib/site-check";
 
 const SIZES = { desktop: "100%", tablet: "768px", mobile: "375px" } as const;
 
@@ -95,7 +96,7 @@ export function Workbench() {
         }
       >
         <div className="flex h-full justify-center overflow-auto rounded bg-muted/40 p-2">
-          <iframe key={nonce} title="preview" sandbox="allow-scripts allow-forms" srcDoc={buildDoc(files)} style={{ width: SIZES[device] }} className="h-full min-h-[440px] max-w-full rounded border border-border bg-background transition-all" />
+          <iframe key={nonce} title="preview" sandbox="allow-scripts allow-forms" srcDoc={frameDoc(files)} style={{ width: SIZES[device] }} className="h-full min-h-[440px] max-w-full rounded border border-border bg-background transition-all" />
         </div>
       </Panel>
     </div>

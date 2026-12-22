@@ -26,7 +26,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { buildDoc, useWorkspace, workspace } from "@/lib/workspace";
+import { useWorkspace, workspace } from "@/lib/workspace";
+import { frameDoc } from "@/lib/site-check";
 import { zipProject } from "./Workbench";
 import { SECTIONS, insertSection } from "@/lib/web-sections";
 import {
@@ -142,7 +143,7 @@ export function Preview({ onPublish }: { onPublish?: () => void }) {
 
   const iconBtn =
     "rounded-lg p-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent";
-  const doc = buildDoc(files);
+  const doc = frameDoc(files);
   const siteAddress = address[project] ?? "";
 
   return (

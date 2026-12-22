@@ -28,6 +28,9 @@ function compose(ids: string[]): Files {
     const s = SECTIONS.find((x) => x.id === id);
     if (s) files = { ...files, ...insertSection(files, s) };
   }
+  // The menu and footer link to every section there is: keep only the ones this site has.
+  const html = files["index.html"]!;
+  files["index.html"] = html.replace(/\s*<a [^>]*href="#([\w-]+)"[^>]*>[^<]*<\/a>/g, (a, id: string) => (html.includes(`id="${id}"`) ? a : ""));
   return files;
 }
 

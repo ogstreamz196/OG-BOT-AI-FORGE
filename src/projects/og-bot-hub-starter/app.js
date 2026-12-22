@@ -55,6 +55,9 @@ function initNav() {
 
 function setupEventListeners() {
   document.getElementById('btnPlay')?.addEventListener('click', togglePlay);
+  document.getElementById('btnPrev')?.addEventListener('click', () => skipTrack(-1));
+  document.getElementById('btnNext')?.addEventListener('click', () => skipTrack(1));
+  document.getElementById('btnRefreshTracks')?.addEventListener('click', renderLibrary);
   document.getElementById('btnGenerate')?.addEventListener('click', handleGenerate);
   document.getElementById('btnBuildApk')?.addEventListener('click', triggerApkBuild);
   document.getElementById('btnRunQuery')?.addEventListener('click', handleDbQuery);
@@ -87,6 +90,15 @@ function togglePlay() {
     btn.textContent = '▶️ PLAY';
     clearInterval(playInterval);
   }
+}
+
+let trackIndex = 0;
+function skipTrack(step) {
+  trackIndex = (trackIndex + step + sampleSongs.length) % sampleSongs.length;
+  document.getElementById('trackTitle').textContent = `${sampleSongs[trackIndex].title}.MP3`;
+  currentSeconds = 0;
+  updateTimeDisplay();
+  initWaveform();
 }
 
 function updateTimeDisplay() {

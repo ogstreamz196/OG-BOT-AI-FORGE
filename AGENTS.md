@@ -211,6 +211,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   Photos and data are stored once under their SHA-256 (64 MB each). Two devices changing one chat makes two chats, never an overwrite. Deletes reach a PC that was off when it's back.
   A finished 3D model itself stays in the print folder; the chat holds its id, the photos, words, colours, texture and base. Chats never leave the owner's devices and PCs.
   Create starts a new chat (`newChat(tool, state)`); don't pass prompts as props. A new tool needs: `defineTool`, `ChatFrame`, and a line in `TOOLS` + the loaders in `ChatSidebar.tsx`.
+- Website testing before "done" (the owner, 2026-12-22): after every AI edit, and on "Test the site", `checkSite` (`src/lib/site-check.ts`) reads the code, then opens
+  the site in two hidden sandboxed frames (1280 and 390 px) where `site-probe.js` presses every button, fills and submits forms, and looks for blank pages, dead buttons and links,
+  missing pictures, errors and sideways scrolling. What fails goes back to the model (2 tries), then it says plainly what is left.
+  Nothing leaves the frame: sends other than GET, form posts, popups, sound and storage are answered inside. A press that got a made-up answer isn't judged. A button only counts as dead with no listener and no effect.
+  Every frame that shows a site uses `frameDoc`, not `buildDoc`: it adds storage and a `<base>`, without which "#section" links open the studio inside the preview.
 - Kit 1.9.20 card file (the owner, 2026-12-22: "use the 5080 for all analysts when free"): OG BOT's signal engine asks Ollama straight, so it reads
   `%ProgramData%\\OG-BOT\\gpu.json` (`cards_loop`, every 5 s; the other PC hears `card` in the hello) for which card is free: not rendering
   (or within 3 min of it), not chatting, not in game mode. The idle check asks Ollama when it last answered (`ollama_last_used`),
@@ -268,4 +273,3 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   an `<img>`.
 - Nothing relies on one machine: Ollama calls fail over to the other machine (`failoverUrl`).
   There is no model split across machines (the owner removed it: too slow).
-

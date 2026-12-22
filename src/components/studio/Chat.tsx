@@ -37,7 +37,7 @@ import {
   undoPatch,
   type EditRecord,
 } from "@/lib/chat-edits";
-import { checkSite, fixRequest } from "@/lib/site-check";
+import { checkSite, fixRequest, whatWasTested } from "@/lib/site-check";
 
 export type Msg = {
   role: "you" | "ai" | "sys";
@@ -51,6 +51,7 @@ export type Msg = {
 };
 
 /** Quick asks: what the chip says → what OG BOT is asked. */
+const TEST_ASK = "Test the site";
 const SUGGESTIONS: [string, string][] = [
   ["Start a landing page", "/scaffold mysite landing"],
   ["Add a hero", "Add a hero"],
@@ -328,6 +329,44 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     setBusy(false);
   };
 
+  /** Use the site like a visitor; whatever is broken, OG BOT fixes (up to 2 tries) and tests again. */
+  const testAndFix = async (
+    text: string,
+    signal: AbortSignal,
+    ai: { ollama: string; model: string; opts: NonNullable<Parameters<typeof generateEdit>[4]> } | null,
+    step: (t: string) => void = () => {},
+  ) => {
+    const test = async () => {
+      step("Testing the site");
+      setChecking(true);
+      const r = await checkSite(workspace.get().files, signal).finally(() => setChecking(false));
+      return r;
+    };
+    let r = await test();
+    for (let attempt = 1; ai && r.issues.length && attempt <= 2 && !signal.aborted; attempt++) {
+      push({
+        role: "ai",
+        text: `Tested the site: found ${r.issues.length} problem${r.issues.length > 1 ? "s" : ""}. Fixing (try ${attempt} of 2)…`,
+        log: r.issues.map((i) => i.text),
+      });
+      step(`Fixing what the test found (try ${attempt} of 2)`);
+      const fix = await generateEdit(ai.ollama, ai.model, fixRequest(r.issues, text), workspace.get().files, ai.opts);
+      setProgress(null);
+      apply(fix.files, fix.message);
+      r = await test();
+    }
+    if (signal.aborted) return r.issues;
+    push(
+      r.issues.length
+        ? {
+            role: "ai",
+            text: `Not finished: ${r.issues.length} problem${r.issues.length > 1 ? "s" : ""} ${ai ? "I couldn't fix. Tell me more, or undo the last edit." : "found. Fixing them needs the AI engine."}\n${r.issues.map((i) => `- ${i.text}`).join("\n")}`,
+          }
+        : { role: "sys", text: `✓ Tested: ${whatWasTested(r.did)}. No problems found.` },
+    );
+    return r.issues;
+  };
+
   const stop = () => {
     abortRef.current?.abort();
   };
@@ -351,6 +390,23 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     setImage(null);
     setBusy(true);
     usage.record("prompts");
+
+    if (text === TEST_ASK) {
+      const ctl = new AbortController();
+      abortRef.current = ctl;
+      const url = connectors.isEnabled("ollama") ? connectors.configOf("ollama")["baseUrl"] : null;
+      const opts = { system: brain.get().systemPrompt, signal: ctl.signal, onProgress: setProgress };
+      try {
+        await testAndFix(text, ctl.signal, url ? { ollama: url, model: models.activeTag() ?? "qwen2.5-coder:14b", opts } : null);
+      } catch (e) {
+        if (!ctl.signal.aborted) push({ role: "ai", text: `The test found problems (above), but the AI engine didn't answer to fix them (${e instanceof Error ? e.message : "error"}).` });
+      }
+      setProgress(null);
+      if (ctl.signal.aborted) push({ role: "sys", text: "Stopped." });
+      setBusy(false);
+      if (abortRef.current === ctl) abortRef.current = null;
+      return;
+    }
 
     // Slash commands are always handled locally.
     if (text.startsWith("/")) {
@@ -461,38 +517,10 @@ function BuildChat({ chat }: { chat: LiveChat }) {
       setProgress(null);
       apply(edit.files, edit.message);
       reply = edit.message || "Done.";
-      job?.step("Checking the site");
+      
 
-      // Check the result like a developer would; if something's broken, OG BOT fixes it (up to 2 tries).
-      setChecking(true);
-      let issues = await checkSite(workspace.get().files);
-      for (let attempt = 1; issues.length && attempt <= 2 && !ctl.signal.aborted; attempt++) {
-        push({
-          role: "ai",
-          text: `Checked the site: found ${issues.length} problem${issues.length > 1 ? "s" : ""}. Fixing (try ${attempt} of 2)…`,
-          log: issues.map((i) => i.text),
-        });
-        const fix = await generateEdit(
-          ollama,
-          model,
-          fixRequest(issues, text),
-          workspace.get().files,
-          opts,
-        );
-        setProgress(null);
-        apply(fix.files, fix.message);
-        issues = await checkSite(workspace.get().files);
-      }
-      setChecking(false);
-      push(
-        issues.length
-          ? {
-              role: "ai",
-              text: `Still ${issues.length} problem${issues.length > 1 ? "s" : ""} I couldn't fix. Tell me more, or undo the last edit.`,
-              log: issues.map((i) => i.text),
-            }
-          : { role: "sys", text: "✓ Checked: the site runs with no errors." },
-      );
+      const issues = await testAndFix(text, ctl.signal, { ollama, model, opts }, (t) => job?.step(t));
+      if (ctl.signal.aborted) throw new Error("stopped");
       closeJob("done", issues.length ? `${issues.length} problem${issues.length > 1 ? "s" : ""} left to fix.` : "");
       setBusy(false);
     } catch (e) {
@@ -754,7 +782,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                       className="ml-2 font-mono text-[11px] text-muted-foreground"
                       aria-live="polite"
                     >
-                      checking the site…
+                      testing the site like a visitor…
                     </span>
                   )}
                   {progress && progress.chars > 0 && (
@@ -782,7 +810,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
       <div className="px-3 pb-3 pt-1">
         {!fresh && (
           <div className="og-scroll-x mb-2 flex gap-1.5 overflow-x-auto pb-1">
-            {SUGGESTIONS.map(([label, ask]) => (
+            {[[TEST_ASK, TEST_ASK] as const, ...SUGGESTIONS].map(([label, ask]) => (
               <button
                 key={label}
                 onClick={() => void run(ask)}
