@@ -956,6 +956,29 @@ class ForgeSwitchTests(unittest.TestCase):
             ogds.forge_flag = orig
             shutil.rmtree(d)
 
+    def test_one_click_firewall_file(self):
+        """The owner, 2026-12-22: "generate 1 click batch file for me anytime u want me to do something"."""
+        import tempfile, types
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, ogds.FIREWALL_BAT)
+        rule = {"there": False}
+        run = lambda *a, **k: types.SimpleNamespace(returncode=0 if rule["there"] else 1, stdout="")  # noqa: E731
+        self.assertTrue(ogds.lan_firewall_bat(d, run))
+        raw = open(path, "rb").read()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))  # cmd needs Windows line ends
+        text = raw.decode("ascii")
+        self.assertIn("-Verb RunAs", text)  # Windows asks; the owner clicks Yes
+        rules = [ln for ln in text.splitlines() if "New-NetFirewallRule" in ln]
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0].count("New-NetFirewallRule"), rules[0].count("-RemoteAddress LocalSubnet"))
+        self.assertIn("-Protocol TCP -LocalPort 11501 ", rules[0])
+        self.assertIn("-Protocol UDP -LocalPort 11502 ", rules[0])
+        self.assertNotIn("%", rules[0])
+        self.assertFalse(ogds.lan_firewall_bat(d, run))  # already there: left alone
+        rule["there"] = True
+        self.assertFalse(ogds.lan_firewall_bat(d, run))
+        self.assertFalse(os.path.exists(path))
+
     def test_desktop_switches_script(self):
         ps = ogds.switches_script(r"E:\OFFLINE FORGE\OG BOT\python\pythonw.exe",
                                   r"E:\OFFLINE FORGE\OG BOT\OG-BOT\og-drive-server.py", r"E:\OFFLINE FORGE\OG BOT\OG-BOT")

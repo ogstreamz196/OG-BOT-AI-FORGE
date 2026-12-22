@@ -153,6 +153,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   false: measured 2026-12-22, on = a solid shape became a hollow vase 9% too wide; off = 0.5 mm average error at 100 mm.
   Don't use Hunyuan3D: its licence excludes the UK. Mesh tests in test_og_drive_server.py need
   `pip install trimesh networkx manifold3d pymeshfix fast_simplification`; they're skipped without them.
+- One-click files (the owner, 2026-12-22: "generate 1 click batch file for me anytime u want me to do something on
+  intel", "Same for pocket 4"): never give the owner a command to type or copy on either PC. Do it in the kit; if Windows
+  needs an administrator, the kit puts a `.bat` on that PC's desktop that asks for permission (UAC), does the job, says
+  whether it worked and removes itself. First one: kit 1.9.10 `lan_firewall_bat` ("OG BOT fix home link.bat", the
+  "OG BOT home link" firewall rules, home network only), made only when the server couldn't add its own rule.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

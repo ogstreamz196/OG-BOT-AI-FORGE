@@ -121,4 +121,5 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
 - Kit 1.9.7: the Intel and Pocket reach each other over the home Wi-Fi first (`/lan/<id>` relay on the local drive server, signed with a home key on port 11501; hello on UDP 11502). Never let the home door hand out keys or relay further.
 - Kit 1.9.8: Forge OFF (game mode) frees a computer: nothing may start Ollama/ComfyUI while `forge_is_off()`. Quick jobs (≤4B) and overflow go to the other machine only over the home Wi-Fi (`quickShareUrl`).
 - Kit 1.9.9 Print 3D (Tools → Print 3D, `Print3D.tsx`, `src/lib/print3d.ts`, kit file `scripts/og_print.py`): photo(s) → printable STL/3MF, beast mode only. Never hand out a file whose report isn't `ok`. Never use Hunyuan3D (its licence excludes the UK). Meshy calls always send `image_enhancement: false`.
+- Never ask the owner to type or copy a command on the Intel or Pocket: the kit does it, or leaves a one-click `.bat` on that desktop (see `lan_firewall_bat`).
 - AI mode colours: intel blue, laptop red/blue + silver, docked gold (`aiMode`, `html[data-ai-mode]`, styles.css). Keep all three distinct.

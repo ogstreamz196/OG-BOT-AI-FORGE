@@ -36,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.9"
+VERSION = "1.9.10"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2359,6 +2359,67 @@ def lan_open_firewall() -> None:
         ok = ok and r.returncode == 0
     if not ok:
         log("Home Wi-Fi: if Windows asks about Python on private networks, click Allow")
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+                               capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+            desk = r.stdout.strip()
+            if os.path.isdir(desk) and lan_firewall_bat(desk):
+                log(f"Desktop: double-click '{FIREWALL_BAT}' once and click Yes")
+        except Exception as e:  # noqa: BLE001
+            log(f"Firewall file skipped: {e}")
+
+
+# Only an administrator can open the firewall, so this computer gets a one-click file (the owner, 2026-12-22:
+# "generate 1 click batch file for me anytime u want me to do something"). Windows asks, the owner clicks Yes.
+FIREWALL_BAT = "OG BOT fix home link.bat"
+FIREWALL_RULE = "OG BOT home link"
+FIREWALL_TEXT = r"""@echo off
+title OG BOT home link
+rem Lets your other PC reach this one over your home Wi-Fi. Only devices on your home network get in.
+net session >nul 2>&1
+if not errorlevel 1 goto admin
+set "OGME=%~f0"
+powershell -NoProfile -Command "Start-Process -FilePath $env:OGME -Verb RunAs"
+if errorlevel 1 echo You need to click Yes when Windows asks. Double-click this file to try again.
+if errorlevel 1 pause
+exit /b
+:admin
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; try { @RULES@ } catch { Write-Host $_; exit 1 }"
+if errorlevel 1 goto failed
+echo.
+echo  Done. Your PCs can now reach each other over your home Wi-Fi.
+echo  This file removes itself.
+echo.
+pause
+(goto) 2>nul & del "%~f0"
+:failed
+echo.
+echo  That didn't work. Take a photo of this window and send it to Claude.
+echo.
+pause
+"""
+
+
+def firewall_bat_text() -> str:
+    rule = lambda proto, port: (f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE}' -Direction Inbound -Action Allow "  # noqa: E731
+                                f"-Protocol {proto} -LocalPort {port} -RemoteAddress LocalSubnet -Profile Any | Out-Null")
+    return FIREWALL_TEXT.replace("@RULES@", "; ".join((rule("TCP", LAN_PORT), rule("UDP", LAN_BEACON_PORT))))
+
+
+def lan_firewall_bat(desk: str, run=subprocess.run) -> bool:
+    """Put the one-click file on the desktop until the rule exists. True when it was written now. Tested."""
+    path = os.path.join(desk, FIREWALL_BAT)
+    r = run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={FIREWALL_RULE}"],
+            capture_output=True, timeout=30, creationflags=0x08000000)
+    if r.returncode == 0:
+        if os.path.exists(path):
+            os.remove(path)
+        return False
+    if os.path.exists(path):
+        return False
+    with open(path, "w", encoding="ascii", newline="\r\n") as f:
+        f.write(firewall_bat_text())
+    return True
 
 
 def lan_beacon_loop(cfg: dict) -> None:
