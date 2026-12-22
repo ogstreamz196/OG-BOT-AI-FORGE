@@ -463,11 +463,118 @@ class GpuHandoffTests(unittest.TestCase):
         C, O = ogds.COMFY_PORT, ogds.OLLAMA_PORT
         self.assertEqual(ogds.gpu_handoff(None, C, "POST", "/prompt"), "free_ollama")
         self.assertEqual(ogds.gpu_handoff("ollama", C, "POST", "/prompt"), "free_ollama")
-        self.assertIsNone(ogds.gpu_handoff("comfy", C, "POST", "/prompt"))  # already the GPU's
+        self.assertEqual(ogds.gpu_handoff("comfy", C, "POST", "/prompt"), "free_ollama")  # another app may have loaded one
         self.assertIsNone(ogds.gpu_handoff(None, C, "GET", "/queue"))
         self.assertEqual(ogds.gpu_handoff("comfy", O, "POST", "/api/chat"), "free_comfy")
         self.assertIsNone(ogds.gpu_handoff(None, O, "POST", "/api/chat"))
         self.assertIsNone(ogds.gpu_handoff("comfy", O, "GET", "/api/tags"))
+
+
+class BeastTuneTests(unittest.TestCase):
+    """Kit 1.9.11 (the owner, 2026-12-22): "fix the 14B model loading on Intel ... make it truly beast mode"."""
+
+    def test_intel_only_warms_small_models(self):
+        have = ["qwen2.5-coder:14b", "deepseek-r1:14b", "llama3.2:3b", "qwen2.5-coder:3b"]
+        self.assertEqual(ogds.pick_warm_model(have, smooth=True), "qwen2.5-coder:3b")
+        self.assertIsNone(ogds.pick_warm_model(["qwen2.5-coder:14b", "qwen2.5-coder:7b"], smooth=True))
+        self.assertEqual(ogds.pick_warm_model(have), "qwen2.5-coder:14b")
+
+    def test_warm_model_isnt_thrown_away_a_minute_later(self):
+        import io, json, time
+        from unittest import mock
+        asked = []
+
+        def urlopen(req, timeout=0):
+            url = req if isinstance(req, str) else req.full_url
+            if url.endswith("/api/tags"):
+                return io.BytesIO(json.dumps({"models": [{"name": "qwen2.5-coder:14b"}, {"name": "llama3.2:3b"}]}).encode())
+            asked.append(json.loads(req.data)["model"])
+            return io.BytesIO(b"{}")
+        for smooth, tier, want in ((True, "handheld", "llama3.2:3b"), (False, "ultra", "qwen2.5-coder:14b")):
+            with mock.patch.dict(ogds.state, {"hardware": {"smooth": smooth}, "tier": tier}), \
+                    mock.patch.dict(ogds.last_use, {"ollama": 0.0}), mock.patch.object(ogds, "port_open", lambda p: True), \
+                    mock.patch.object(ogds, "forge_is_off", lambda: False), mock.patch.object(ogds, "comfy_working", lambda: False), \
+                    mock.patch.object(ogds.urllib.request, "urlopen", urlopen):
+                ogds.warm_up(0)
+                self.assertEqual(asked.pop(), want)
+                self.assertFalse(ogds.idle_due(time.time() + 60, ogds.last_use["ollama"], ogds.idle_minutes({}, tier)))
+        with mock.patch.dict(ogds.state, {"hardware": {}, "tier": "ultra"}), mock.patch.object(ogds, "port_open", lambda p: True), \
+                mock.patch.object(ogds, "forge_is_off", lambda: False), mock.patch.object(ogds, "comfy_working", lambda: True), \
+                mock.patch.object(ogds.urllib.request, "urlopen", urlopen):
+            ogds.warm_up(0)  # a render has the card
+            self.assertEqual(asked, [])
+
+    def test_idle_minutes(self):
+        self.assertEqual(ogds.idle_minutes({}, "ultra"), 60)
+        self.assertEqual(ogds.idle_minutes({}, "handheld"), 15)
+        self.assertEqual(ogds.idle_minutes({"idle_unload_min": 0}, "ultra"), 0)
+
+    def test_wrong_ollama_settings_are_fixed_once(self):
+        import tempfile, types
+        from unittest import mock
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d); os.makedirs(os.path.join(d, "logs"))
+        up = {"ollama": True}; started, stopped = [], []
+
+        def spawn(args, cwd, env, name):
+            started.append(env); up["ollama"] = True
+            return types.SimpleNamespace(pid=4242)
+
+        def stop(tier):
+            stopped.append(tier); up["ollama"] = False
+        with mock.patch.object(ogds, "HERE", d), mock.patch.object(ogds, "spawn", spawn), mock.patch.object(ogds, "restart_ollama", stop), \
+                mock.patch.object(ogds, "port_open", lambda p: up["ollama"] if p == ogds.OLLAMA_PORT else True), \
+                mock.patch.object(ogds, "find_exe", lambda *a: "ollama"), mock.patch.object(ogds, "forge_is_off", lambda: False), \
+                mock.patch.object(ogds, "pid_is", lambda pid, n: pid == 4242), mock.patch.object(ogds, "_ollama_fixed", set()), \
+                mock.patch.dict(ogds.state, {"hardware": {"smooth": True}}):
+            ogds.start_engines("handheld")  # someone else's Ollama
+            self.assertEqual((len(stopped), len(started)), (1, 1))
+            self.assertEqual(started[0]["OLLAMA_MAX_LOADED_MODELS"], "2")
+            ogds._ollama_fixed.clear()      # the drive server restarted: our Ollama is right, leave it
+            ogds.start_engines("handheld")
+            self.assertEqual((len(stopped), len(started)), (1, 1))
+            ogds.state["hardware"] = {}
+            with mock.patch.object(ogds, "restart_ollama", lambda t: stopped.append(t)):  # one that can't be stopped
+                ogds.start_engines("ultra"); ogds.start_engines("ultra")
+            self.assertEqual(len(stopped), 2)  # tried once, no loop
+
+    def test_power_says_what_really_happened(self):
+        import types
+        def runner(plan, overlay):
+            def run(args, **k):
+                out = plan if "/getactivescheme" in args else ""
+                return types.SimpleNamespace(returncode=0 if "/overlaysetactive" not in args or overlay else 1, stdout=out)
+            return run
+        high, bal = "GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "GUID: 381b4222-f694-41f0-9685-ff5bb260df2e"
+        self.assertIn("High performance", ogds.set_power("ultra", runner(high, True), True))
+        self.assertIn("Best performance", ogds.set_power("ultra", runner(bal, True), True))
+        self.assertIn("kept its own", ogds.set_power("ultra", runner(bal, False), True))
+        self.assertIn("Balanced", ogds.set_power("handheld", runner(bal, True), True))
+
+    def test_stays_awake_only_when_needed(self):
+        self.assertTrue(ogds.awake_wanted("intel", False, False))
+        self.assertTrue(ogds.awake_wanted("pocket", False, True))
+        self.assertFalse(ogds.awake_wanted("pocket", False, False))
+        self.assertFalse(ogds.awake_wanted("pocket", True, True))  # game mode
+
+    def test_intel_borrows_the_docked_card_for_repairs(self):
+        import json, types
+        from unittest import mock
+        answers = {"/og/status": {"beast": True, "forge_off": False}, "/comfy/queue": {"queue_running": []},
+                   "/ollama/api/chat": {"message": {"content": "hi"}}}
+
+        def ask(peer, key, method, path, body=None, timeout=8):
+            return types.SimpleNamespace(close=lambda: None), types.SimpleNamespace(status=200, read=lambda: json.dumps(answers[path]).encode())
+        import og_self_repair as osr
+        with mock.patch.object(ogds, "lan_live", lambda: [{"id": "pocket"}]), mock.patch.object(ogds, "lan_load", lambda: {"trust": {"pocket": "k"}}), \
+                mock.patch.object(ogds, "lan_request", ask), mock.patch.object(ogds, "forge_is_off", lambda: False), \
+                mock.patch.dict(ogds.state, {"hardware": {"smooth": True}, "tier": "handheld"}), \
+                mock.patch.object(osr, "CHAT_VIA", None), mock.patch.object(osr, "CTX", 16384):
+            self.assertTrue(ogds.repair_ready())
+            self.assertEqual(osr._chat("deepseek-r1:14b", "p", "s"), "hi")
+            answers["/comfy/queue"] = {"queue_running": [1]}
+            self.assertFalse(ogds.repair_ready())  # the card is rendering: wait
+            answers["/comfy/queue"], answers["/og/status"] = {}, {"beast": False}
+            self.assertFalse(ogds.repair_ready())  # undocked: wait
 
 
 class ComfyKeeperTests(unittest.TestCase):
@@ -1130,6 +1237,17 @@ class PrintDeskTests(unittest.TestCase):
         with self.assertRaises(OSError):
             ogp.download("https://x", path, len(data), "0" * 64, opener=opener)
         self.assertFalse(os.path.exists(path) or os.path.exists(path + ".part"))
+
+    def test_a_cut_off_download_is_noticed(self):
+        self.assertFalse(self.desk.unfinished())  # no ComfyUI
+        self.fake_comfy({"ok": True})
+        self.assertFalse(self.desk.unfinished())  # never started: the owner presses the button
+        folder = os.path.join(self.desk.comfy, "models", ogp.MODELS[0][0]); os.makedirs(folder)
+        part = os.path.join(folder, ogp.MODELS[0][1] + ".part"); open(part, "w").close()
+        self.assertTrue(self.desk.unfinished())
+        self.assertFalse(self.desk.busy())
+        self.desk.jobs["x"] = {"state": "running"}
+        self.assertTrue(self.desk.busy())
 
     def test_older_kits_fetch_the_new_file_once(self):
         """Kit 1.9.8 updates only the files it knew, so 1.9.9 fetches og_print.py on first use."""

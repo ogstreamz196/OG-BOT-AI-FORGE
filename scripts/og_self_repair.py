@@ -182,9 +182,16 @@ def _run(args: list[str], cwd: str, timeout: int = 900) -> tuple[int, str]:
 OLLAMA_CHAT = "http://127.0.0.1:11434/api/chat"
 
 
-def _chat(model: str, prompt: str, system: str, ctx: int = 16384) -> str:
-    body = json.dumps({"model": model, "stream": False, "keep_alive": "24h", "options": {"temperature": 0.2, "num_ctx": ctx},
+CTX: int | None = 16384  # None = whatever Ollama already runs with (the drive server sets it per computer)
+CHAT_VIA = None  # the drive server puts a function here when another computer's card should do the 14B work
+
+
+def _chat(model: str, prompt: str, system: str) -> str:
+    options = {"temperature": 0.2, **({"num_ctx": CTX} if CTX else {})}
+    body = json.dumps({"model": model, "stream": False, "keep_alive": "24h", "options": options,
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}).encode()
+    if CHAT_VIA:
+        return json.loads(CHAT_VIA(body)).get("message", {}).get("content", "")
     req = urllib.request.Request(OLLAMA_CHAT, data=body, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=1800) as r:
         return json.load(r).get("message", {}).get("content", "")
@@ -379,6 +386,9 @@ class SelfRepair:
         else:
             rec.update(status="pushed_branch")
         return rec
+
+    def waiting(self) -> bool:
+        return bool(not self.busy and self.settings.get("auto") and any(e.get("status") == "new" for e in list(self.errors.values())))
 
     def tick(self) -> None:
         """Called every minute by the server: repair the oldest new error, one at a time."""

@@ -434,6 +434,19 @@ class PrintDesk:
                 "missing_gb": round(sum(m[3] for m in miss) / 1e9, 1), "free_gb": round(free / 1e9, 1),
                 "setting_up": self.setting_up, **({"progress": self.progress} if self.progress else {})}
 
+    def busy(self) -> bool:
+        return self.setting_up or any(j.get("state") == "running" for j in list(self.jobs.values()))
+
+    def unfinished(self) -> bool:
+        """Was a model download cut off? Its .part file is there, or some of the big Pixal3D files are and others not."""
+        if not os.path.exists(self.python):
+            return False
+        miss = {m[1] for m in self.missing()}
+        if not miss:
+            return False
+        started = any(os.path.exists(os.path.join(self.comfy, "models", m[0], m[1] + ".part")) for m in MODELS)
+        return started or any(m[1].startswith("pixal3d") and m[1] not in miss for m in MODELS)
+
     def start_setup(self, models: bool = True) -> dict:
         with self.lock:
             st = self.status()

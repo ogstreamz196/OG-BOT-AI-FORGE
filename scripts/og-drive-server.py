@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import http.client
 import json
 import os
@@ -36,7 +37,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.10"
+VERSION = "1.9.11"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -522,7 +523,7 @@ def share_ai_if_docked(tier: str) -> None:
         start_engines(tier)
 
 
-def ollama_env(tier: str) -> dict:
+def ollama_env(tier: str, smooth: bool = False) -> dict:
     """Ollama settings per tier. Ultra: big context, quantised KV cache, one 14B model at a time."""
     env = {
         "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
@@ -543,6 +544,9 @@ def ollama_env(tier: str) -> dict:
     else:
         # Portable: the same 14B models in the 32 GB RAM (AVX-512 CPU + Radeon 890M via Vulkan).
         env.update({"OLLAMA_CONTEXT_LENGTH": "8192", "OLLAMA_IGPU_ENABLE": "1"})
+    if smooth and tier != "ultra":
+        # The Intel's 24 GB holds two 1.5-4B models: the signal engine's and the studio's stop pushing each other out.
+        env["OLLAMA_MAX_LOADED_MODELS"] = "2"
     models = os.path.join(ROOT, "ollama", "models")
     if os.path.isdir(models):
         env["OLLAMA_MODELS"] = models
@@ -565,18 +569,93 @@ def spawn(args: list[str], cwd: str | None, env: dict | None, logname: str) -> s
 
 
 POWER_PLANS = {"ultra": "SCHEME_MIN", "handheld": "SCHEME_BALANCED"}  # High performance / Balanced
+# Windows' power mode slider (Best performance / Balanced). Newer laptops only keep the Balanced plan, so the High
+# performance plan above does nothing there while powercfg still says it worked; this slider is what counts on them.
+POWER_MODES = {"ultra": "ded574b5-45a0-4f42-8737-46345c09c238", "handheld": "00000000-0000-0000-0000-000000000000"}
+HIGH_PLAN_GUID = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 
 
-def set_power(tier: str) -> None:
-    """Beast mode docked (High performance power plan), Balanced on battery. No admin needed."""
+def set_power(tier: str, run=subprocess.run, win: bool = IS_WIN) -> str | None:
+    """Beast mode docked, Balanced otherwise. No admin needed. Says what really happened. Tested."""
+    if not win:
+        return None
+    which = "ultra" if tier == "ultra" else "handheld"
+
+    def cfg(*args: str):
+        return run(["powercfg", *args], capture_output=True, text=True, timeout=10, creationflags=0x08000000)
+    try:
+        cfg("/setactive", POWER_PLANS[which])
+        plan = HIGH_PLAN_GUID in str(cfg("/getactivescheme").stdout or "").lower()
+        mode = cfg("/overlaysetactive", POWER_MODES[which]).returncode == 0
+        if which == "handheld":
+            msg = "Power back to Balanced"
+        elif plan or mode:
+            msg = "Beast mode ON: " + ("High performance power plan" if plan else "Best performance power mode")
+        else:
+            msg = "Beast mode ON, but Windows kept its own power plan"
+    except Exception as e:  # noqa: BLE001
+        msg = f"Couldn't change the power plan: {e}"
+    log(msg)
+    return msg
+
+
+# ── stay awake while there's work (kit 1.9.11): a sleeping laptop used to cut off long downloads and renders ──
+def awake_wanted(machine: str, forge_off: bool, busy: bool) -> bool:
+    """The Intel is the always-on PC; the others stay awake only while the AI is working. Pure + tested."""
+    return not forge_off and (machine == "intel" or busy)
+
+
+def ai_busy() -> bool:
+    now = time.time()
+    if now - max(last_use["ollama"], last_use["comfy"]) < 600:
+        return True
+    desk = _print["desk"]
+    if desk and desk.busy():
+        return True
+    if state["tier"] != "ultra" or not port_open(COMFY_PORT):
+        return False
+    return comfy_working()
+
+
+def awake_loop() -> None:
+    """Ask Windows not to sleep by itself (the screen may still turn off). One thread, because Windows ties the
+    request to the thread that made it. Closing the lid or choosing Sleep still works."""
     if not IS_WIN:
         return
+    was = None
+    while True:
+        try:
+            want = awake_wanted(lan_me(), forge_is_off(), ai_busy())
+            if want != was:
+                ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000001 if want else 0x80000000))
+                was = want
+        except Exception as e:  # noqa: BLE001
+            log(f"Stay-awake skipped: {e}")
+        time.sleep(30)
+
+
+# ── is the running Ollama using our settings? (kit 1.9.11) ──
+# The kit's Ollama outlives the drive server, and one started by something else (its own app, an older kit) kept its
+# own settings for good: "already running (restart it to apply the tier settings)". The kit now notes what it started.
+def ollama_sig(env: dict) -> str:
+    return hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def ollama_note() -> str:
+    return os.path.join(HERE, "logs", "ollama-started.json")
+
+
+def ollama_settings_ok(sig: str, alive=None) -> bool:
+    """Is the Ollama we started, with exactly these settings, still the one running? Tested."""
     try:
-        subprocess.run(["powercfg", "/setactive", POWER_PLANS["ultra" if tier == "ultra" else "handheld"]],
-                       capture_output=True, timeout=10, creationflags=0x08000000)
-        log("Beast mode ON: High performance power" if tier == "ultra" else "Power back to Balanced")
-    except Exception as e:  # noqa: BLE001
-        log(f"Couldn't change the power plan: {e}")
+        with open(ollama_note(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d["sig"] == sig and (alive or pid_is)(int(d["pid"]), "ollama")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_ollama_fixed: set = set()  # settings already applied by a restart, so it's tried once and never loops
 
 
 def restart_ollama(tier: str) -> None:
@@ -597,13 +676,24 @@ def restart_ollama(tier: str) -> None:
 def start_engines(tier: str) -> None:
     if forge_is_off():
         return  # Forge OFF (game mode): nothing starts until FORGE ON
+    env = ollama_env(tier, bool(state["hardware"].get("smooth")))
+    sig = ollama_sig(env)
+    if port_open(OLLAMA_PORT) and not ollama_settings_ok(sig) and sig not in _ollama_fixed:
+        _ollama_fixed.add(sig)
+        log("Ollama is running with other settings: restarting it with this computer's")
+        restart_ollama(tier)
     if port_open(OLLAMA_PORT):
-        log("Ollama already running (restart it to apply the tier settings)")
+        log("Ollama already running")
     else:
         exe = find_exe(os.path.join(ROOT, "ollama", "bin", "ollama.exe"), "ollama") or find_exe(
             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe"), "ollama")
         if exe:
-            spawn([exe, "serve"], None, ollama_env(tier), "ollama.log")
+            p = spawn([exe, "serve"], None, env, "ollama.log")
+            try:
+                with open(ollama_note(), "w", encoding="utf-8") as f:
+                    json.dump({"sig": sig, "pid": p.pid}, f)
+            except OSError:
+                pass
             log(f"Started Ollama ({tier} settings)")
         else:
             log("Ollama not found in OFFLINE AI\\ollama\\bin or PATH")
@@ -636,8 +726,10 @@ def gpu_handoff(owner: str | None, port: int, method: str, target: str) -> str |
     """What to free before this request reaches an engine on the docked GPU. Pure + tested."""
     if method != "POST":
         return None
-    if port == COMFY_PORT and target.startswith("/prompt") and owner != "comfy":
-        return "free_ollama"  # a render is starting: unload the chat model
+    if port == COMFY_PORT and target.startswith("/prompt"):
+        # A render is starting: unload the chat model. Always checked (kit 1.9.11), even when the last job was a render
+        # too: OG BOT's signal desk loads models straight into Ollama, and that used to leave the card shared.
+        return "free_ollama"
     if port == OLLAMA_PORT and target.startswith(("/api/chat", "/api/generate")) and owner == "comfy":
         return "free_comfy"  # chat after a render: let ComfyUI drop its models (only when idle)
     return None
@@ -678,6 +770,16 @@ def comfy_idle() -> bool:
         return False
 
 
+def comfy_working() -> bool:
+    """A render is running or waiting. False when ComfyUI is off or doesn't answer."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{COMFY_PORT}/queue", timeout=3) as r:
+            q = json.load(r)
+        return bool(q.get("queue_running") or q.get("queue_pending"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def free_comfy_vram() -> bool:
     """ComfyUI is idle: ask it to drop its models so the chat model gets the whole GPU."""
     if not port_open(COMFY_PORT) or not comfy_idle():
@@ -696,6 +798,7 @@ def free_comfy_vram() -> bool:
 
 # ── Models switch on and off: idle ones are unloaded to free RAM / VRAM ───────────
 IDLE_UNLOAD_MIN = 15  # og-drive.json "idle_unload_min" overrides; 0 = never
+IDLE_UNLOAD_DOCKED_MIN = 60  # docked, the chat model has the card to itself: keep it ready for an hour
 last_use: dict = {"ollama": 0.0, "comfy": 0.0, "comfy_freed": True}
 
 
@@ -711,13 +814,19 @@ def idle_due(now: float, last: float, minutes: float) -> bool:
     return minutes > 0 and now - last >= minutes * 60
 
 
+def idle_minutes(cfg: dict, tier: str) -> float:
+    """How long an unused model stays loaded. Pure + tested."""
+    default = IDLE_UNLOAD_DOCKED_MIN if tier == "ultra" else IDLE_UNLOAD_MIN
+    return float(cfg.get("idle_unload_min", default) or 0)
+
+
 def idle_loop(cfg: dict) -> None:
     """Every minute: unload the chat model and the image models once they've sat unused for a while.
     They load again by themselves on the next chat or render."""
-    minutes = float(cfg.get("idle_unload_min", IDLE_UNLOAD_MIN) or 0)
     while True:
         time.sleep(60)
         now = time.time()
+        minutes = idle_minutes(cfg, state["tier"])
         try:
             if idle_due(now, last_use["ollama"], minutes) and ollama_loaded():
                 free_ollama_vram(f"memory (unused for {int(minutes)} min)")
@@ -1013,10 +1122,13 @@ def comfy_keeper_loop() -> None:
 WARM_MODEL = "qwen2.5-coder:14b"
 
 
-def pick_warm_model(installed: list[str], preferred: str = WARM_MODEL) -> str | None:
-    """The model to load into memory at start: the default coder if installed, else the best coder."""
+def pick_warm_model(installed: list[str], preferred: str = WARM_MODEL, smooth: bool = False) -> str | None:
+    """The model to load into memory at start: the default coder if installed, else the best coder.
+    Smooth mode (the Intel): only its own small models, never a 14B (the owner, 2026-12-22)."""
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
     have = {norm(i) for i in installed}
+    if smooth:
+        return next((m for m in SMOOTH if norm(m) in have), None)
     for cand in (preferred, "qwen2.5-coder:7b", "qwen2.5-coder:latest"):
         if norm(cand) in have:
             return cand
@@ -1035,16 +1147,20 @@ def warm_up(wait_s: int = 90) -> None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
             installed = [m["name"] for m in json.load(r).get("models", [])]
-        model = pick_warm_model(installed)
+        model = pick_warm_model(installed, smooth=bool(state["hardware"].get("smooth")))
         if not model:
             return
+        if state["tier"] == "ultra" and comfy_working():
+            return  # a render has the card (the server restarted during one): the next chat loads the model
+        # Counts as use: with no use on record the idle check threw the model away again a minute after every start.
+        note_use(OLLAMA_PORT)
         req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/generate", method="POST",
                                      data=json.dumps({"model": model, "keep_alive": "24h"}).encode(),
                                      headers={"Content-Type": "application/json"})
         t0 = time.time()
         with urllib.request.urlopen(req, timeout=300) as r:
             r.read()
-        log(f"Warmed up {model} in {time.time() - t0:.1f}s (stays loaded 24h)")
+        log(f"Warmed up {model} in {time.time() - t0:.1f}s")
     except Exception as e:  # noqa: BLE001
         log(f"Warm-up skipped: {e}")
 
@@ -1648,17 +1764,21 @@ def load_tunnel_record() -> dict | None:
 
 
 def pid_is_cloudflared(pid: int) -> bool:
-    """Is that process still the tunnel? (Windows reuses process ids, so check its name too.)"""
+    return pid_is(pid, "cloudflared")
+
+
+def pid_is(pid: int, name: str) -> bool:
+    """Is that process still the one we started? (Windows reuses process ids, so check its name too.)"""
     if not IS_WIN:
         try:
             with open(f"/proc/{pid}/comm", encoding="utf-8") as f:
-                return "cloudflared" in f.read()
+                return name in f.read()
         except OSError:
             return False
     try:
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
                              timeout=15, creationflags=0x08000000).stdout
-        return "cloudflared" in out.lower()
+        return name in out.lower()
     except Exception:  # noqa: BLE001
         return False
 
@@ -1735,7 +1855,8 @@ def update_models() -> None:
     except Exception:  # noqa: BLE001
         return
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
-    todo = [m for m in dict.fromkeys(ROSTER["ultra"] + ROSTER["handheld"] + SMOOTH) if norm(m) in {norm(i) for i in installed} and not model_too_big(m)]
+    roster = SMOOTH if state["hardware"].get("smooth") else ROSTER["ultra"] + ROSTER["handheld"] + SMOOTH
+    todo = [m for m in dict.fromkeys(roster) if norm(m) in {norm(i) for i in installed} and not model_too_big(m)]
     log(f"Weekly model refresh: {len(todo)} roster models")
     for m in todo:
         try:
@@ -1856,6 +1977,17 @@ def print_desk(fetch=fetch_bytes):
             except Exception as e:  # noqa: BLE001
                 log(f"Print 3D isn't available: {e}")
         return _print["desk"]
+
+
+def print_resume() -> None:
+    """A Print 3D download cut off by a restart (a kit update, the laptop sleeping) carries on by itself."""
+    time.sleep(20)
+    if state["tier"] != "ultra" or forge_is_off():
+        return
+    desk = print_desk()
+    if desk and desk.unfinished():
+        log("Print 3D: carrying on with the model download")
+        desk.start_setup()
 
 
 def check_kit_update(fetch=fetch_bytes, restart=True) -> dict:
@@ -2578,10 +2710,60 @@ def online_loop(cfg: dict) -> None:
         time.sleep(30)
 
 
+def beast_over_wifi() -> dict | None:
+    """The docked Pocket on the home Wi-Fi with a free card, or None. Lets the Intel hand it the 14B work."""
+    for peer in lan_live():
+        key = lan_load()["trust"].get(peer["id"])
+        if not key:
+            continue
+        try:
+            got = []
+            for path in ("/og/status", "/comfy/queue"):
+                conn, r = lan_request(peer, key, "GET", path)
+                got.append((r.status, json.loads(r.read() or b"{}")))
+                conn.close()
+            (s1, st), (s2, q) = got
+            if s1 == 200 and st.get("beast") and not st.get("forge_off") and not (
+                    s2 == 200 and (q.get("queue_running") or q.get("queue_pending"))):
+                return peer
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def chat_over_wifi(body: bytes) -> bytes:
+    peer = beast_over_wifi()
+    if not peer:
+        raise OSError("the docked Pocket is busy or away")
+    conn, r = lan_request(peer, lan_load()["trust"][peer["id"]], "POST", "/ollama/api/chat", body, timeout=1800)
+    try:
+        data = r.read()
+        if r.status != 200:
+            raise OSError(f"the Pocket answered {r.status}")
+        return data
+    finally:
+        conn.close()
+
+
+def repair_ready() -> bool:
+    """OG BOT's self-repair needs 14B models: the Intel borrows the docked Pocket's card and waits when it's away;
+    nobody starts one while a render has the card."""
+    if forge_is_off() or not SelfRepair:
+        return False
+    import og_self_repair as osr
+    smooth = bool(state["hardware"].get("smooth"))
+    osr.CHAT_VIA = chat_over_wifi if smooth else None
+    # Docked, Ollama already runs with 32k context: asking for another size makes it load the model again.
+    osr.CTX = None if smooth or state["tier"] == "ultra" else 16384
+    if smooth:
+        return beast_over_wifi() is not None
+    return port_open(OLLAMA_PORT) and not (state["tier"] == "ultra" and comfy_working())
+
+
 def repair_loop() -> None:
     while True:
         time.sleep(60)
-        if repair and port_open(OLLAMA_PORT):
+        if repair and repair.waiting() and repair_ready():
             try:
                 repair.tick()
             except Exception as e:  # noqa: BLE001
@@ -3190,6 +3372,8 @@ def main() -> None:
     threading.Thread(target=smooth_loop, daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
+    threading.Thread(target=awake_loop, daemon=True).start()
+    threading.Thread(target=print_resume, daemon=True).start()
     if cfg.get("home_link", True):
         threading.Thread(target=lan_door_loop, args=(cfg,), daemon=True).start()
         threading.Thread(target=lan_beacon_loop, args=(cfg,), daemon=True).start()

@@ -158,6 +158,15 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   needs an administrator, the kit puts a `.bat` on that PC's desktop that asks for permission (UAC), does the job, says
   whether it worked and removes itself. First one: kit 1.9.10 `lan_firewall_bat` ("OG BOT fix home link.bat", the
   "OG BOT home link" firewall rules, home network only), made only when the server couldn't add its own rule.
+- Kit 1.9.11 tuning (the owner, 2026-12-22: "fix the 14B model loading on Intel ... make it truly beast mode"):
+  `warm_up` never loads a 14B in smooth mode (and counts as use: the idle check used to drop the warm model a minute after
+  every start, on both PCs); docked models stay loaded 60 min unused (`idle_minutes`). `start_engines` notes the settings and
+  pid of the Ollama it starts (`logs/ollama-started.json`) and restarts, once, one that runs with other settings. Every render
+  unloads Ollama first, whoever loaded it. Don't send `num_ctx` from the studio: a different size reloads the model.
+  `set_power` also sets Windows' Best performance mode (newer laptops ignore the High performance plan) and logs what
+  really happened. `awake_loop`: the Intel never sleeps by itself, the Pocket not while the AI works. Smooth mode allows two
+  loaded models. Self-repair on the Intel uses the docked Pocket's card over the home Wi-Fi (`chat_over_wifi`), else waits;
+  nowhere does it start during a render (`repair_ready`). A cut-off Print 3D download carries on after a restart (`print_resume`).
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

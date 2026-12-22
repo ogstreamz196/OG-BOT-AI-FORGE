@@ -486,7 +486,8 @@ export async function streamOllama(o: {
       stream: true,
       keep_alive: "24h",
       ...(o.json ? { format: "json" } : {}),
-      options: { temperature: o.temperature ?? 0.7, num_ctx: 8192 },
+      // No num_ctx: a size other than the one Ollama is running with makes it load the whole model again.
+      options: { temperature: o.temperature ?? 0.7 },
     }),
     signal: o.signal ?? null,
   });
