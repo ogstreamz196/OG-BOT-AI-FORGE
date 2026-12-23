@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { chatRef, defineTool, newChat, squash, unsquash, useChatState, type Kept, type LiveChat } from "@/lib/chats";
 import { CheckCircle2, ImagePlus, Loader2, OctagonX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { prepareEngine, setGpuBusy, useDriveLink } from "@/lib/drive-link";
+import { prepareEngine, setGpuBusy, useDriveLink, type DriveLink, type Peer } from "@/lib/drive-link";
 import { cancelRender } from "@/lib/comfy-progress";
 import { queueComfy, randomSeed, viewUrl } from "@/lib/image-gen";
 import { supabase } from "@/lib/supabase";
@@ -14,6 +14,7 @@ import {
   cutoutWorkflow,
   editPrompt,
   editWorkflow,
+  findPrint,
   frameViews,
   getSetup,
   maskBox,
@@ -58,7 +59,7 @@ type Photo = { canvas: HTMLCanvasElement; url: string; file: Blob; was?: Photo }
 const IDEAS = ["Make it sharp and clean, remove blur and glare", "Remove everything around the object", "Make thin parts thicker and sturdier"];
 type Photos = Partial<Record<ViewId, Photo>>;
 type Model = { comfy: OutFile } | { url: string };
-type Result = { id: string; report: PrintReport; shape: Shape | null; views: PhotoView[]; front: Quarter; match: number | null; printer: PrinterId; session?: string | undefined };
+type Result = { id: string; report: PrintReport; shape: Shape | null; views: PhotoView[]; front: Quarter; match: number | null; printer: PrinterId; session?: string | undefined; stl?: Blob };
 type Cut = { masks: HTMLCanvasElement[]; boxes: Box[]; notes: string[]; views: PhotoView[] };
 
 async function loadPhoto(file: Blob, max = 3072): Promise<Photo> {
@@ -143,9 +144,25 @@ type SavedPrint = {
   views: KeptView[];
   look: (Omit<SavedLook, "paint"> & { paint: Kept }) | null;
   open: Open | null;
+  /** The finished model as it looks, so it can be seen with every computer off. */
+  seen?: { report: PrintReport; stl: Kept };
   plain: Record<string, unknown>;
 };
 const PLAIN = ["height", "printer", "ask", "applied", "tries", "warn", "model", "job"] as const;
+
+/** A finished model, ready to look at. */
+async function shown(o: Open, report: PrintReport, stl: Blob, views: PhotoView[], printer: PrinterId): Promise<Result> {
+  const shape = readShape(readStl(await stl.arrayBuffer()));
+  return { id: o.id, report, shape, stl, views, front: 0, match: null, printer: report.printer ?? printer, session: o.session, ...(views.length ? compareOutline(shape, views) : {}) };
+}
+
+/** Why nothing can be made right now, in plain words. */
+export function lockNote(link: Pick<DriveLink, "peers">): string {
+  const pocket = link.peers?.find((p) => p.id === "pocket");
+  if (pocket?.status.forge_off) return "The Pocket 4 is in game mode. Press FORGE ON (Settings, Machines) to make or change a model.";
+  if (pocket) return "The Pocket 4 is on, but the RTX 5080 isn't connected. Dock it to make or change a model.";
+  return "Turn on the Pocket 4 with the RTX 5080 docked to make or change a model.";
+}
 
 defineTool("print3d", {
   keys: [...PLAIN, "photos", "views", "look", "result", "want"],
@@ -158,6 +175,7 @@ defineTool("print3d", {
     const out: SavedPrint = { photos: {}, views: [], look: null, open, plain: Object.fromEntries(PLAIN.map((k) => [k, s[k]])) };
     for (const [k, p] of Object.entries(photos) as [ViewId, Photo][]) out.photos[k] = { ...(await keep(p.file)), ...(p.was ? { was: await keep(p.was.file) } : {}) };
     for (const { rgba, ...v } of (s["views"] ?? []) as PhotoView[]) out.views.push({ ...v, px: await keep(await squash(new Blob([rgba as BlobPart]))) });
+    if (r?.report.ok && r.stl) out.seen = { report: r.report, stl: await keep(await squash(r.stl)) };
     const look = s["look"] as SavedLook | null | undefined;
     if (look) out.look = { ...look, paint: await keep(await squash(new Blob([look.paint as BlobPart]))) };
     const words = String(s["applied"] || s["ask"] || "").trim();
@@ -171,7 +189,14 @@ defineTool("print3d", {
     const views: PhotoView[] = [];
     for (const { px, ...v } of d.views) views.push({ ...v, rgba: new Uint8ClampedArray(await unsquash(await file(px))) });
     const look = d.look && { ...d.look, paint: await unsquash(await file(d.look.paint)) };
-    return { ...Object.fromEntries(Object.entries(d.plain).filter(([, v]) => v !== undefined)), photos, views, look, want: d.open };
+    const s = { ...Object.fromEntries(Object.entries(d.plain).filter(([, v]) => v !== undefined)), photos, views, look, want: d.open };
+    if (!d.seen || !d.open) return s;
+    try {
+      const stl = new Blob([(await unsquash(await file(d.seen.stl))) as BlobPart]);
+      return { ...s, want: null, result: await shown(d.open, d.seen.report, stl, views, d.plain["printer"] as PrinterId) };
+    } catch {
+      return s; // the saved view didn't open: it's read from the computer instead
+    }
   },
 });
 
@@ -181,7 +206,11 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   const link = useDriveLink();
   const beast = beastVerified(link);
   const base = beast ? (link.base ?? null) : null;
-  const [setup, setSetup] = useState<PrintSetup | null>(null);
+  /** Saved work is always there to look at; only making or changing a model needs the RTX 5080. */
+  const peers: Peer[] = link.peers ?? [];
+  const reach = peers.map((p) => p.base).sort().join();
+  const [found, setSetup] = useState<PrintSetup | null>(null);
+  const setup = base ? found : null;
   const [setupErr, setSetupErr] = useState<string | null>(null);
   const [photos, setPhotos] = useChatState<Photos>(chat, "photos", {});
   const [height, setHeight] = useChatState(chat, "height", "100");
@@ -274,8 +303,9 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
     const out: Result = { ...r, shape: null, views, front: 0, match: null, printer, session: lead.current?.id };
     if (!r.report.ok) return out;
     try {
-      const shape = readShape(readStl(await (await printFile(base!, r.id, "preview.stl")).arrayBuffer()));
-      return { ...out, shape, ...(views.length ? compareOutline(shape, views) : {}) };
+      const stl = await printFile(base!, r.id, "preview.stl");
+      const shape = readShape(readStl(await stl.arrayBuffer()));
+      return { ...out, shape, stl, ...(views.length ? compareOutline(shape, views) : {}) };
     } catch {
       return out; // the files are fine, only the view didn't load
     }
@@ -445,17 +475,20 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   // A finished model: from this chat's last visit, from Job history, or made while the studio was closed.
   const opening = useRef("");
   useEffect(() => {
-    if (!want || !base || lead.current || opening.current === want.id) return;
+    if (!want || !peers.length || lead.current || opening.current === want.id) return;
     opening.current = want.id;
     showStep("Opening your model");
     void (async () => {
       try {
-        const r = await fetch(`${base}/og/print/${want.id}`);
-        const report = r.ok ? ((await r.json()) as { report?: PrintReport }).report : undefined;
-        if (!report) throw new Error("The finished model isn't on this computer any more. Your photos are here, so you can make it again.");
-        const shape = readShape(readStl(await (await printFile(base, want.id, "preview.stl")).arrayBuffer()));
-        setResult({ id: want.id, report, shape, views, front: 0, match: null, printer: report.printer ?? printer, session: want.session, ...(views.length ? compareOutline(shape, views) : {}) });
+        const report = ((await (await findPrint(peers, want.id))?.json()) as { report?: PrintReport } | undefined)?.report;
+        const stl = report && (await (await findPrint(peers, want.id, "/preview.stl"))?.blob());
+        if (!report || !stl) {
+          if (!peers.some((p) => p.id === "pocket")) return void (opening.current = ""); // the note on screen says it's off
+          throw new Error("The finished model isn't on your computers any more. Your photos are here, so you can make it again.");
+        }
+        setResult(await shown(want, report, stl, views, printer));
         setWant(null);
+        setError(null);
       } catch (e) {
         opening.current = ""; // still wanted: the next connection tries again
         setError((e as Error).message);
@@ -464,7 +497,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, want]);
+  }, [reach, want]);
 
   // The job this chat was waiting for has ended without this screen.
   useEffect(() => {
@@ -474,14 +507,6 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
     else if (mine.state !== "stopped") setError(mine.kind === "image" ? "The studio was closed before your photos were changed. Change them again." : mine.error || "That print wasn't finished. Make it again.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mine?.state]);
-
-  if (!beast)
-    return (
-      <Panel title="Print 3D">
-        <p className="text-sm text-foreground">Print 3D runs in beast mode only.</p>
-        <p className="mt-1 text-sm text-muted-foreground">Dock the Pocket 4 into the RTX 5080. This screen opens by itself when the badge turns gold.</p>
-      </Panel>
-    );
 
   const beginSetup = () => base && void startSetup(base).then((s) => (setSetup(s), setSetupErr(s.error ?? null))).catch((e: Error) => setSetupErr(e.message));
   const changed = used.some((v) => photos[v.id]?.was);
@@ -497,7 +522,14 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           </Btn>
         </div>
       )}
-      {!ready && (
+      {!beast && (
+        <div role="status" className="og-hairline rounded-xl bg-card/60 p-3 text-sm">
+          <p className="font-semibold text-foreground">{used.length || result || want ? "Your saved work is all here to look at" : "You can get your photos ready now"}</p>
+          <p className="mt-1 text-muted-foreground">{lockNote(link)}</p>
+          {want && !busy && !peers.some((p) => p.id === "pocket") && <p className="mt-1 text-muted-foreground">The finished 3D model is on the Pocket 4. It opens here when that computer is on.</p>}
+        </div>
+      )}
+      {beast && !ready && (
         <Panel title="One-time setup">
           {setupErr ? (
             <p className="text-sm text-destructive">{setupErr}</p>
@@ -709,10 +741,10 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
               {result.match < 0.8 ? ". That's low: check it closely, or add more sides and make it again." : "."}
             </p>
           )}
-          {result.report.ok && !result.shape && <p className="mt-2 text-sm text-muted-foreground">The 3D view didn't load. Check it again to see it and download it.</p>}
-          {result.report.ok && result.shape && base && (
+          {result.report.ok && !result.shape && <p className="mt-2 text-sm text-muted-foreground">The 3D view didn't load. {base ? "Check it again to see it and download it." : "Open this chat again to see it."}</p>}
+          {result.report.ok && result.shape && (
             <Suspense fallback={<div className="mt-3 h-80 rounded-xl bg-background/60 sm:h-[28rem]" />}>
-              <PrintStyle key={result.id} base={base} id={result.id} report={result.report} shape={result.shape} views={result.views} front={result.front} printer={result.printer} session={result.session} saved={look} onLook={setLook} onError={setError} />
+              <PrintStyle key={result.id} base={base} peers={peers} id={result.id} report={result.report} shape={result.shape} views={result.views} front={result.front} printer={result.printer} session={result.session} saved={look} onLook={setLook} onError={setError} />
             </Suspense>
           )}
           {error && (
@@ -738,7 +770,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
         </Panel>
       )}
       </div>
-      {model && !busy && (
+      {model && base && !busy && (
         <Btn variant="ghost" className="self-start" disabled={!sizeOk} onClick={() => void run("print", printTitle, async (s) => {
           const made = await check(model, views, "", s);
           setResult(made);

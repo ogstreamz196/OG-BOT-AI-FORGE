@@ -212,4 +212,5 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 - [x] Chat history for every tool, on every device, with photos (kit 1.9.22).
 - [x] Every built site is tested like a visitor (buttons, forms, phone) and fixed before "done".
 - [ ] Check `diag.storage.cleared` once the owner has clicked the Windows.old file.
+- [x] Print 3D: saved work opens without the RTX 5080, even with every computer off.
 - [ ] Print 3D: first real render on the docked RTX 5080 (needs the owner's laptop), then print a known object and measure it.

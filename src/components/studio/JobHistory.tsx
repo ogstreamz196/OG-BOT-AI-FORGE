@@ -7,7 +7,6 @@ import { jobPrintFile, jobProject, peerOf, refreshJobs, removeJobs, stopJob, use
 import { newChat, openChat, useChats } from "@/lib/chats";
 import { openTool } from "@/lib/open-tool";
 import { workspace } from "@/lib/workspace";
-import { beastVerified } from "./BeastMode";
 import { CreationDownload, CreationImage } from "./CreationImage";
 import { Btn } from "./ui";
 
@@ -51,7 +50,6 @@ function save(blob: Blob, name: string) {
 }
 
 function JobRow({ job: j }: { job: Job }) {
-  const link = useDriveLink();
   /** The chat it was made in: opens with its photos. */
   const chat = useChats().find((c) => c.id === j.meta.chat);
   const [busy, setBusy] = useState<string | null>(null);
@@ -144,22 +142,22 @@ function JobRow({ job: j }: { job: Job }) {
             {busy === "open" ? "Opening" : "Open the chat"}
           </Btn>
         )}
+        {j.print && (here || chat) && (
+          <Btn
+            disabled={busy !== null}
+            onClick={() =>
+              act("open", async () => {
+                if (chat) await openChat(chat.id);
+                else newChat("print3d", { want: { id: j.print, session: j.id } });
+                openTool("print3d");
+              })
+            }
+          >
+            {busy === "open" ? "Opening" : "Open"}
+          </Btn>
+        )}
         {j.print && here && (
           <>
-            {link.base === peerOf(j)?.base && beastVerified(link) && (
-              <Btn
-                disabled={busy !== null}
-                onClick={() =>
-                  act("open", async () => {
-                    if (chat) await openChat(chat.id);
-                    else newChat("print3d", { want: { id: j.print, session: j.id } });
-                    openTool("print3d");
-                  })
-                }
-              >
-                {busy === "open" ? "Opening" : "Open"}
-              </Btn>
-            )}
             {(["model.3mf", "model.stl"] as const).map((f) => (
               <Btn key={f} variant="ghost" disabled={busy !== null} onClick={() => act(f, async () => save(await jobPrintFile(j, f), `og-print.${f.split(".")[1]}`))}>
                 {busy === f ? "Loading" : f === "model.3mf" ? "Save 3MF" : "Save STL"}

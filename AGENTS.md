@@ -164,6 +164,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   kept, was 57%), `relax` after slimming, 3 tries and the best outline match wins (`compareOutline`).
   Words: Pixal3D only reads pictures, so "Describe a change" edits the photos first with FLUX.2 Klein 4B (`editWorkflow`, `EDIT_MODELS`,
   Apache 2.0), front first, then the other sides follow the changed front; the owner sees the photos before any 3D work.
+- Viewing Print 3D without the card (the owner, 2026-12-23: "I know beast mode is not connected but I should still be able to view"): never lock the
+  whole screen. Only making or changing a model needs `beastVerified`; photos, words, settings, the finished model, recolouring and plain downloads
+  always work. The chat keeps the finished view itself (`seen`: report + preview.stl), so it opens with every computer off; older chats read it
+  from whichever computer has it (`findPrint`, Pocket first, also in game mode). `lockNote` says what to do. The same goes for any new tool.
 - One-click files (the owner, 2026-12-22: "generate 1 click batch file for me anytime u want me to do something on
   intel", "Same for pocket 4"): never give the owner a command to type or copy on either PC. Do it in the kit; if Windows
   needs an administrator, the kit puts a `.bat` on that PC's desktop that asks for permission (UAC), does the job, says

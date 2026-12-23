@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brush, Camera, Download, Loader2, PaintBucket, Plus, Redo2, Rotate3d, RotateCw, Trash2, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { fitShare, printFile, styleModel, type PrinterId, type PrintReport } from "@/lib/print3d";
+import type { Peer } from "@/lib/drive-link";
+import { fitShare, findPrint, styleModel, type PrinterId, type PrintReport } from "@/lib/print3d";
 import {
   baseOutline,
   BASES,
@@ -71,7 +72,7 @@ function Swatches({ palette, value, onPick, label }: { palette: string[]; value:
 }
 
 /** Colour, texture and base for a model that passed the print check, live; the laptop builds and re-checks the file. */
-export function PrintStyle({ base, id, report, shape, views, front, printer, session, saved, onLook, onError }: { base: string; id: string; report: PrintReport; shape: Shape; views: PhotoView[]; front: Quarter; printer: PrinterId; session?: string | undefined; saved?: SavedLook | null; onLook?: (l: SavedLook) => void; onError: (m: string | null) => void }) {
+export function PrintStyle({ base, peers, id, report, shape, views, front, printer, session, saved, onLook, onError }: { base: string | null; peers: Peer[]; id: string; report: PrintReport; shape: Shape; views: PhotoView[]; front: Quarter; printer: PrinterId; session?: string | undefined; saved?: SavedLook | null; onLook?: (l: SavedLook) => void; onError: (m: string | null) => void }) {
   const raw = useRef<{ front: Quarter; rgb: Uint8Array } | null>(null);
   const fromPhotos = (f: Quarter, many: number) => {
     if (raw.current?.front !== f) raw.current = { front: f, rgb: photoColours(shape, views, f) };
@@ -205,6 +206,8 @@ export function PrintStyle({ base, id, report, shape, views, front, printer, ses
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [look, rev, typed]);
   const plain = worn === 1 && !look.finish && !b;
+  /** The styled file has to be built on the docked laptop; what's already built only has to be fetched. */
+  const locked = !base && !plain && !(built?.look === look && built.report.ok);
 
   const save = async (file: Name) => {
     onError(null);
@@ -223,13 +226,16 @@ export function PrintStyle({ base, id, report, shape, views, front, printer, ses
             body.base = plate.view;
             if (plate.name) body.text = { polys: plate.name.letters.flatMap((x) => [x.outline, ...x.holes]), rise: plate.name.rise, colour: plate.name.colour };
           }
+          if (!base) return;
           const r = await styleModel(base, body, (step) => setBusy({ file, step }), ac.signal, session);
           if (!r.report.ok) throw new Error(r.report.reasons.join(" "));
           setBuilt({ look, name: typed, ...r });
           from = r.id;
         }
       }
-      const url = URL.createObjectURL(await printFile(base, from, file));
+      const got = await findPrint(peers, from, `/${file}`);
+      if (!got) throw new Error(peers.some((p) => p.id === "pocket") ? "That file isn't on the computer any more. Make it again." : "The file is on the Pocket 4. Turn it on, then download it.");
+      const url = URL.createObjectURL(await got.blob());
       const a = document.createElement("a");
       a.href = url;
       a.download = `og-print-${from}${file.slice(5)}`;
@@ -428,7 +434,7 @@ export function PrintStyle({ base, id, report, shape, views, front, printer, ses
 
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
         {(["model.3mf", "model.stl"] as const).map((f) => (
-          <Btn key={f} variant={f === "model.3mf" ? "primary" : "ghost"} disabled={busy !== null || !fits || !lettersReady} onClick={() => void save(f)}>
+          <Btn key={f} variant={f === "model.3mf" ? "primary" : "ghost"} disabled={busy !== null || !fits || !lettersReady || locked} onClick={() => void save(f)}>
             <span className="flex items-center gap-2">
               {busy?.file === f ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
               {f === "model.3mf" ? "Download 3MF" : "Download STL"}
@@ -441,6 +447,7 @@ export function PrintStyle({ base, id, report, shape, views, front, printer, ses
           </span>
         )}
       </div>
+      {locked && <p className="mt-2 text-sm text-foreground">Your colours, texture and base are saved. Building them into a file needs the RTX 5080, so downloads open when it's docked.</p>}
       {built?.look === look && (
         <p className="mt-2 text-sm text-foreground">
           Built and checked again: closed solid, {built.report.size_mm?.join(" × ")} mm, {built.report.volume_cm3} cm³.

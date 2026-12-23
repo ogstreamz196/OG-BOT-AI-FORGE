@@ -376,7 +376,7 @@ export function Create() {
           </span>
           <span>
             <span className="block text-sm font-semibold text-foreground">Print 3D</span>
-            <span className="block text-xs text-muted-foreground">Turn a photo into a 3D printer file. Beast mode only.</span>
+            <span className="block text-xs text-muted-foreground">Turn a photo into a 3D printer file. New models need beast mode.</span>
           </span>
         </button>
 

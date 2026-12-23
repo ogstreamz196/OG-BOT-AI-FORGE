@@ -1,4 +1,5 @@
 import { readHistory } from "./comfy-progress";
+import { peerFetch, type Peer } from "./drive-link";
 import type { StyleBody } from "./print-style";
 
 /**
@@ -249,6 +250,7 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+export type PrintFile = "model.stl" | "model.3mf" | "preview.stl";
 export const getSetup = (base: string) => getJson<PrintSetup>(`${base}/og/print/setup`);
 export const startSetup = (base: string) => getJson<PrintSetup>(`${base}/og/print/setup`, post({}));
 
@@ -285,10 +287,29 @@ async function printJob(base: string, body: unknown, onStep: (s: string) => void
 }
 
 /** Load one of a job's files, signed in when the drive is reached over the internet. */
-export async function printFile(base: string, id: string, name: "model.stl" | "model.3mf" | "preview.stl"): Promise<Blob> {
+export async function printFile(base: string, id: string, name: PrintFile): Promise<Blob> {
   const r = await fetch(`${base}/og/print/${id}/${name}`);
   if (!r.ok) throw new Error("The file didn't load. Try again.");
   return r.blob();
+}
+
+/**
+ * Look for a finished model on the owner's computers, the Pocket 4 (where models are made) first. Needs no
+ * graphics card, so it works undocked, in game mode and from the phone. Null: none of them has it.
+ */
+export async function findPrint(peers: Peer[], id: string, path = ""): Promise<Response | null> {
+  let last: Error | null = null;
+  for (const p of [...peers].sort((a, b) => Number(b.id === "pocket") - Number(a.id === "pocket"))) {
+    try {
+      const r = await peerFetch(p, `/og/print/${id}${path}`);
+      if (r.ok) return r;
+      if (r.status !== 404 && p.id === "pocket") last = new Error("The computer with this model didn't answer. Try again.");
+    } catch {
+      if (p.id === "pocket") last = new Error("The computer with this model didn't answer. Try again.");
+    }
+  }
+  if (last) throw last;
+  return null;
 }
 
 /** The Meshy backup, through the hub (D.EV sign-in; the key stays there). */

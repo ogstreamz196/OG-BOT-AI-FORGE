@@ -534,6 +534,7 @@ export async function resolveDrive(): Promise<DriveLink> {
       status: null,
       message: "Local Ollama (drive server not running)",
       machines,
+      peers,
     });
   } catch {
     /* nothing */
@@ -546,6 +547,7 @@ export async function resolveDrive(): Promise<DriveLink> {
       ? "Intel PC and Pocket 4 both offline: turn one on"
       : "Not found here. Sign in as D.EV to reach your machines remotely",
     machines,
+    peers,
   });
 }
 
