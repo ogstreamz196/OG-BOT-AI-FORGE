@@ -1,7 +1,7 @@
 # OGSTREAMZ presentz OFFLINE FORGE · to-do list
 
 _Powered by OG BOT._ Live at **https://offline.ogbot.co.uk**. Everything runs from the drive
-(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-17.
+(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-23.
 
 Legend: **[you]** = needs you (hardware, accounts, settings) · **[dev]** = code work Claude can do ·
 P1 = next, P2 = soon, P3 = polish.
@@ -37,6 +37,13 @@ _Nothing right now._
   you can wipe the drive's copy.
 
 ## ▶ NEXT TIME YOU SAY "DRIVE IS CONNECTED" (do these first, in order)
+
+- [ ] **[check] Beast coder gpt-oss 20B (kit 1.9.24)** — no action needed: within 30 min of the Pocket being on and online, it updates to 1.9.24;
+      the first time the RTX 5080 is docked (beast mode) it downloads `gpt-oss:20b` (about 13 GB) by itself, then loads it and the studio switches
+      its coder to it once. Settings → Machines shows where it's up to. Then give it one real build and compare it with qwen2.5-coder:14b; to go back,
+      pick qwen2.5-coder:14b in Settings → AI models (it stays picked).
+- [ ] **[you] Before making this repo private** — check both computers report `update_key: true` (Claude can read it from `drive_endpoints`):
+      that's the self-repair key the kit now also uses to download its updates (kit 1.9.24). Without it a private repo stops the kit updating.
 
 - [ ] **[check] Pocket 4 moves itself to E: (kit 1.9.2)** — no action needed: with the drive plugged in, the Pocket updates to 1.9.2 within 30 min and moves to `E:\OFFLINE FORGE\OG BOT` by itself (fresh engines and ComfyUI custom nodes, only the models it uses). Claude can follow it in `drive_endpoints.hardware->diag->move_home`. 2026-12-16 17:37 UTC: engines + custom nodes done, copying models, file 2 of 97 since 16:38 (slow USB read, about 2-3 MB/s if it's the 9 GB coder model). Intel PC updated itself to 1.9.2. When it's done, check the Forge with the drive unplugged, then wipe the drive's copy if you like. 2026-12-16 21:28 UTC: still on file 2 of 97 since 16:38 (no news for 5 h) and its internet address had been dropped by Cloudflare; kit 1.9.3 restarts the copy with MB/s progress (Settings → Machines) and replaces a tunnel gone from DNS for 30 min. 2026-12-17 02:03 UTC: still 0.4 MB/s on that file; the owner chose to download models fresh: kit 1.9.4 skips copying AI models (the home downloads them) and skips any image file slower than 2 MB/s. 05:30: the move finished at 03:01 but the switch-over command had a brace bug, so the Pocket kept running from the drive; kit 1.9.5 fixes it and hands over by itself 2 min after it installs.
 
@@ -154,6 +161,11 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-23 · Beast coder (kit 1.9.24; the owner: "optimise what u said and do the changes ... download new model when it connects"): `gpt-oss:20b`
+  (4-bit mixture-of-experts, ~13 GB, fits the 16 GB card like a 14B) downloads by itself the first time beast mode is on, becomes the warm model there
+  and leads code and flagship picks; qwen2.5-coder:14b stays the fallback and the Intel never gets it. Short thinking (`think: low`) with room in
+  `num_predict`. Kit downloads now send the self-repair key, so a private repo keeps updating.
 
 - 2026-12-16 · ComfyUI custom nodes on the Pocket home (kit 1.9.2): fresh newest copies from GitHub of every node the drive had, plus ComfyUI-Manager, requirements installed.
 

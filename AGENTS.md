@@ -226,6 +226,16 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   so the engine's work keeps the model loaded. The reading side is `gpu-seat.ts` + `local-ai.ts` in the OG BOT repo.
 - Kit 1.9.23 (the owner, 2026-12-22: "Give me a 1 click file on desktop to run"): the Intel gets "OG BOT reconnect signal engine.bat" (`reconnect_step`) until its
   signal engine has updated (it then writes `ENGINE_STATUS`). It opens the PC engine page, then runs OG BOT's `?file=reconnect-setup`. Progress: `diag.reconnect`.
+- Kit 1.9.24 beast coder (the owner, 2026-12-23: "download new model when it connects"): `gpt-oss:20b` (`BEAST` in og-drive-server.py) is
+  4-bit mixture-of-experts, about 13 GB, so it fits the 16 GB card like a 14B: `FITS_LIKE_B` (kit) and `FITS_LIKE_B`/`sizeB` (orchestrator.ts)
+  must list the same tags. `beast_loop` downloads it the first time beast mode is on (`beast_on`: tier ultra + rtx5080), never offline, in game
+  mode, during a render or with under 25 GB free (`beast_pull_ready`); progress in /og/status and the heartbeat as `beast_models`, shown in
+  Settings → Machines (`beastNote`). Then it's the warm model docked (`pick_warm_model(beast=True)`) and leads `code` and `flagship` in PREFS;
+  the router and quick helpers stay on small models. The studio switches to it once, from the old default only (`PROMOTE`/`promotion` in
+  models.ts), never over a model picked by hand. gpt-oss thinks first: `thinkingFor` sends `think: "low"` and adds 1536 to `num_predict`
+  so a capped answer is never empty; never send `think` to other models. Never on the Intel (smooth cap 4).
+  Kit downloads from this repo send the self-repair key (`github_auth`, raw.githubusercontent.com/ogstreamz196/ only, never logged), so the
+  kit keeps updating if the repo goes private; `diag.update_key` in the heartbeat says (true/false) whether each computer has one.
 - AI mode colours (the owner, 2026-12-17: "so I can easily know status without going to check"): `aiMode` in
   BeastMode.tsx sets `html[data-ai-mode]` from the drive server in use: `intel` = blue, `laptop` (Pocket 4 undocked) =
   red/blue + silver, `docked` = the gold beast theme, `off` = standard OG colours (styles.css). The top-bar badge says

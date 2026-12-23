@@ -90,7 +90,19 @@ export type Machine = {
   via?: "here" | "wifi" | "internet" | null;
   /** Forge OFF (game mode) on it (kit 1.9.8). */
   forgeOff?: boolean;
+  /** Beast-mode model download (kit 1.9.24), from the last heartbeat. */
+  beast?: BeastPull | null;
 };
+/** `hardware.diag.beast_models` of a heartbeat: the beast-mode model download (kit 1.9.24). */
+export type BeastPull = { model: string | null; ok: boolean; note?: string; have?: string[] };
+
+/** One line for the beast-mode model download, or null once it's done (or never started). Pure + tested. */
+export function beastNote(b: BeastPull | null | undefined): string | null {
+  if (!b || b.ok) return null;
+  const name = b.model ?? "the new model";
+  if (b.note === "downloading") return `Downloading ${name} for beast mode (about 13 GB)…`;
+  return `${name} for beast mode · ${b.note ?? "waiting"}`;
+}
 /** `hardware.diag.move_home` of a heartbeat (kit 1.9.3 adds MB progress within a file). */
 export type MoveHome = {
   /** The drive letter it moves to (kit 1.9.12; older kits only moved to E:). */
@@ -163,7 +175,7 @@ const viaInternet = (f: Pick<Found, "here" | "lan">) => !f.here && !f.lan;
 /** Both machines' rows, offline unless found. Pure + tested. */
 export function machinesFrom(
   found: Found[],
-  seen: { id: MachineId; updated_at?: string; gpu: boolean; move?: MoveHome | null }[],
+  seen: { id: MachineId; updated_at?: string; gpu: boolean; move?: MoveHome | null; beast?: BeastPull | null }[],
 ): Machine[] {
   return (["intel", "pocket"] as const).map((id) => {
     const f = found.find((x) => x.id === id);
@@ -178,6 +190,7 @@ export function machinesFrom(
       gpu: id === "pocket" && (f ? hasGpu(f.status.hardware) || f.status.tier === "ultra" : false),
       lastSeen: f ? null : (last?.updated_at ?? null),
       move: last?.move ?? null,
+      beast: last?.beast ?? null,
       via: f ? (f.here ? "here" : f.lan ? "wifi" : "internet") : null,
       forgeOff: Boolean(f?.status.forge_off),
     };
@@ -407,7 +420,7 @@ export const ago = (iso: string) => {
 
 export async function resolveDrive(): Promise<DriveLink> {
   const found: Found[] = [];
-  const seen: { id: MachineId; updated_at?: string; gpu: boolean; move?: MoveHome | null }[] = [];
+  const seen: { id: MachineId; updated_at?: string; gpu: boolean; move?: MoveHome | null; beast?: BeastPull | null }[] = [];
   // 1. The drive server on this computer.
   let here: DriveStatus | null = null;
   try {
@@ -458,6 +471,7 @@ export async function resolveDrive(): Promise<DriveLink> {
               updated_at: row.updated_at,
               gpu: hasGpu(row.hardware),
               move: (row.hardware as { diag?: { move_home?: MoveHome | null } } | undefined)?.diag?.move_home ?? null,
+              beast: (row.hardware as { diag?: { beast_models?: BeastPull | null } } | undefined)?.diag?.beast_models ?? null,
             });
           if (!row.url || (here && row.url === here.public_url)) return;
           if (found.some((f) => f.id === id && f.lan)) return; // already linked over the home Wi-Fi

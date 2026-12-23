@@ -38,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.23"
+VERSION = "1.9.24"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -60,8 +60,15 @@ DEFAULT_CONFIG = {
 # Coding never downgrades: qwen2.5-coder:14b and deepseek-r1:14b run in both tiers (in RAM when
 # portable). Heavy media (ComfyUI) only runs docked.
 CORE = ["qwen2.5-coder:14b", "deepseek-r1:14b", "qwen2.5:14b", "mistral-nemo:12b", "dolphin3:8b", "llama3.2:3b"]
+# Kit 1.9.24 (the owner, 2026-12-23: "download new model when it connects"): gpt-oss:20b is a mixture-of-experts
+# model shipped in 4-bit (about 13 GB, 3.6B parameters at work per word), so it fits the 16 GB card like a 14B even
+# though its name says 20b. It downloads by itself the first time beast mode is on (`beast_loop`) and becomes the
+# warm coder there; qwen2.5-coder:14b stays as the fallback.
+BEAST = ["gpt-oss:20b"]
+FITS_LIKE_B = {"gpt-oss:20b": 14}  # tag -> the size it behaves like on the 16 GB card
+BEAST_FREE_GB = 25  # never start a beast download with less free space than this on the models drive
 ROSTER = {
-    "ultra": CORE + ["phi4:14b", "gemma4:12b", "llama3.2-vision:11b"],
+    "ultra": CORE + ["phi4:14b", "gemma4:12b", "llama3.2-vision:11b"] + BEAST,
     "handheld": CORE + ["qwen2.5-coder:7b", "qwen2.5:7b", "deepseek-r1:8b", "hermes3:8b", "nomic-embed-text:latest"],
 }
 MAX_PARAMS_B = 14
@@ -1263,14 +1270,15 @@ def comfy_keeper_loop() -> None:
 WARM_MODEL = "qwen2.5-coder:14b"
 
 
-def pick_warm_model(installed: list[str], preferred: str = WARM_MODEL, smooth: bool = False) -> str | None:
+def pick_warm_model(installed: list[str], preferred: str = WARM_MODEL, smooth: bool = False, beast: bool = False) -> str | None:
     """The model to load into memory at start: the default coder if installed, else the best coder.
-    Smooth mode (the Intel): only its own small models, never a 14B (the owner, 2026-12-22)."""
+    Smooth mode (the Intel): only its own small models, never a 14B (the owner, 2026-12-22).
+    Beast mode: gpt-oss:20b once it's downloaded (kit 1.9.24), so the studio's first build doesn't wait for a load."""
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
     have = {norm(i) for i in installed}
     if smooth:
         return next((m for m in SMOOTH if norm(m) in have), None)
-    for cand in (preferred, "qwen2.5-coder:7b", "qwen2.5-coder:latest"):
+    for cand in ([*BEAST] if beast else []) + [preferred, "qwen2.5-coder:7b", "qwen2.5-coder:latest"]:
         if norm(cand) in have:
             return cand
     return next((i for i in installed if "coder" in i and not model_too_big(i)), None)
@@ -1288,7 +1296,7 @@ def warm_up(wait_s: int = 90) -> None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
             installed = [m["name"] for m in json.load(r).get("models", [])]
-        model = pick_warm_model(installed, smooth=bool(state["hardware"].get("smooth")))
+        model = pick_warm_model(installed, smooth=bool(state["hardware"].get("smooth")), beast=beast_on())
         if not model:
             return
         if state["tier"] == "ultra" and comfy_working():
@@ -1824,9 +1832,19 @@ def save_pairing(cfg: dict, key: str) -> bool:
     return True
 
 
+def model_size_b(name: str) -> float | None:
+    """The size a model behaves like on the 16 GB card: FITS_LIKE_B first, else the number in its tag. Pure + tested."""
+    n = name.lower().strip()
+    n = n if ":" in n else f"{n}:latest"
+    if n in FITS_LIKE_B:
+        return float(FITS_LIKE_B[n])
+    m = re.search(r":(\d+(?:\.\d+)?)b\b", n)
+    return float(m.group(1)) if m else None
+
+
 def model_too_big(name: str) -> bool:
-    m = re.search(r":(\d+(?:\.\d+)?)b\b", name.lower())
-    return bool(m and float(m.group(1)) > MAX_PARAMS_B)
+    size = model_size_b(name)
+    return bool(size and size > MAX_PARAMS_B)
 
 
 def machine_id(hw: dict) -> str:
@@ -1842,6 +1860,7 @@ def status_body() -> dict:
     return {"ok": True, "version": VERSION, "hardware": state["hardware"], "tier": state["tier"],
             "roster": SMOOTH if state["hardware"].get("smooth") else ROSTER[state["tier"]],
             "smooth_models": state.get("smooth_pull"),
+            "beast_models": state.get("beast_pull"),
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
             "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
@@ -1876,7 +1895,10 @@ def register(cfg: dict) -> None:
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
-            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "at": int(time.time())}
+            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"),
+            # Whether this computer could still update itself with the repo private (true/false only, never the key).
+            "update_key": bool(str(cfg.get("github_token") or "").strip()),
+            "at": int(time.time())}
     try:
         with open(os.path.join(HERE, "logs", "cleared.json"), encoding="utf-8") as f:
             diag["storage"] = {**(diag["storage"] or {}), "cleared": json.load(f)}  # as it stands now, even half-way
@@ -2040,6 +2062,81 @@ def smooth_missing(installed: list[str]) -> list[str]:
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
     have = {norm(i) for i in installed}
     return [m for m in SMOOTH if norm(m) not in have]
+
+
+def beast_on() -> bool:
+    """The RTX 5080 is docked and verified (the same test the studio's beast look uses)."""
+    hw = state.get("hardware") or {}
+    return state.get("tier") == "ultra" and bool(hw.get("rtx5080"))
+
+
+def beast_missing(installed: list[str]) -> list[str]:
+    """The beast-mode models this computer doesn't have yet. Pure + tested."""
+    norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
+    have = {norm(i) for i in installed}
+    return [m for m in BEAST if norm(m) not in have]
+
+
+def beast_pull_ready(online: bool, beast: bool, forge_off: bool, ollama_up: bool, rendering: bool, free_gb: float | None) -> str:
+    """Why a beast download can or can't start right now: "go", or what it's waiting for. Pure + tested."""
+    if not beast:
+        return "waiting for the RTX 5080 (beast mode)"
+    if forge_off:
+        return "waiting: the Forge is off (game mode)"
+    if not online:
+        return "waiting for the internet"
+    if not ollama_up:
+        return "waiting for the AI engine"
+    if rendering:
+        return "waiting for the render to finish"
+    if free_gb is not None and free_gb < BEAST_FREE_GB:
+        return f"not enough space: {free_gb:.0f} GB free, needs {BEAST_FREE_GB} GB"
+    return "go"
+
+
+def beast_loop() -> None:
+    """Kit 1.9.24: the first time beast mode is on, download the BEAST models (gpt-oss:20b), then warm the best one.
+    Checks every 5 minutes, never during a render, in game mode, offline or short of space; a failed download tries
+    again an hour later. Progress in /og/status beast_models (and the heartbeat, so the studio sees it from anywhere)."""
+    time.sleep(120)
+    retry_at = 0.0
+    while True:
+        try:
+            installed = None
+            if port_open(OLLAMA_PORT):
+                with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
+                    installed = [m["name"] for m in json.load(r).get("models", [])]
+            todo = beast_missing(installed) if installed is not None else list(BEAST)
+            if installed is not None and not todo:
+                state["beast_pull"] = {"model": None, "ok": True, "note": "ready", "have": list(BEAST)}
+                return
+            models_dir = os.path.join(ROOT, "ollama", "models")
+            try:
+                free_gb = shutil.disk_usage(models_dir if os.path.isdir(models_dir) else ROOT).free / 1e9
+            except OSError:
+                free_gb = None
+            why = beast_pull_ready(state["online"], beast_on(), forge_is_off(), installed is not None,
+                                   comfy_working(), free_gb)
+            if why != "go" or time.time() < retry_at:
+                state["beast_pull"] = {"model": todo[0] if todo else None, "ok": False,
+                                       "note": why if why != "go" else "will try again soon"}
+            else:
+                for m in todo:
+                    state["beast_pull"] = {"model": m, "ok": False, "note": "downloading"}
+                    log(f"Beast mode: downloading {m}")
+                    req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/pull", method="POST",
+                                                 data=json.dumps({"model": m, "stream": False}).encode(),
+                                                 headers={"Content-Type": "application/json"})
+                    urllib.request.urlopen(req, timeout=4 * 3600).read()
+                    log(f"Beast mode: {m} is in")
+                state["beast_pull"] = {"model": None, "ok": True, "note": "ready", "have": list(BEAST)}
+                threading.Thread(target=warm_up, daemon=True).start()
+                return
+        except Exception as e:  # noqa: BLE001
+            log(f"Beast mode download: {e}")
+            state["beast_pull"] = {"model": BEAST[0], "ok": False, "note": f"failed, trying again in an hour: {str(e)[:120]}"}
+            retry_at = time.time() + 3600
+        time.sleep(300)
 
 
 def smooth_loop() -> None:
@@ -2397,8 +2494,18 @@ def version_newer(a: str, b: str) -> bool:
     return parts(a) > parts(b)
 
 
+def github_auth(url: str, token: str | None) -> dict:
+    """Kit 1.9.24: the self-repair GitHub key (og-drive.json github_token) also signs kit downloads from this repo,
+    so updates keep arriving if the repo is made private. Only for raw.githubusercontent.com/ogstreamz196/ and
+    never logged. Pure + tested."""
+    if token and url.startswith("https://raw.githubusercontent.com/ogstreamz196/"):
+        return {"Authorization": f"token {token}"}
+    return {}
+
+
 def fetch_bytes(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "og-drive", "Cache-Control": "no-cache"})
+    token = str(load_config().get("github_token") or "").strip() or None
+    req = urllib.request.Request(url, headers={"User-Agent": "og-drive", "Cache-Control": "no-cache", **github_auth(url, token)})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
 
@@ -4313,6 +4420,7 @@ def main() -> None:
     threading.Thread(target=apps_keeper_loop, daemon=True).start()
     threading.Thread(target=home_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=smooth_loop, daemon=True).start()
+    threading.Thread(target=beast_loop, daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     threading.Thread(target=intel_cleanup, daemon=True).start()

@@ -23,6 +23,7 @@ export type ModelDef = {
 };
 
 export const MODEL_CATALOG: ModelDef[] = [
+  { id: "gpt-oss-20b", name: "gpt-oss 20B · lead coder in beast mode (downloads by itself when docked)", role: "coder", size: 13, vram: 14, pull: "gpt-oss:20b" },
   { id: "qwen2.5-coder-14b", name: "Qwen 2.5 Coder 14B · lead coder (docked)", role: "coder", size: 9, vram: 10.5, pull: "qwen2.5-coder:14b" },
   { id: "qwen2.5-coder-7b", name: "Qwen 2.5 Coder 7B · handheld / low power", role: "coder", size: 4.7, vram: 6, pull: "qwen2.5-coder:7b" },
   { id: "qwen2.5-14b", name: "Qwen 2.5 14B · cinematic director & lyrics", role: "chat", size: 9, vram: 10.5, pull: "qwen2.5:14b" },
@@ -67,7 +68,33 @@ type State = {
   active: string | null;
   /** Raw model tags actually installed on the connected Ollama server (live truth). */
   live: string[];
+  /** New lead models already switched to once (PROMOTE), so a later choice by hand is never overridden. */
+  promoted?: string[];
 };
+
+/**
+ * A new lead coder takes over once, the first time it's installed, but only from the old default (or nothing
+ * chosen): a model picked by hand stays picked (kit 1.9.24: gpt-oss:20b after qwen2.5-coder:14b).
+ */
+export const PROMOTE: { to: string; from: string[] }[] = [
+  { to: "gpt-oss:20b", from: ["qwen2.5-coder:14b", "qwen2.5-coder-14b"] },
+];
+/** Which model to switch to now, if any, and the new promoted list. Pure + tested. */
+export function promotion(
+  live: string[],
+  active: string | null,
+  promoted: string[] = [],
+): { active: string; promoted: string[] } | null {
+  const norm = (t: string) => (t.includes(":") ? t : `${t}:latest`);
+  for (const p of PROMOTE) {
+    if (promoted.includes(p.to)) continue;
+    const tag = live.find((t) => norm(t) === norm(p.to));
+    if (!tag) continue;
+    if (active !== null && !p.from.includes(active)) continue;
+    return { active: tag, promoted: [...promoted, p.to] };
+  }
+  return null;
+}
 
 const STORAGE_KEY = "og-models-v1";
 
@@ -91,8 +118,8 @@ let hydrated = false;
 function persist() {
   try {
     // Don't persist `live` — it is re-synced from the engine on connect.
-    const { installed, active } = state;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ installed, active }));
+    const { installed, active, promoted } = state;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ installed, active, promoted }));
   } catch {
     /* ignore */
   }
@@ -153,9 +180,12 @@ export const models = {
     const activeStillValid =
       state.active != null &&
       (names.includes(state.active) || MODEL_CATALOG.some((m) => m.id === state.active));
-    const active = activeStillValid ? state.active : (pickModel("code", names) ?? state.active);
+    let active = activeStillValid ? state.active : (pickModel("code", names) ?? state.active);
+    let promoted = state.promoted;
+    const promo = promotion(names, state.active, state.promoted);
+    if (promo) ({ active, promoted } = promo);
     if (sameList && active === state.active) return;
-    set({ live: names, active });
+    set({ live: names, active, ...(promoted ? { promoted } : {}) });
   },
   /**
    * The raw tag to send to the engine for the active model: the live tag if the

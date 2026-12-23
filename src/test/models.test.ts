@@ -67,6 +67,7 @@ describe("owner's Ollama models are in the catalog", () => {
     const { MODEL_CATALOG } = await import("@/lib/models");
     const tags = MODEL_CATALOG.map((m) => m.pull);
     const RIG = [
+      "gpt-oss:20b", // kit 1.9.24: beast-mode lead coder, fits 16 GB like a 14B (FITS_LIKE_B)
       "qwen2.5-coder:14b",
       "qwen2.5-coder:7b",
       "qwen2.5:14b",

@@ -190,6 +190,39 @@ class SaveProjectTests(unittest.TestCase):
 
 
 class WarmUpTests(unittest.TestCase):
+    def test_gpt_oss_fits_like_a_14b(self):
+        # Kit 1.9.24: gpt-oss:20b is 4-bit mixture-of-experts (about 13 GB), so the 16 GB card takes it.
+        self.assertFalse(ogds.model_too_big("gpt-oss:20b"))
+        self.assertEqual(ogds.model_size_b("gpt-oss:20b"), 14.0)
+        self.assertTrue(ogds.model_too_big("gpt-oss:120b"))
+        self.assertIn("gpt-oss:20b", ogds.ROSTER["ultra"])
+        self.assertNotIn("gpt-oss:20b", ogds.SMOOTH)  # never on the Intel
+
+    def test_beast_downloads_only_when_ready(self):
+        self.assertEqual(ogds.beast_missing(["qwen2.5-coder:14b"]), ["gpt-oss:20b"])
+        self.assertEqual(ogds.beast_missing(["gpt-oss:20b"]), [])
+        go = dict(online=True, beast=True, forge_off=False, ollama_up=True, rendering=False, free_gb=200.0)
+        self.assertEqual(ogds.beast_pull_ready(**go), "go")
+        self.assertIn("RTX 5080", ogds.beast_pull_ready(**{**go, "beast": False}))
+        self.assertIn("game mode", ogds.beast_pull_ready(**{**go, "forge_off": True}))
+        self.assertIn("internet", ogds.beast_pull_ready(**{**go, "online": False}))
+        self.assertIn("render", ogds.beast_pull_ready(**{**go, "rendering": True}))
+        self.assertIn("space", ogds.beast_pull_ready(**{**go, "free_gb": 10.0}))
+        self.assertEqual(ogds.beast_pull_ready(**{**go, "free_gb": None}), "go")
+
+    def test_kit_downloads_signed_for_a_private_repo(self):
+        url = ogds.KIT_RAW + "og-drive-server.py"
+        self.assertEqual(ogds.github_auth(url, "abc"), {"Authorization": "token abc"})
+        self.assertEqual(ogds.github_auth(url, None), {})
+        self.assertEqual(ogds.github_auth("https://example.com/x.py", "abc"), {})  # never sent anywhere else
+        self.assertEqual(ogds.github_auth("https://raw.githubusercontent.com/someone-else/x/main/a.py", "abc"), {})
+
+    def test_pick_warm_model_beast(self):
+        both = ["qwen2.5-coder:14b", "gpt-oss:20b"]
+        self.assertEqual(ogds.pick_warm_model(both, beast=True), "gpt-oss:20b")
+        self.assertEqual(ogds.pick_warm_model(both), "qwen2.5-coder:14b")  # undocked: the coder as before
+        self.assertEqual(ogds.pick_warm_model(["qwen2.5-coder:14b"], beast=True), "qwen2.5-coder:14b")
+
     def test_pick_warm_model(self):
         self.assertEqual(ogds.pick_warm_model(["llama3.2:3b", "qwen2.5-coder:14b"]), "qwen2.5-coder:14b")
         self.assertEqual(ogds.pick_warm_model(["qwen2.5-coder:7b"]), "qwen2.5-coder:7b")

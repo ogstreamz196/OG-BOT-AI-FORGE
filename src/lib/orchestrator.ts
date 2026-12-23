@@ -24,7 +24,9 @@ export type TaskKind = "code" | "reason" | "vision" | "flagship" | "chat";
  */
 const PREFS: Record<TaskKind, string[]> = {
   // 16 GB VRAM (RTX 5080 over USB4): everything stays at ≤14B so all layers fit on the GPU.
+  // gpt-oss:20b fits like a 14B (FITS_LIKE_B) and leads once it's downloaded (kit 1.9.24, beast mode).
   code: [
+    "gpt-oss:20b",
     "qwen2.5-coder:14b",
     "qwen2.5-coder:7b",
     "qwen2.5-coder:3b",
@@ -46,6 +48,7 @@ const PREFS: Record<TaskKind, string[]> = {
   ],
   vision: ["llama3.2-vision:11b", "llama3.2-vision", "minicpm-v", "llava"],
   flagship: [
+    "gpt-oss:20b",
     "qwen2.5:14b",
     "gemma4:12b",
     "deepseek-r1:14b",
@@ -103,9 +106,22 @@ export function classifyTask(prompt: string): TaskKind {
 /** Choose the best installed model for a task kind, with graceful fallback. */
 /** 16 GB VRAM ceiling: never auto-pick a model tagged above 14B (e.g. :32b, :70b). */
 export const MAX_PARAMS_B = 14;
+/**
+ * Models that run like a smaller one on the 16 GB card (same list as FITS_LIKE_B in og-drive-server.py):
+ * gpt-oss:20b is 4-bit mixture-of-experts, about 13 GB, so it fits like a 14B.
+ */
+export const FITS_LIKE_B: Record<string, number> = { "gpt-oss:20b": 14 };
+/** The size a model behaves like: FITS_LIKE_B first, else the number in its tag. Pure + tested. */
+export function sizeB(tag: string): number | null {
+  const t = tag.toLowerCase().trim();
+  const norm = t.includes(":") ? t : `${t}:latest`;
+  if (norm in FITS_LIKE_B) return FITS_LIKE_B[norm] ?? null;
+  const m = norm.match(/:(\d+(?:\.\d+)?)b\b/);
+  return m ? Number(m[1]) : null;
+}
 export function overLimit(tag: string): boolean {
-  const m = tag.toLowerCase().match(/:(\d+(?:\.\d+)?)b\b/);
-  return !!m && Number(m[1]) > MAX_PARAMS_B;
+  const n = sizeB(tag);
+  return n !== null && n > MAX_PARAMS_B;
 }
 
 /**
@@ -117,8 +133,8 @@ export function setAutoCap(n?: number | null): void {
   autoCap = n && n > 0 ? Math.min(n, MAX_PARAMS_B) : MAX_PARAMS_B;
 }
 export function overAutoCap(tag: string, cap = autoCap): boolean {
-  const m = tag.toLowerCase().match(/:(\d+(?:\.\d+)?)b\b/);
-  return !!m && Number(m[1]) > cap;
+  const n = sizeB(tag);
+  return n !== null && n > cap;
 }
 
 export function pickModel(kind: TaskKind, all: string[]): string | null {

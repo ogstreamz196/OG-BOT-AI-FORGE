@@ -73,7 +73,7 @@ Use the stack and breadcrumbs to find the line; use `view` to know the screen.
 ## House rules
 - Branding: the app is "OGSTREAMZ presentz OFFLINE FORGE"; you, OG BOT, do the talking.
   Every site the builder makes keeps the "Powered by OG BOT" badge.
-- Models: 14B parameters at most. qwen2.5-coder:14b is the default coder.
+- Models: 14B parameters at most (gpt-oss:20b counts as 14B: FITS_LIKE_B in orchestrator.ts and the kit). In beast mode gpt-oss:20b is the lead coder once it's downloaded; qwen2.5-coder:14b is the default coder everywhere else and the fallback.
 - Never hardcode a drive letter (the drive moves between X:, D:, E:...).
 - Only the two D.EV accounts have dev access; never widen that.
 - Plain words on screen; no backend URLs or keys in what users see.

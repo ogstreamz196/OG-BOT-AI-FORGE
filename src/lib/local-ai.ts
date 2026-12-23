@@ -55,6 +55,19 @@ export function parseModelEdit(text: string): ModelEdit | null {
   return { files, message: typeof obj.message === "string" ? obj.message : "Applied changes." };
 }
 
+/**
+ * gpt-oss thinks before it answers, and that thinking counts towards num_predict. Keep it short ("low") and
+ * give it room, so a capped answer is never empty. Other models get nothing extra (some refuse "think"). Pure + tested.
+ */
+export function thinkingFor(
+  model: string,
+  numPredict: number,
+): { think?: "low"; num_predict: number } {
+  return /^gpt-oss/i.test(model)
+    ? { think: "low", num_predict: numPredict + 1536 }
+    : { num_predict: numPredict };
+}
+
 /** Read Ollama's streamed /api/chat answer (ndjson), or a plain JSON answer, into text. */
 export async function readChatStream(
   res: Response,
@@ -130,7 +143,8 @@ export async function quickChat(
       // keep_alive holds the model in VRAM between messages (no slow reload);
       // num_predict caps the short helper outputs (routing/reasoning) so they return fast.
       keep_alive: "24h",
-      options: { temperature: 0.3, num_predict: 400 },
+      ...(thinkingFor(model, 400).think ? { think: "low" } : {}),
+      options: { temperature: 0.3, num_predict: thinkingFor(model, 400).num_predict },
       messages,
     }),
     ...(signal ? { signal } : {}),
@@ -168,7 +182,8 @@ export async function generateEdit(
       model,
       stream: true, // stream so the chat can show progress while it writes
       keep_alive: "24h", // keep the model warm in VRAM between edits
-      options: { temperature: 0.2, num_predict: 2048 },
+      ...(thinkingFor(model, 2048).think ? { think: "low" } : {}),
+      options: { temperature: 0.2, num_predict: thinkingFor(model, 2048).num_predict },
       messages: [
         { role: "system", content: opts?.system || SYSTEM_PROMPT },
         { role: "user", content: prompt },
