@@ -313,56 +313,80 @@ export function Create() {
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MODE_HINT[mode]}</p>
       {note && <div role="status" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">{note}</div>}
       {usage?.warn && (
-        <div role="alert" className="mt-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
-          <b>Only {usage.left}% of your Claude {usage.window} limit is left.</b> Claude's planning and the CoDUB auto-builds share it.
-          {usage.resets_at && ` It resets ${new Date(usage.resets_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}.`}
+        <div role="alert" className="mt-3 flex min-w-0 items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed text-foreground">
+          <span aria-hidden="true" className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning/15 font-semibold text-warning">!</span>
+          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+            <p className="font-semibold">Only {usage.left}% of your Claude {usage.window} limit is left.</p>
+            <p className="text-foreground/90">Claude&apos;s planning and the CoDUB auto-builds share it.</p>
+            {usage.resets_at && <p className="text-muted-foreground">It resets {new Date(usage.resets_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}.</p>}
+          </div>
         </div>
       )}
       {planPeer && mode === "auto" && (
-        <label className="mt-3 flex min-h-11 items-center gap-2 text-xs text-foreground">
+        <label className="mt-3 flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/70 bg-card/70 p-3 text-xs text-foreground transition hover:border-primary focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary">
           <input
             type="checkbox"
-            className="h-4 w-4 accent-primary"
+            className="h-5 w-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             checked={usePlans}
             onChange={(e) => {
               setUsePlans(e.target.checked);
               setPlansOn(e.target.checked);
             }}
           />
-          Claude plans it: picks the studio, model and machine, and sharpens your prompt. Your PCs still do the work.
+          <span className="min-w-0 space-y-1 leading-relaxed">
+            <span className="block font-semibold">Claude plans it</span>
+            <span className="block text-muted-foreground">Picks the studio, model and machine, and sharpens your prompt. Your PCs still do the work.</span>
+          </span>
         </label>
       )}
       {plan && (
-        <div role="status" className="mt-3 rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
-          <p className="font-semibold text-foreground">Claude&apos;s plan: {planLine(plan)}</p>
-          {plan.why && <p className="mt-1 text-xs text-muted-foreground">{plan.why}</p>}
-          <p className="mt-2 text-xs text-muted-foreground">Prompt</p>
-          <p className="break-words text-foreground">{plan.prompt}</p>
+        <section aria-label="Claude's plan" className="mt-3 min-w-0 space-y-3 rounded-xl border border-primary/40 bg-card/80 p-3 text-sm sm:p-4">
+          <div role="status" className="flex min-w-0 items-start gap-3">
+            <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Claude&apos;s plan</p>
+              <p className="font-semibold leading-snug text-foreground">{planLine(plan)}</p>
+              {plan.why && <p className="text-xs leading-relaxed text-muted-foreground">{plan.why}</p>}
+            </div>
+          </div>
+          <div className="min-w-0 rounded-lg border border-border/70 bg-background/30 p-3 [overflow-wrap:anywhere]">
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Prompt</p>
+            <p className="whitespace-pre-wrap leading-relaxed text-foreground">{plan.prompt}</p>
+          </div>
           {plan.steps.length > 0 && (
-            <ol className="mt-2 list-decimal pl-5 text-xs text-muted-foreground">
-              {plan.steps.map((st, i) => (
-                <li key={i}>{st}</li>
-              ))}
-            </ol>
+            <div className="min-w-0 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Steps</p>
+              <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-muted-foreground marker:font-semibold marker:text-primary [overflow-wrap:anywhere]">
+                {plan.steps.map((st, i) => (
+                  <li key={i}>{st}</li>
+                ))}
+              </ol>
+            </div>
           )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Btn className="min-h-11" onClick={() => runPlan(plan)}>
+          <div className="grid min-w-0 grid-cols-1 gap-2 border-t border-border/70 pt-3 sm:flex sm:flex-wrap" role="group" aria-label="Plan actions">
+            <Btn className="min-h-11 min-w-0 whitespace-normal text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" onClick={() => runPlan(plan)}>
               Go: open {STUDIO_LABEL[plan.studio]}
             </Btn>
-            <Btn variant="ghost" className="min-h-11" onClick={() => void create(true)}>
+            <Btn variant="ghost" className="min-h-11 min-w-0 whitespace-normal text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" onClick={() => void create(true)}>
               Let OG BOT decide
             </Btn>
-            <Btn variant="ghost" className="min-h-11" onClick={() => setPlan(null)}>
+            <Btn variant="ghost" className="min-h-11 min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" onClick={() => setPlan(null)}>
               Cancel
             </Btn>
           </div>
-        </div>
+        </section>
       )}
       {llmCount === 0 && peers.length > 0 && (
-        <div role="status" className="mt-4 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed text-foreground/90">
-          <b>OG BOT&apos;s AI isn&apos;t answering yet.</b> {peers.map((p) => MACHINE_LABEL[p.id]).join(" and ")}{" "}
-          {peers.length > 1 ? "are" : "is"} on
-          {peers.every((p) => p.status.forge_off) ? ", but in game mode: press FORGE ON in Settings, Machines." : ". Its AI may still be starting; this checks again every 15 seconds."}
+        <div role="status" className="mt-4 flex min-w-0 items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed text-foreground/90">
+          <span aria-hidden="true" className="relative mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-warning" />
+          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+            <p className="font-semibold text-foreground">OG BOT&apos;s AI isn&apos;t answering yet.</p>
+            <p>{peers.map((p) => MACHINE_LABEL[p.id]).join(" and ")}{" "}
+              {peers.length > 1 ? "are" : "is"} on
+              {peers.every((p) => p.status.forge_off) ? ", but in game mode: press FORGE ON in Settings, Machines." : ". Its AI may still be starting; this checks again every 15 seconds."}</p>
+          </div>
         </div>
       )}
       {llmCount === 0 && peers.length === 0 && (
