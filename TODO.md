@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- **Chat on the Create page** (Claude, branch `claude/fervent-wright-hu9gvu`, 2026-12-24): `Create.tsx`, new `CreateChat.tsx` + `create-chat.ts`, small hooks in `ImageGen.tsx`, `ChatSidebar.tsx`, `chats.ts`, `index.tsx`. Please leave these until this line is gone.
+
 
 
 
