@@ -96,13 +96,29 @@ function thumb(c: HTMLCanvasElement): string {
 async function upload(comfy: string, canvas: HTMLCanvasElement, name: string): Promise<string> {
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
   if (!blob) throw new Error("That photo couldn't be read.");
-  const form = new FormData();
-  form.append("image", blob, name);
-  form.append("overwrite", "true");
-  const r = await fetch(`${comfy}/upload/image`, { method: "POST", body: form });
-  if (!r.ok) throw new Error("The photo didn't reach the graphics card's computer. Try again.");
-  const d = (await r.json()) as { name: string; subfolder?: string };
-  return d.subfolder ? `${d.subfolder}/${d.name}` : d.name;
+  // The owner, 24 Dec: "The photo didn't reach the graphics card's computer" over the internet link. A dropped
+  // connection or a ComfyUI that's still starting gets two more tries; the last failure names the real reason.
+  let why = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 4000 * attempt));
+    const form = new FormData();
+    form.append("image", blob, name);
+    form.append("overwrite", "true");
+    try {
+      const r = await fetch(`${comfy}/upload/image`, { method: "POST", body: form });
+      if (r.ok) {
+        const d = (await r.json()) as { name: string; subfolder?: string };
+        return d.subfolder ? `${d.subfolder}/${d.name}` : d.name;
+      }
+      const said = (await r.json().catch(() => null)) as { error?: string } | null;
+      why = `${r.status}${said?.error ? `: ${said.error}` : ""}`;
+      if (r.status === 401 || r.status === 403) break; // signed out: trying again won't help
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") throw e;
+      why = `no answer (${(e as Error).message})`;
+    }
+  }
+  throw new Error(`The photo (${Math.round(blob.size / 1024)} KB) didn't reach the graphics card's computer after 3 tries [${why}].`);
 }
 
 /** Cut the object out of its photo and place it on black, framed for Pixal3D. */
