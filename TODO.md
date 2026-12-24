@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- **Dot #43** — PWA install icon raster exports, manifest icon-only metadata, root icon links, additive appearance asset check and TODO. Existing brand and install behavior unchanged.
+
 
 
 
