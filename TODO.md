@@ -19,6 +19,9 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 
 - [ ] **[dev] A2: PR checks workflow**: frozen `bun install`, tsc, vitest, pytest, build on every PR; `permissions: contents: read`.
 - [x] **B: FORGE ON/OFF state machine (kit 1.9.25)**: OFF survives restarts, 7 states in `/og/forge` + `/og/status.forge_state`, release check, power plan put back. Left: cancel a running Print 3D download, restore the power-mode slider (`docs/FORGE_LIFECYCLE.md`).
+- [x] **B safety (kit 1.9.28)**: FORGE OFF stops and unloads only the Forge's own Ollama, keeps the OG SIGNAL ENGINE's model when
+  it shares the Forge's Ollama, and the desktop switch and website say what really happened (no more "memory freed" when it
+  wasn't, no second OFF when the server is slow). Left: restore the power-mode slider, cancel a running Print 3D download.
 - [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
 - [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
 - [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).

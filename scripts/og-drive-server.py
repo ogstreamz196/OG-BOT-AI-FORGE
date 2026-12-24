@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.27"
+VERSION = "1.9.28"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -703,15 +703,36 @@ def ollama_settings_ok(sig: str, alive=None) -> bool:
 _ollama_fixed: set = set()  # settings already applied by a restart, so it's tried once and never loops
 
 
+def ollama_pid() -> int | None:
+    """The Ollama this server started itself (saved by start_engines), if any."""
+    try:
+        with open(ollama_note(), encoding="utf-8") as f:
+            pid = int(json.load(f).get("pid") or 0)
+        return pid if pid > 0 else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def kit_ollama_test(root: str, pid: int | None) -> str:
+    """PowerShell test (inside Where-Object) for the kit's own Ollama, found positively (kit 1.9.28, audit of FORGE OFF):
+    started from the kit's folder, or the copy this server started (and the runners it started). Never the OG SIGNAL
+    ENGINE's (Local-AI), never the Ollama app or any other copy on the computer. Pure + tested."""
+    r = (root.rstrip("\\/") + "\\").replace("'", "''")  # the folder itself, never a sibling such as "OG BOT2"
+    mine = f" -or $_.ProcessId -eq {int(pid)} -or $_.ParentProcessId -eq {int(pid)}" if pid else ""
+    return ("$_.Name -like 'ollama*' -and -not ($_.ExecutablePath -and $_.ExecutablePath.Contains('Local-AI')) -and "
+            f"(($_.ExecutablePath -and $_.ExecutablePath.StartsWith('{r}', [StringComparison]::OrdinalIgnoreCase)){mine})")
+
+
 def restart_ollama(tier: str) -> None:
-    """The dock changed: restart Ollama so its new settings (beast mode or portable) apply.
-    Only the kit's Ollama: the OG SIGNAL ENGINE's own one (its Local-AI folder) is left running."""
+    """The dock changed or FORGE OFF: stop the kit's Ollama (start_engines starts it again with the new settings).
+    Only the kit's own Ollama (kit_ollama_test): the OG SIGNAL ENGINE's and any other Ollama on the computer keep running."""
     if IS_WIN:
         subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-CimInstance Win32_Process -Filter \"Name like 'ollama%'\" | Where-Object { "
-                        "-not ($_.ExecutablePath -and $_.ExecutablePath.Contains('Local-AI')) } | "
+                        f"Get-CimInstance Win32_Process | Where-Object {{ {kit_ollama_test(ROOT, ollama_pid())} }} | "
                         "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
                        capture_output=True, timeout=30, creationflags=0x08000000)
+        if not kit_owns_ollama_port():
+            return  # nothing of ours on the port (another Ollama may keep it): don't wait for it to close
     for _ in range(20):
         if not port_open(OLLAMA_PORT):
             break
@@ -789,9 +810,53 @@ def ollama_loaded() -> list[str]:
         return []
 
 
-def free_ollama_vram(why: str = "the render") -> list[str]:
-    """Unload Ollama's models from the GPU (they reload by themselves on the next chat)."""
-    names = ollama_loaded()
+def kit_owns_ollama_port(run=subprocess.run, win: bool = IS_WIN) -> bool | None:
+    """Is the Ollama answering on OLLAMA_PORT the kit's own (kit_ollama_test)? None: nothing listens, or not Windows
+    (can't tell). Kit 1.9.28: FORGE OFF only unloads models from an Ollama the kit owns. Tested."""
+    if not win:
+        return None
+    test = kit_ollama_test(ROOT, ollama_pid())
+    try:
+        p = run(["powershell", "-NoProfile", "-Command",
+                 f"$c = Get-NetTCPConnection -LocalPort {OLLAMA_PORT} -State Listen -ErrorAction SilentlyContinue | "
+                 "Select-Object -First 1; if ($c) { 'listen'; Get-CimInstance Win32_Process -Filter "
+                 f"\"ProcessId=$($c.OwningProcess)\" | Where-Object {{ {test} }} | ForEach-Object {{ 'kit' }} }}"],
+                capture_output=True, text=True, timeout=20, creationflags=0x08000000)
+        out = str(p.stdout or "").split()
+    except Exception:  # noqa: BLE001
+        return None
+    if "listen" not in out:
+        return None
+    return "kit" in out
+
+
+ENGINE_SHARE_FRESH_S = 600  # the signal engine writes its status every 30 s; older than this, it isn't running
+
+
+def engine_shared_model(live: dict | None, now: float | None = None) -> str | None:
+    """The model the OG SIGNAL ENGINE is using from the Forge's own Ollama (its status says ai.source "forge", seen in
+    the last 10 minutes), else None. FORGE OFF keeps that Ollama and model running for it. Pure + tested."""
+    if not isinstance(live, dict):
+        return None
+    ai = live.get("ai")
+    if not isinstance(ai, dict) or ai.get("source") != "forge" or not ai.get("model"):
+        return None
+    at = live.get("at")
+    try:
+        import datetime
+        seen = datetime.datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp() if isinstance(at, str) else float(at)
+    except (TypeError, ValueError):
+        return None
+    if seen > 1e12:
+        seen /= 1000  # milliseconds
+    return str(ai["model"]) if (now or time.time()) - seen <= ENGINE_SHARE_FRESH_S else None
+
+
+def free_ollama_vram(why: str = "the render", keep: tuple[str, ...] = ()) -> list[str]:
+    """Unload Ollama's models from the GPU (they reload by themselves on the next chat). `keep`: models left loaded."""
+    plain = lambda n: str(n).removesuffix(":latest")  # noqa: E731
+    kept = {plain(k) for k in keep}
+    names = [n for n in ollama_loaded() if plain(n) not in kept]
     for name in names:
         try:
             req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/generate", method="POST",
@@ -2880,9 +2945,9 @@ def kit_engines_left(run=subprocess.run, win: bool = IS_WIN) -> list[str]:
     if win:
         root = ROOT.replace(chr(39), chr(39) * 2)
         try:
+            ollama = kit_ollama_test(ROOT, ollama_pid())
             p = run(["powershell", "-NoProfile", "-Command",
-                     "Get-CimInstance Win32_Process | Where-Object { ($_.Name -like 'ollama*' -and -not ($_.ExecutablePath "
-                     "-and $_.ExecutablePath.Contains('Local-AI'))) -or ($_.CommandLine -and $_.CommandLine.Contains('main.py') "
+                     f"Get-CimInstance Win32_Process | Where-Object {{ ({ollama}) -or ($_.CommandLine -and $_.CommandLine.Contains('main.py') "
                      f"-and $_.ExecutablePath -and $_.ExecutablePath.StartsWith('{root}')) }} | ForEach-Object {{ $_.Name }}"],
                     capture_output=True, text=True, timeout=30, creationflags=0x08000000)
             left += [n.strip().lower() for n in str(p.stdout or "").splitlines() if n.strip()]
@@ -2912,16 +2977,22 @@ def _set_forge(on: bool) -> dict:
         os.makedirs(os.path.dirname(forge_flag()), exist_ok=True)
         with open(forge_flag(), "w", encoding="utf-8") as f:
             f.write(str(int(time.time())))
-        try:
-            free_ollama_vram("game mode")
-        except Exception:  # noqa: BLE001
-            pass
+        # Kit 1.9.28: only the kit's own Ollama is touched. When the OG SIGNAL ENGINE is thinking with it, it keeps
+        # running with the engine's model loaded (everything else is unloaded), so FORGE OFF never stops the signals.
+        owns = kit_owns_ollama_port()  # False: another Ollama has the port, so its models are left alone
+        engine_model = engine_shared_model(engine_live()) if owns is not False else None
+        if owns is not False:
+            try:
+                free_ollama_vram("game mode", keep=(engine_model,) if engine_model else ())
+            except Exception:  # noqa: BLE001
+                pass
         left: list[str] = []
         for _ in range(2):  # stop, check, and try once more if something held on
-            restart_ollama(state["tier"])  # stops the kit's Ollama (the signal engine's own one stays)
+            if not engine_model:
+                restart_ollama(state["tier"])  # only the kit's Ollama; every other Ollama keeps running
             stop_comfy()
             for _ in range(10):
-                left = kit_engines_left()
+                left = [n for n in kit_engines_left() if not (engine_model and n.startswith("ollama"))]
                 if not left:
                     break
                 time.sleep(1)
@@ -2932,9 +3003,12 @@ def _set_forge(on: bool) -> dict:
         state["forge_phase"] = None
         if left:
             log(f"Forge OFF: still running after two tries: {', '.join(left)}. Restart the PC to free them.")
+        elif engine_model:
+            log(f"Forge OFF: AI stopped, except {engine_model} for the OG SIGNAL ENGINE (it shares this Ollama).")
         else:
             log("Forge OFF: AI stopped and memory freed (checked). Ready for gaming. FORGE ON (desktop) turns it back on.")
-        return {"ok": not left, "on": False, "state": "OFF", "released": not left, "still_running": left}
+        return {"ok": not left, "on": False, "state": "OFF", "released": not left, "still_running": left,
+                "kept_for_signal_engine": engine_model}
     state["forge_phase"] = "starting"
     try:
         os.remove(forge_flag())
@@ -2973,15 +3047,45 @@ def notify(text: str, title: str = "OFFLINE FORGE", seconds: int = 4) -> None:
         pass
 
 
+def forge_message(on: bool, r: dict | None) -> str:
+    """What the desktop switch says, from what really happened (kit 1.9.28: it used to say "memory freed" whatever
+    happened). Pure + tested."""
+    if not isinstance(r, dict):
+        return ("FORGE " + ("ON" if on else "OFF") + ": the drive server is still working on it. "
+                "Check Settings → Machines in a minute.")
+    if r.get("state") == "ERROR" or r.get("error"):
+        return f"FORGE {'ON' if on else 'OFF'} went wrong: {str(r.get('error') or 'unknown error')[:160]}"
+    if on:
+        return "Forge ON: the AI is starting (about a minute)."
+    left = [str(n) for n in r.get("still_running") or []]
+    if left or r.get("released") is False:
+        return ("Forge OFF: the AI is switched off, but these are still running: " + (", ".join(left) or "unknown")
+                + ".\nRestart the PC to free the memory before gaming.")
+    kept = r.get("kept_for_signal_engine")
+    if kept:
+        return (f"Forge OFF: AI stopped. {kept} stays loaded for the OG SIGNAL ENGINE (it shares this AI).\n"
+                "Everything else is freed.")
+    return "Forge OFF: AI stopped and memory freed (checked). Ready for gaming.\nThe Intel PC still does the AI over your home Wi-Fi."
+
+
 def forge_cli(on: bool) -> None:
-    """FORGE ON / FORGE OFF on the desktop: ask the running drive server, else do it directly."""
+    """FORGE ON / FORGE OFF on the desktop: ask the running drive server, else (only when none is running) do it here."""
+    r: dict | None = None
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{PORT}/og/forge", method="POST",
                                      data=json.dumps({"on": on}).encode(), headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=90) as r:
-            r.read()
-    except Exception:  # noqa: BLE001
-        if on:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            r = json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            r = json.loads(e.read() or b"{}")
+        except ValueError:
+            r = {"state": "ERROR", "error": f"the drive server said {e.code}"}
+    except (urllib.error.URLError, ConnectionError) as e:
+        reason = getattr(e, "reason", e)
+        if not isinstance(reason, ConnectionRefusedError) and not isinstance(e, ConnectionRefusedError):
+            r = None  # slow or cut off: the server is still switching. Never run a second switch alongside it.
+        elif on:
             try:
                 os.remove(forge_flag())
             except OSError:
@@ -2990,11 +3094,13 @@ def forge_cli(on: bool) -> None:
             if IS_WIN and os.path.exists(launcher):
                 subprocess.Popen(["cmd", "/c", "start", "OG-BOT", "/min", launcher, "auto"], cwd=HERE,
                                  creationflags=0x08000000)
+            r = {"ok": True, "on": True, "state": "STARTING"}
         else:
             state["hardware"] = {}
-            set_forge(False)
-    notify("Forge ON: the AI is starting (about a minute)." if on else
-           "Forge OFF: AI stopped and memory freed. Ready for gaming.\nThe Intel PC still does the AI over your home Wi-Fi.")
+            r = set_forge(False)  # no drive server running: switch off here
+    except (TimeoutError, ValueError, OSError):
+        r = None
+    notify(forge_message(on, r), seconds=8)
 
 
 # Old things on the Pocket 4 (the owner, 2026-12-17: "get rid of all old stuff on pocket 4"): the first setup's desktop
