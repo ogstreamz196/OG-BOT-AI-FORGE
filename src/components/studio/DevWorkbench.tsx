@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { html } from "@codemirror/lang-html";
@@ -167,6 +167,7 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
     setMode(m);
     setModel(DEV_MODES[m].model);
   };
+  const fileLabelId = useId();
   const current = files.find((f) => f.name === active) ?? files[0];
   const canPreview = previewable(files);
   const doc = useMemo(() => (canPreview ? previewDoc(files) : ""), [files, canPreview]);
@@ -242,43 +243,48 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
   };
 
   const chat = (
-    <div className="flex h-full flex-col">
-      <div className="space-y-2 border-b border-border p-2">
-        <div className="flex flex-wrap gap-1">
+    <div className="flex h-full min-w-0 flex-col overflow-y-auto">
+      <div className="shrink-0 space-y-2 border-b border-border/60 bg-card/40 p-3">
+        <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+          <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden /> Work mode
+        </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Work mode">
           {(Object.keys(DEV_MODES) as DevMode[]).map((m) => {
             const Icon = m === "refactor" ? Brain : m === "fullstack" ? Code2 : Terminal;
             return (
               <button
                 key={m}
+                type="button"
+                aria-pressed={mode === m}
                 onClick={() => pickMode(m)}
                 className={cn(
-                  "flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                  "flex min-h-11 min-w-0 flex-1 basis-[7.5rem] items-center gap-1.5 rounded-xl border px-2 py-2 text-left text-xs font-semibold leading-snug transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset [overflow-wrap:anywhere]",
                   mode === m
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon className="h-3 w-3" /> {DEV_MODES[m].label}
+                <Icon className="h-4 w-4 shrink-0" aria-hidden /> <span className="min-w-0">{DEV_MODES[m].label}</span>
               </button>
             );
           })}
         </div>
         <p
           className={cn(
-            "text-[11px]",
+            "rounded-lg border border-border/60 bg-background/35 px-3 py-2 text-xs leading-relaxed [overflow-wrap:anywhere]",
             mode === "automation" ? "text-warning" : "text-muted-foreground",
           )}
         >
           {DEV_MODES[mode].what}
         </p>
         {turns.length > 0 && (
-          <Btn variant="ghost" className="w-full" onClick={() => newChat("dev", { mode, model })}>
+          <Btn variant="ghost" className="min-h-11 w-full focus-visible:ring-2 focus-visible:ring-primary" onClick={() => newChat("dev", { mode, model })}>
             <Plus className="mr-1 inline h-3.5 w-3.5" /> New chat
           </Btn>
         )}
         <select
           aria-label="Model"
-          className={inputCls}
+          className={cn(inputCls, "min-h-11 min-w-0")}
           value={model}
           onChange={(e) => setModel(e.target.value)}
         >
@@ -289,15 +295,15 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
           ))}
         </select>
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
+      <div className="min-h-[72px] min-w-0 flex-1 space-y-3 overflow-auto px-3 py-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
         {turns.length === 0 && !live && (
-          <p className="text-muted-foreground">{DEV_MODES[mode].hint}</p>
+          <p className="og-hairline rounded-xl bg-card/45 p-3 text-sm leading-relaxed text-muted-foreground">{DEV_MODES[mode].hint}</p>
         )}
         {[...turns, ...(live ? [{ role: "assistant" as const, text: live, model }] : [])].map(
           (t, i) => {
             if (t.role === "user")
               return (
-                <div key={i} className="ml-6 whitespace-pre-wrap rounded-lg bg-secondary/15 p-2">
+                <div key={i} className="ml-4 whitespace-pre-wrap rounded-xl bg-secondary/15 p-3 sm:ml-6">
                   {t.text}
                 </div>
               );
@@ -332,10 +338,10 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
         )}
         <div ref={end} />
       </div>
-      <div className="flex gap-2 border-t border-border p-2">
+      <div className="flex shrink-0 gap-2 border-t border-border/60 bg-card/40 p-3">
         <textarea
           aria-label="Prompt"
-          className={cn(inputCls, "min-h-[60px] flex-1 resize-none")}
+          className={cn(inputCls, "min-h-[72px] min-w-0 flex-1 resize-none leading-relaxed")}
           placeholder={DEV_MODES[mode].hint}
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -345,20 +351,21 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
         />
         <div className="flex flex-col gap-1">
           {busy ? (
-            <Btn variant="danger" onClick={() => abort.current?.abort()}>
-              <Square className="h-3 w-3" />
+            <Btn variant="danger" title="Stop generating" className="flex min-h-11 min-w-11 items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-primary" onClick={() => abort.current?.abort()}>
+              <Square className="h-4 w-4" aria-hidden /><span className="sr-only">Stop generating</span>
             </Btn>
           ) : (
             <Btn
               onClick={() => void send()}
               disabled={!q.trim()}
-              className="flex items-center gap-1"
+              title="Send prompt"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 focus-visible:ring-2 focus-visible:ring-primary"
             >
-              <Send className="h-3 w-3" />
+              <Send className="h-4 w-4" aria-hidden /><span className="sr-only">Send prompt</span>
             </Btn>
           )}
-          <Btn variant="ghost" onClick={() => setTurns([])} disabled={busy} className="px-2">
-            <Trash2 className="h-3 w-3" />
+          <Btn variant="ghost" title="Clear turns" onClick={() => setTurns([])} disabled={busy} className="flex min-h-11 min-w-11 items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-primary">
+            <Trash2 className="h-4 w-4" aria-hidden /><span className="sr-only">Clear turns</span>
           </Btn>
         </div>
       </div>
@@ -366,73 +373,98 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
   );
 
   const workspacePane = (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-border px-1 py-1 [scrollbar-width:thin]">
-        {files.map((f) => (
+    <div className="flex h-full min-w-0 flex-col overflow-y-auto">
+      <div className="shrink-0 border-b border-border/60 bg-card/40">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2">
+          <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+            <FileCode className="h-4 w-4 shrink-0 text-primary" aria-hidden /> Files
+            <span className="rounded-full border border-border bg-background/60 px-2 py-0.5 tabular-nums">{files.length}</span>
+          </div>
+          <div role="group" aria-label="Editor view" className="flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-background/40 p-1">
+            <button
+              type="button"
+              aria-pressed={view === "code"}
+              onClick={() => setView("code")}
+              className={cn(
+                "flex min-h-11 min-w-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset",
+                view === "code" ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Code2 className="h-4 w-4 shrink-0" aria-hidden /> Code
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === "preview"}
+              onClick={() => setView("preview")}
+              className={cn(
+                "flex min-h-11 min-w-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset",
+                view === "preview" ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Eye className="h-4 w-4 shrink-0" aria-hidden /> Preview
+            </button>
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 px-3 py-2">
+          <div role="group" aria-label="Open files" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:thin]">
+            {files.length === 0 && <span className="text-xs text-muted-foreground">No files open</span>}
+            {files.map((f, i) => (
+              <div
+                key={f.name}
+                role="group"
+                aria-label={`File ${f.name}`}
+                className={cn(
+                  "flex max-w-full shrink-0 items-stretch rounded-xl border",
+                  current?.name === f.name
+                    ? "border-primary/70 bg-primary/15 text-primary"
+                    : "border-border bg-background/50 text-muted-foreground",
+                )}
+              >
+                <button
+                  type="button"
+                  aria-pressed={current?.name === f.name}
+                  title={f.name}
+                  onClick={() => {
+                    setActive(f.name);
+                    setView("code");
+                  }}
+                  className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-l-xl px-3 font-mono text-xs hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                >
+                  <FileCode className="h-4 w-4 shrink-0" aria-hidden />
+                  <span id={`${fileLabelId}-${i}`} className="min-w-0 truncate">{f.name}</span>
+                  {!f.complete && busy && <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close file"
+                  aria-describedby={`${fileLabelId}-${i}`}
+                  title={`Close ${f.name}`}
+                  onClick={() => setFiles(files.filter((x) => x.name !== f.name))}
+                  className="flex min-h-11 w-11 shrink-0 items-center justify-center rounded-r-xl border-l border-border/60 hover:bg-primary/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
+            ))}
+          </div>
           <button
-            key={f.name}
+            type="button"
+            title="New file"
+            aria-label="New file"
             onClick={() => {
-              setActive(f.name);
-              setView("code");
+              const n = prompt("File name", "notes.md");
+              if (n) {
+                setFiles([...files, { name: n, lang: langFor(n), content: "", complete: true }]);
+                setActive(n);
+              }
             }}
-            className={cn(
-              "group flex shrink-0 items-center gap-1 rounded px-2 py-1 font-mono text-[11px]",
-              current?.name === f.name
-                ? "bg-primary text-primary-foreground"
-                : "bg-muted text-muted-foreground hover:text-foreground",
-            )}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-background/50 text-primary hover:border-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <FileCode className="h-3 w-3" />
-            {f.name}
-            {!f.complete && busy && <Loader2 className="h-3 w-3 animate-spin" />}
-            <X
-              className="h-3 w-3 opacity-50 hover:opacity-100"
-              aria-label={`Close ${f.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setFiles(files.filter((x) => x.name !== f.name));
-              }}
-            />
-          </button>
-        ))}
-        <button
-          title="New file"
-          aria-label="New file"
-          onClick={() => {
-            const n = prompt("File name", "notes.md");
-            if (n) {
-              setFiles([...files, { name: n, lang: langFor(n), content: "", complete: true }]);
-              setActive(n);
-            }
-          }}
-          className="shrink-0 rounded p-1 text-muted-foreground hover:text-primary"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        <div className="ml-auto flex shrink-0 rounded-full border border-border text-[11px]">
-          <button
-            onClick={() => setView("code")}
-            className={cn(
-              "flex items-center gap-1 rounded-full px-2 py-0.5",
-              view === "code" ? "bg-primary/15 text-primary" : "text-muted-foreground",
-            )}
-          >
-            <Code2 className="h-3 w-3" />
-            Code
-          </button>
-          <button
-            onClick={() => setView("preview")}
-            className={cn(
-              "flex items-center gap-1 rounded-full px-2 py-0.5",
-              view === "preview" ? "bg-primary/15 text-primary" : "text-muted-foreground",
-            )}
-          >
-            <Eye className="h-3 w-3" />
-            Preview
+            <Plus className="h-5 w-5" aria-hidden />
           </button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="min-h-[120px] min-w-0 flex-1 overflow-auto">
         {view === "preview" ? (
           canPreview ? (
             <iframe
@@ -442,7 +474,8 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
               className="h-full w-full bg-white"
             />
           ) : (
-            <div className="p-4 text-xs text-muted-foreground">
+            <div className="m-3 rounded-xl border border-border bg-card/50 p-4 text-sm leading-relaxed text-muted-foreground">
+              <Eye className="mb-3 h-6 w-6 text-primary" aria-hidden />
               No web page to preview yet. Ask for an <code>index.html</code> (with CSS/JS) and it
               renders here live while it streams.
             </div>
@@ -459,12 +492,16 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
             }
           />
         ) : (
-          <div className="space-y-3 p-4 text-xs text-muted-foreground">
-            <p>
+          <div className="space-y-4 p-4 text-sm text-muted-foreground">
+            <div className="og-hairline rounded-2xl bg-card/50 p-4">
+              <Code2 className="mb-3 h-7 w-7 text-primary" aria-hidden />
+              <h3 className="mb-2 font-display text-base uppercase tracking-wide text-foreground">Start building</h3>
+              <p className="leading-relaxed">
               Generated files open here as tabs. Paste your own code with + to refactor it, or start
               from one of these:
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
+              </p>
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">
               {DEV_SAMPLES.map((ex) => (
                 <button
                   key={ex}
@@ -474,7 +511,7 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
                     else if (/PowerShell|script/i.test(ex)) pickMode("automation");
                     else pickMode("fullstack");
                   }}
-                  className="og-hairline rounded-xl bg-card/50 p-3 text-left text-foreground/90 transition hover:bg-primary/10"
+                  className="og-hairline min-h-11 rounded-xl bg-card/50 p-3 text-left leading-relaxed text-foreground/90 transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [overflow-wrap:anywhere]"
                 >
                   {ex}
                 </button>
@@ -483,7 +520,7 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
           </div>
         )}
       </div>
-      <div className="flex flex-wrap gap-1 border-t border-border p-2">
+      <div className="flex shrink-0 flex-wrap gap-2 border-t border-border/60 bg-card/40 p-3 [&_button]:min-h-11 [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-primary">
         <Btn
           variant="ghost"
           disabled={!current}
@@ -501,12 +538,12 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
           Download file
         </Btn>
         {driveBase ? (
-          <span className="flex items-center gap-1">
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
             <input
               aria-label="Project folder name"
               value={projectName}
               onChange={(e) => setProjectName(e.target.value.replace(/[^\w.-]/g, "-"))}
-              className="w-32 rounded-lg border border-border bg-background px-2 py-1 text-[11px]"
+              className="min-h-11 w-32 max-w-full rounded-lg border border-border bg-background px-2 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             />
             <Btn
               variant="ghost"
@@ -529,7 +566,7 @@ function DevDesk({ chat: session }: { chat: LiveChat }) {
           </Btn>
         )}
         {saveMsg && (
-          <span className="self-center text-[11px] text-muted-foreground" role="status">
+          <span className="max-w-full self-center text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]" role="status">
             {saveMsg}
           </span>
         )}
