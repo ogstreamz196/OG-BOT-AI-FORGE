@@ -10,7 +10,6 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-- **Dot #34** — Machines forge-state presentation only (`src/components/studio/Machines.tsx`, additive `tests/browser/verify-appearance.mjs`, TODO); 2026-12-24 12:55 UTC. Preserve existing lifecycle controls.
 
 
 
@@ -18,6 +17,8 @@ P1 = next, P2 = soon, P3 = polish.
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
 ## Recent visual handover (2026-12-24)
+
+- **PR #38 (claim #34)**: Settings → Machines per-device lifecycle cards, seven plain-language states and older/unknown kit fallback. Hardware overview no longer infers memory release from the off flag; `forgeReplyText`, existing ON/OFF callbacks, discovery, API and backend unchanged. Synthetic two-machine fixtures cover every state, button visibility/keyboard focus, no horizontal clipping, no real switch requests. Initial [51590945791](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51590945791) 399 Vitest, TypeScript, build, all 3 sizes, new lifecycle screenshot artifact `17770064409` reviewed (15 new screenshots). Final exact verification and live release evidence in PR #38; actual hardware release not tested.
 
 - **PR #33 (claim #32)**: original-palette Settings AI model catalogue, Account & device, Workspace & data presentation. Responsive model card groups, readable long names/specs, labelled 44px controls, visible keyboard focus and device facts. Machines and Print3D untouched; model/engine/drive/account/workspace action behavior unchanged. Exact integrated `e78bb002` (preserving latest queue/kit/Print 3D changes) passed [51586204690](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51586204690): 396 Vitest tests, TypeScript, build, 390×844/844×390/1440×900 Chromium with synthetic local model marks, all model groups/representative controls reachable, no card clipping/overlap, keyboard focus and prior workbench/Create/Machines preserved. Artifact `17767673357`: 58 screenshots, 12 new Settings screenshots reviewed. Final overview screenshots and handover rerun exact CI; release coordination in issue #32. No live model install/remove/default/reset, sign-in or hardware operation. Final integrated `8bc9b3f5` passed [51588270900](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51588270900) (399 tests, three viewports; artifact `17769341410`); merged `01882fff` and Cloudflare deployment [51588704670](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51588704670) passed. Successor release `44a4c372` independently verified at the live custom domain with `Settings-pLUlr4q-.js` and all new UI markers; [deploy 51588998213](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51588998213). Issue #32 closed.
 
@@ -39,7 +40,7 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
   it shares the Forge's Ollama, and the desktop switch and website say what really happened (no more "memory freed" when it
   wasn't, no second OFF when the server is slow). Left: restore the power-mode slider, cancel a running Print 3D download.
 - [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
-- [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
+- [x] **[ChatGPT/UI] Show `forge_state`** in Settings → Machines (PR #38): all seven lifecycle states with plain-language descriptions; older/unknown kits report that details are unavailable. No inferred memory release or control changes.
 - [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).
 - [x] **Moved off Lovable (2026-12-24)**: offline.ogbot.co.uk is served by Cloudflare (Worker custom domain), deployed by
   GitHub Actions on every merge into `main` after the checks. Old Lovable A record removed (backup in
