@@ -820,6 +820,10 @@ try {
           assert.ok((await planCard.innerText()).includes("fixture-long-segment-"));
           assert.equal(await planCard.locator("ol li").count(), 3);
           assert.equal(await planCard.evaluate(el => el.scrollWidth > el.clientWidth + 1), false, "long plan must wrap");
+          const planHead = planCard.getByRole("status");
+          await planHead.scrollIntoViewIfNeeded();
+          await checkLayout(p, name + " Create plan heading");
+          await p.screenshot({ path: file("create-plan-heading"), animations: "disabled" });
           await planCard.scrollIntoViewIfNeeded();
           await checkLayout(p, name + " Create plan");
           await p.screenshot({ path: file("create-plan-card"), animations: "disabled" });
