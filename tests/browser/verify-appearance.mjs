@@ -107,6 +107,16 @@ try {
       }
       assert.equal(await page.getByRole("heading", { name: "What will you create?" }).count(), 1);
       assert.equal(await page.getByRole("region", { name: "Ideas to try" }).count(), 1);
+      // Reach content below the fold in both phone orientations without opening a studio.
+      const idea = page.getByRole("region", { name: "Ideas to try" }).getByRole("button").last();
+      await idea.scrollIntoViewIfNeeded();
+      const visibleIdea = await idea.boundingBox();
+      assert.ok(visibleIdea && visibleIdea.x >= 0 && visibleIdea.y >= 0 &&
+        visibleIdea.x + visibleIdea.width <= width + 1 && visibleIdea.y + visibleIdea.height <= height + 1,
+        "the last sample card must be reachable by scrolling");
+      await shot("original-home-ideas");
+      const heading = page.getByRole("heading", { name: "What will you create?" });
+      await heading.scrollIntoViewIfNeeded();
       await shot("original-home");
       await checkLayout(page, name + " original");
 
