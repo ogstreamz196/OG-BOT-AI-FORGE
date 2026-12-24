@@ -273,7 +273,7 @@ export function Create() {
             the Intel PC, the Pocket 4 or the RTX 5080 dock. New computer or old kit? Run the
             1-click setup.
           </span>
-          <DriveSetupButton />
+          <DriveSetupButton className="min-h-11 max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" />
           <Btn variant="ghost" className="min-h-11" onClick={() => openTool("setup")}>
             Setup Guide
           </Btn>
