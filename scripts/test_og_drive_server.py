@@ -39,6 +39,7 @@ class T(unittest.TestCase):
         self.assertIsNone(rc(io.BytesIO(b"5\r\nhel"), 100))
         src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
         self.assertIn('json.dumps({"make": job["make"]', src)  # the inbox sends the plan the way /og/print reads it
+        self.assertIn("q.add(self.body_json(BODY_MAX))", src)  # a queued job carries its photos: more than 2 MB
 
     def test_job_inbox_picks_a_docked_machine(self):
         """Kit 1.9.31: the Intel hands queued GPU jobs only to a docked machine with the Forge on."""

@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.37"
+VERSION = "1.9.38"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1594,8 +1594,10 @@ def make_handler(cfg: dict, lan: bool = False):
                     self.close_connection = True
             return self._body
 
-        def body_json(self) -> dict:
-            if int(self.headers.get("Content-Length") or 0) > 2_000_000 or len(self.body_bytes()) > 2_000_000:
+        def body_json(self, limit: int = 2_000_000) -> dict:
+            # Kit 1.9.38: the job inbox takes photos in the body (several MB), so it passes a bigger limit; before,
+            # a queued Print 3D job was read as empty ("kind must be print", owner's phone, 24 Dec).
+            if int(self.headers.get("Content-Length") or 0) > limit or len(self.body_bytes()) > limit:
                 return {}  # the biggest honest one is a painted 3D model (Print 3D), well under half of this
             try:
                 return json.loads(self.body_bytes() or b"{}")
@@ -1803,7 +1805,7 @@ def make_handler(cfg: dict, lan: bool = False):
             elif path == "/og/queue" and self.command == "GET":
                 self.reply(200, {"jobs": q.list()})
             elif path == "/og/queue" and self.command == "POST":
-                self.reply(*q.add(self.body_json()))
+                self.reply(*q.add(self.body_json(BODY_MAX)))
             elif self.command == "DELETE" and path.count("/") == 3:
                 self.reply(*q.cancel(path.rsplit("/", 1)[1]))
             else:

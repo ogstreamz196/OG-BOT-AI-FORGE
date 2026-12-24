@@ -350,6 +350,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   criteria by default so it never fails"): the printer setting only says which printer the file is made for. `print_settings`
   never refuses: an unknown or missing printer means the H3C (0.4 mm), a missing height 100 mm, and a height outside 5-1000 mm
   is brought inside. Only a request with nothing to make is refused.
+  Kit 1.9.37: a refused `/og/print` shows what arrived (bytes, encoding, type, keys) in the error itself. Kit 1.9.38: `body_json(limit)`;
+  the job inbox reads up to `BODY_MAX` because a queued job carries its photos (a 2 MB cap read it as empty: "kind must be print").
 - **OG BOT does tasks from GitHub (kit 1.9.34; the owner, 2026-12-24: "Only give it task u know it can handle and also
   verify the outcome so we know the reliability for next time").** Owner-opened issues labelled `ogbot-task` (`File: src/...`
   lines name the files) become self-repair ideas (`pull_tasks`, `task_from_issue`); the result goes to branch
