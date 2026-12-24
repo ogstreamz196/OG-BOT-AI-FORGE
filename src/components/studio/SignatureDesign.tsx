@@ -14,9 +14,9 @@ export function useSignatureDesign() {
   }, []);
   useEffect(() => {
     const root = document.documentElement;
-    if (signature) root.dataset.forgeDesign = "signature";
-    else delete root.dataset.forgeDesign;
-    return () => { delete root.dataset.forgeDesign; };
+    if (signature) root.dataset["forgeDesign"] = "signature";
+    else delete root.dataset["forgeDesign"];
+    return () => { delete root.dataset["forgeDesign"]; };
   }, [signature]);
   function change(next: boolean) {
     setSignature(next);
