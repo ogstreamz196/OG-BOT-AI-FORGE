@@ -353,6 +353,9 @@ export function txt2imgWorkflow(opts: GenOpts): Record<string, unknown> {
 /** What a node is doing, in plain words (for the live status). */
 export function nodeActivity(classType: string | undefined): string {
   const c = classType ?? "";
+  if (/GenerateABC/.test(c)) return "Writing the tune and the chords";
+  if (/AceMusic/.test(c)) return "Working out the performance";
+  if (/DecodeAudio|SaveAudio/.test(c)) return "Finishing the song";
   if (/Loader/.test(c)) return "Loading models into the GPU";
   if (/CLIPTextEncode|Conditioning|FluxGuidance/.test(c)) return "Reading your prompt";
   if (/KSampler|Sampler/.test(c)) return "Rendering";
@@ -367,12 +370,12 @@ export type ComfyImage = { filename: string; subfolder: string; type: string };
 export function parseHistoryImages(history: unknown, promptId: string): ComfyImage[] {
   if (!history || typeof history !== "object") return [];
   const entry = (history as Record<string, unknown>)[promptId] as
-    | { outputs?: Record<string, { images?: ComfyImage[] }> }
+    | { outputs?: Record<string, Partial<Record<"images" | "audio" | "video" | "gifs", ComfyImage[]>>> }
     | undefined;
   if (!entry?.outputs) return [];
   const out: ComfyImage[] = [];
   for (const node of Object.values(entry.outputs)) {
-    for (const img of node.images ?? []) {
+    for (const img of [node.images, node.audio, node.video, node.gifs].flatMap((l) => (Array.isArray(l) ? l : []))) {
       if (img && typeof img.filename === "string") {
         out.push({
           filename: img.filename,

@@ -72,13 +72,13 @@ describe("chat on the Create page", () => {
     await send("I want a trailer with music");
     const card = await screen.findByRole("region", { name: "Tool plan" });
     expect(within(card).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(card).getByText(/image and video engine is off/)).toBeInTheDocument();
+    expect(within(card).getAllByText(/beast mode is off/)).toHaveLength(2);
     expect(within(card).queryByText(/blender/i)).not.toBeInTheDocument();
     expect(currentChat("musicvideo").state["themes"]).toBeUndefined();
     await act(async () => void fireEvent.click(within(card).getByRole("button", { name: "Start" })));
     expect(currentChat("musicvideo").state["themes"]).toBe("I want a trailer with music");
     fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
-    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Next: Beat Sketchpad" })));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Next: Song Studio" })));
     expect(currentChat("music").state["prompt"]).toBe("I want a trailer with music");
   });
 

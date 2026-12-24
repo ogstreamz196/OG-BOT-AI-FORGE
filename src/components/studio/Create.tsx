@@ -34,14 +34,15 @@ import { DriveSetupButton } from "./DriveSetupButton";
 import { openTool } from "@/lib/open-tool";
 import { chatRef, currentChat, newChat, useCurrentChat, useIsOpening } from "@/lib/chats";
 import { addMessages, Conversation, editMessage, useConversation } from "./CreateChat";
-import { askChat, ideaFrom, isQuestion, isYes, MAKE_TOOLS, newMsg, settle, sortMessage, TOOL_KIND, toolsForIdea, toolStates, type MakeTool, type Msg } from "@/lib/create-chat";
+import { askChat, ideaFrom, isQuestion, isYes, MAKE_TOOLS, newMsg, settle, sortMessage, TOOL_KIND, toolsForIdea, toolStates, videoTool, type MakeTool, type Msg } from "@/lib/create-chat";
 import { pickRouter } from "@/lib/orchestrator";
+import { secondsIn } from "@/lib/media-gen";
 import { useJobs } from "@/lib/jobs";
 import { beastVerified } from "./BeastMode";
 import { isGpuBusy, MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
 import { askPlan, plannerPeer, plansOn, setPlansOn, STUDIO_LABEL, type Plan } from "@/lib/planner";
 
-const { ImageGen, Music, MusicVideo } = screens;
+const { ImageGen, Music, MusicVideo, VideoGen } = screens;
 
 type Mode = "auto" | "chat" | CreationKind;
 
@@ -78,7 +79,7 @@ const MODE_HINT: Record<Mode, string> = {
   auto: "Auto: OG BOT chats back, or opens the right studio when you ask for one clear thing. Bigger ideas get a plan first.",
   chat: "Chat: ask anything or talk an idea through. OG BOT says which tools it needs.",
   image: "Image: a picture made with ComfyUI on your RTX 5080 (a few seconds each).",
-  song: "Song: lyrics and a track sketch; finish it in Music Video Studio with Suno.",
+  song: "Song: a full song with singing, or an instrumental, made on your RTX 5080.",
   video: "Video: lyrics, a scene-by-scene storyboard, then renders and a stitch script.",
   build: "Website / app: OG BOT builds it in Build with a live preview.",
 };
@@ -95,6 +96,8 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
     kind: CreationKind;
     prompt: string;
     byAi: boolean;
+    /** A video with a song: Music Video Studio. */
+    sung?: boolean;
   } | null>(null);
   const [routing, setRouting] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
@@ -114,7 +117,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
   const talk = useCurrentChat("chat");
   const opening = useIsOpening(talk);
   const { messages, thinking, opens } = useConversation(talk);
-  const rendering = useJobs().find((j) => j.state === "running" && ["image", "video", "print"].includes(j.kind));
+  const rendering = useJobs().find((j) => j.state === "running" && ["image", "song", "video", "print"].includes(j.kind));
   const input = useRef<HTMLTextAreaElement>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -207,10 +210,11 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
   };
 
   /** Each idea starts its own chat in the right studio. */
-  const start = (kind: Exclude<CreationKind, "build">, text: string, byAi: boolean, go = false) => {
-    if (kind === "video") newChat("musicvideo", { themes: text });
-    else newChat(kind === "song" ? "music" : "image", { prompt: text, ...(go && kind === "image" ? { go } : {}) });
-    setRouted({ kind, prompt: text, byAi });
+  const start = (kind: Exclude<CreationKind, "build">, text: string, byAi: boolean, go = false, film?: "video" | "musicvideo") => {
+    const tool = kind === "video" ? (film ?? videoTool(text)) : kind === "song" ? "music" : "image";
+    const long = tool === "musicvideo" ? secondsIn(text) : null;
+    newChat(tool, { ...(tool === "musicvideo" ? { themes: text, ...(long ? { duration: long } : {}) } : { prompt: text }), ...(go ? { go } : {}) });
+    setRouted({ kind, prompt: text, byAi, ...(tool === "musicvideo" ? { sung: true } : {}) });
   };
 
   /** Do what Claude planned: open the studio it chose, with its prompt and model. */
@@ -239,7 +243,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
       newChat("print3d", { ask: text });
       openTool("print3d");
     } else if (kind === "build") buildHandoff.send(text);
-    else start(kind, text, true, go);
+    else start(kind, text, true, go, tool === "video" || tool === "musicvideo" ? tool : undefined);
   };
 
   /** Talk with OG BOT. It may only open something for one clear request, and only while this page is still showing. */
@@ -583,7 +587,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
             )}
             {routed.kind === "song" && <Music />}
             {routed.kind === "video" && (
-              <MusicVideo />
+              routed.sung ? <MusicVideo /> : <VideoGen />
             )}
           </Suspense>
         </div>
@@ -718,7 +722,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
                 <button
                   key={c.id}
                   onClick={() =>
-                    start(c.kind === "video" ? "video" : "image", c.prompt, false)
+                    start(c.kind, c.prompt, false)
                   }
                   className="og-hairline group overflow-hidden rounded-xl bg-card text-left"
                   title={c.prompt}

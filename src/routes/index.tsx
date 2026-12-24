@@ -10,6 +10,7 @@ import {
   Package,
   Music2,
   Clapperboard,
+  Film,
   Image as ImageIcon,
   ShieldCheck,
   Cpu,
@@ -61,6 +62,7 @@ const {
   Brand,
   OllamaTester,
   MusicVideo,
+  VideoGen,
   SetupGuide,
 } = screens;
 import { ChatSidebar } from "@/components/studio/ChatSidebar";
@@ -103,6 +105,7 @@ type ToolId =
   | "brand"
   | "ollama"
   | "musicvideo"
+  | "video"
   | "setup"
   | "forge"
   | "image"
@@ -156,11 +159,20 @@ const TOOLS: {
   },
   {
     id: "music",
-    label: "Beat Sketchpad",
-    hint: "Quick melody ideas",
+    label: "Song Studio",
+    hint: "Full songs with singing",
     group: "Make",
     icon: Music2,
     C: Music,
+    dev: true,
+  },
+  {
+    id: "video",
+    label: "Video Studio",
+    hint: "Words or a photo into a video",
+    group: "Make",
+    icon: Film,
+    C: VideoGen,
     dev: true,
   },
   {

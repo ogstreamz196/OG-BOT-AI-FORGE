@@ -41,7 +41,7 @@ export const FEATURES: Feature[] = [
   { id: "sentinel", label: "USB Sentinel", minTier: "starter" },
   { id: "git", label: "Change history", minTier: "starter" },
   { id: "image", label: "Image Studio", minTier: "pro" },
-  { id: "music", label: "Beat Sketchpad", minTier: "pro" },
+  { id: "music", label: "Song Studio", minTier: "pro" },
   { id: "forge", label: "Build & Publish", minTier: "pro" },
   { id: "db", label: "Database", minTier: "pro" },
 ];

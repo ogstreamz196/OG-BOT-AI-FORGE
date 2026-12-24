@@ -7,7 +7,7 @@
 import type { CreationKind } from "./creation";
 import { thinkingFor } from "./local-ai";
 
-export type MakeTool = "image" | "music" | "musicvideo" | "build" | "print3d";
+export type MakeTool = "image" | "music" | "video" | "musicvideo" | "build" | "print3d";
 export type Intent = "chat" | "discuss" | "create";
 export type Studio = "image" | "song" | "video" | "website" | "print3d";
 export type PlanStep = { tool: MakeTool; why: string; opened?: boolean };
@@ -28,8 +28,9 @@ export type Msg = {
 /** The app's own making tools. `dev`: only in the D.EV view (the same flag as the tool in index.tsx). */
 export const MAKE_TOOLS: Record<MakeTool, { label: string; does: string; beast: "needs" | "faster" | "no"; dev?: boolean }> = {
   image: { label: "Image Studio", does: "Makes still pictures, posters, logos and artwork", beast: "faster" },
-  music: { label: "Beat Sketchpad", does: "Sketches short melodies and beats, no singing", beast: "no" },
-  musicvideo: { label: "Music Video Studio", does: "Writes lyrics and a storyboard, renders the scenes and joins them into a video", beast: "faster" },
+  music: { label: "Song Studio", does: "Makes full songs with singing and a band, or instrumentals, from an idea or your own lyrics", beast: "needs" },
+  video: { label: "Video Studio", does: "Makes videos from words or a photo, 5 seconds to 5 minutes, no song", beast: "needs" },
+  musicvideo: { label: "Music Video Studio", does: "Writes and sings a song, films it scene by scene and joins it into one video", beast: "needs" },
   build: { label: "Build", does: "Builds websites and web apps with a live preview", beast: "no" },
   print3d: { label: "Print 3D", does: "Turns a photo into a 3D printer file", beast: "needs", dev: true },
 };
@@ -37,7 +38,10 @@ export const BEAST_NOTE = { needs: "Needs beast mode", faster: "Faster in beast 
 const ORDER = Object.keys(MAKE_TOOLS) as MakeTool[];
 
 export const STUDIO_TOOL: Record<Studio, MakeTool> = { image: "image", song: "music", video: "musicvideo", website: "build", print3d: "print3d" };
-export const TOOL_KIND: Partial<Record<MakeTool, CreationKind>> = { image: "image", music: "song", musicvideo: "video", build: "build" };
+export const TOOL_KIND: Partial<Record<MakeTool, CreationKind>> = { image: "image", music: "song", video: "video", musicvideo: "video", build: "build" };
+
+/** "Video" on Create: the one with a song, or the plain one. Pure + tested. */
+export const videoTool = (text: string): "musicvideo" | "video" => (/\b(music videos?|lyric videos?|songs?|sing(?:s|ing|er)?|lyrics|rap)\b/i.test(text) ? "musicvideo" : "video");
 
 /** What's switched on right now. null = still checking. */
 export type Engines = { ai: boolean | null; comfy: boolean | null; beast: boolean };
@@ -48,7 +52,8 @@ export function toolStates(e: Engines, dev: boolean): ToolState[] {
   return ORDER.filter((id) => dev || !MAKE_TOOLS[id].dev).map((id) => {
     const needs: [boolean | null, string][] =
       id === "image" ? [[e.comfy, "the image engine is off"]]
-      : id === "musicvideo" ? [[e.ai, "the AI engine is off"], [e.comfy, "the image and video engine is off"]]
+      : id === "music" || id === "video" ? [[e.beast, "beast mode is off"], [e.comfy, "the image engine is off"]]
+      : id === "musicvideo" ? [[e.ai, "the AI engine is off"], [e.beast, "beast mode is off"], [e.comfy, "the image engine is off"]]
       : id === "build" ? [[e.ai, "the AI engine is off"]]
       : id === "print3d" ? [[e.beast, "beast mode is off"], [e.comfy, "the image engine is off"]]
       : [];
@@ -62,7 +67,8 @@ export function toolStates(e: Engines, dev: boolean): ToolState[] {
 // ── plain rules ─────────────────────────────────────────────────────────────────
 const KIND_WORDS: [MakeTool, RegExp][] = [
   ["print3d", /\b(3d[- ]?(?:print(?:able|ed|ing|s)?|models?)|stl|3mf|figurine)\b/gi],
-  ["musicvideo", /\b(music videos?|videos?|clips?|animations?|films?|movies?|reels?|footage|storyboards?|trailers?)\b/gi],
+  ["musicvideo", /\b(music videos?|lyric videos?|films?|movies?|storyboards?|trailers?)\b/gi],
+  ["video", /\b(videos?|clips?|animations?|reels?|footage|tiktoks?)\b/gi],
   ["build", /\b(web ?sites?|web ?pages?|landing pages?|home ?pages?|web ?apps?|apps?|online (?:store|shop)|dashboards?)\b/gi],
   ["music", /\b(songs?|music|tracks?|beats?|melod(?:y|ies)|tunes?|instrumentals?|jingles?|soundtracks?|lyrics)\b/gi],
   ["image", /\b(images?|pictures?|pics?|photos?|photographs?|illustrations?|drawings?|paintings?|artwork|art|logos?|posters?|wallpapers?|portraits?|icons?|thumbnails?|banners?|avatars?|album covers?|covers?)\b/gi],

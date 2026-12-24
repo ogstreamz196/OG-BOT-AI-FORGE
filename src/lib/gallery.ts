@@ -12,7 +12,7 @@ import { driveLink } from "./drive-link";
 
 export type Creation = {
   id: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "song";
   prompt: string;
   url: string;
   seed: number;

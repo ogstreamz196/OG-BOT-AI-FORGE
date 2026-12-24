@@ -1,4 +1,4 @@
-import { newJobId } from "@/lib/jobs";
+import { newJobId, useJobs } from "@/lib/jobs";
 import { chatRef, defineTool, plainTool, useChatState, type LiveChat } from "@/lib/chats";
 import { ChatFrame } from "./ChatFrame";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Send,
   Square,
-  Terminal,
+  Upload,
   Wand2,
   Check,
   ChevronRight,
@@ -23,7 +23,15 @@ import { Panel, Btn, inputCls } from "./ui";
 import { cn } from "@/lib/utils";
 import { connectors, useConnectors } from "@/lib/connectors";
 import { usePersistentState } from "@/hooks/use-persistent-state";
-import { useDriveLink } from "@/lib/drive-link";
+import { prepareEngine, useDriveLink } from "@/lib/drive-link";
+import { FilmPanel, MakerNote, MediaPlayer, newSong, Pick, renderSong, sendFile, SongCredit, useFilm, useMaker, whyNot, type SongJob } from "./MediaKit";
+import { RenderPanel } from "./ImageGen";
+import type { RenderStatus } from "@/lib/comfy-progress";
+import { randomSeed } from "@/lib/image-gen";
+import {
+  clipCount, clock, DEFAULT_SECONDS, filmBody, filmTime, isAudio, paceKey, SHAPES, shotsFrom, sizeFor, SONG_LENGTHS, songStyle, writeShots,
+  type ClipEngine, type OutFile, type ShapeId,
+} from "@/lib/media-gen";
 import { report } from "@/lib/error-log";
 import { pingComfy, queueComfy } from "@/lib/music-video";
 import {
@@ -31,7 +39,6 @@ import {
   DIRECTOR_ENGINES,
   LYRIC_ENGINES,
   OLLAMA_URL,
-  TIER_DEFAULTS,
   comfyFinished,
   sunoAudioUrls,
   sunoTaskId,
@@ -41,17 +48,12 @@ import {
   lyricsUserPrompt,
   listOllama,
   parseLyrics,
-  parseStoryboard,
   pickInstalled,
   sameTag,
-  sceneCount,
   stitchBatch,
-  storyboardPrompt,
   streamOllama,
   type LyricStyle,
-  type Tier,
   type StoryScene,
-  type VideoEngine,
 } from "@/lib/mv-pipeline";
 
 function download(name: string, content: string, type = "text/plain") {
@@ -124,7 +126,7 @@ const OLD: Record<string, string> = {
 defineTool(
   "musicvideo",
   plainTool(
-    [...Object.keys(OLD), "step", "queued", "promptIds", "sunoTask", "audioUrls"],
+    [...Object.keys(OLD), "step", "queued", "promptIds", "sunoTask", "audioUrls", "song", "songLength", "songJob", "shape", "sharp", "reuse", "perform", "filmId", "film", "made"],
     (s) => {
       const themes = String(s["themes"] ?? "").trim();
       const title = String(s["songTitle"] ?? "").trim();
@@ -141,6 +143,8 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
   useConnectors();
   const ollamaUrl = connectors.configOf("ollama")["baseUrl"]?.trim() || OLLAMA_URL;
   const comfyUrl = connectors.configOf("comfyui")["baseUrl"]?.trim() || "http://127.0.0.1:8188";
+
+  const drive = useDriveLink();
 
   // ── engine health (auto-reconnect) ──
   const [installed, setInstalled] = useState<string[]>([]);
@@ -169,7 +173,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
     setComfy(
       (await pingComfy(comfyUrl))
         ? { state: "online", detail: "ready" }
-        : { state: "offline", detail: "off · prompts only" },
+        : { state: "offline", detail: "off" },
     );
   }, [ollamaUrl, comfyUrl]);
   useEffect(() => {
@@ -186,7 +190,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
   // ── Stage A state ──
   const [genre, setGenre] = useChatState(chat, "genre", "synthwave");
   const [bpm, setBpm] = useChatState(chat, "bpm", 110);
-  const [duration, setDuration] = useChatState(chat, "duration", 90);
+  const [duration, setDuration] = useChatState(chat, "duration", DEFAULT_SECONDS);
   const [themes, setThemes] = useChatState(
     chat, "themes",
     THEMES,
@@ -196,7 +200,6 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
     LYRIC_ENGINES[0]!.tag,
   );
   const [songTitle, setSongTitle] = useChatState(chat, "songTitle", "");
-  const [tier, setTier] = usePersistentState<Tier>("og-mv-tier", "ultra");
   const [raw, setRaw] = useChatState(chat, "raw", "");
   const lyrics = parseLyrics(raw);
   const style: LyricStyle = LYRIC_ENGINES.find((e) => e.tag === lyricModel)?.style ?? "cinematic";
@@ -225,7 +228,29 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
   const [dirRaw, setDirRaw] = useChatState(chat, "dirRaw", "");
 
   // ── Stage C/D state ──
-  const [vEngine, setVEngine] = useChatState<VideoEngine>(chat, "vEngine", "ltxv");
+  const [saved, setVEngine] = useChatState<string>(chat, "vEngine", "wan22");
+  // Chats from before 24 Dec 2026 name the two older models.
+  const vEngine: ClipEngine | "custom" = saved === "custom" ? "custom" : saved === "ltx23" ? "ltx23" : "wan22";
+  const [shape, setShape] = useChatState<ShapeId>(chat, "shape", "wide");
+  const [sharp, setSharp] = useChatState(chat, "sharp", false);
+  const [reuse, setReuse] = useChatState(chat, "reuse", false);
+  const [perform, setPerform] = useChatState(chat, "perform", true);
+  const maker = useMaker();
+  const film = useFilm(chat, songTitle.trim() || themes);
+  const pack = vEngine === "ltx23" ? "sound" : "video";
+  const cantFilm = whyNot(maker, pack);
+  const cantSing = whyNot(maker, "song");
+  // The song: made here, or a file of your own.
+  const [song, setSong] = useChatState<OutFile | null>(chat, "song", null);
+  const [songLength, setSongLength] = useChatState<number | null>(chat, "songLength", null);
+  const [songJob, setSongJob] = useChatState<SongJob | null>(chat, "songJob", null);
+  const [render, setRender] = useChatState<RenderStatus | null>(chat, "render", null);
+  const [elapsed, setElapsed] = useState(0);
+  const songFile = useRef<HTMLInputElement>(null);
+  /** The film is as long as the song. */
+  const length = (song && songLength) || duration;
+  const n = clipCount(length, cut, reuse);
+  const [w, h] = sizeFor(shape, sharp, vEngine === "ltx23" ? "ltx23" : "wan22");
   const [template, setTemplate] = usePersistentState("og-mv-template", "");
   const [done, setDone] = useChatState<number[]>(chat, "done", []);
   const [queued, setQueued] = useChatState<Record<number, string>>(chat, "queued", {});
@@ -241,7 +266,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
   }, [ollama.state, installed.join("|")]);
 
   // ── running ──
-  const [busy, setBusy] = useChatState<null | "lyrics" | "story" | "suno" | "queue" | "all">(chat, "busy", null);
+  const [busy, setBusy] = useChatState<null | "lyrics" | "story" | "suno" | "queue" | "all" | "song" | "film">(chat, "busy", null);
   const [err, setErr] = useChatState<string | null>(chat, "err", null);
   const abort = chatRef<AbortController | null>(chat, "abort", null);
   const stop = () => abort.current?.abort();
@@ -283,37 +308,17 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
     }
   };
 
-  const genStory = async (lyricText: string): Promise<StoryScene[] | null> => {
+  const genStory = async (lyricText: string, seconds = length): Promise<StoryScene[] | null> => {
     const ctl = new AbortController();
     abort.current = ctl;
     setErr(null);
     setDirRaw("");
+    const count = clipCount(seconds, cut, reuse);
     try {
-      const out = await streamOllama({
-        baseUrl: ollamaUrl,
-        model: dirModel,
-        json: true,
-        temperature: 0.4,
-        signal: ctl.signal,
-        messages: [
-          {
-            role: "user",
-            content: storyboardPrompt({
-              lyrics: lyricText,
-              bpm,
-              durationSec: duration,
-              cutSec: cut,
-              look,
-            }),
-          },
-        ],
-        onToken: (t) => setDirRaw((r) => r + t),
+      const parsed = await writeShots({
+        baseUrl: ollamaUrl, model: dirModel, idea: themes, lyrics: lyricText, look, n: count, cut, bpm, signal: ctl.signal,
+        onProgress: (d) => setDirRaw(`${Math.min(d, count)} of ${count} scenes`),
       });
-      const parsed = parseStoryboard(out, cut);
-      if (!parsed.length)
-        throw new Error(
-          "The director's answer wasn't valid storyboard JSON. Try again or switch to mistral-nemo:12b.",
-        );
       setScenes(parsed);
       setDone([]);
       setQueued({});
@@ -324,12 +329,87 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
     }
   };
 
+  /** Sing it: the lyrics as they stand become a whole song on the Pocket 4. */
+  const genSong = async (text: string): Promise<{ file: OutFile } | null> => {
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setErr(null);
+    try {
+      if (cantSing || !maker.peer) throw new Error(cantSing ?? "The Pocket 4 isn't answering.");
+      const now = parseLyrics(text);
+      const j = newSong({
+        title: songTitle.trim() || now.title || themes.slice(0, 60),
+        words: now.lyrics || text,
+        sound: songStyle({ style: `${genre}, ${bpm} BPM`, written: now.styleTags, language: "English", instrumental: false }),
+        seconds: duration,
+      });
+      const [file] = await renderSong(j, {
+        peer: maker.peer, comfyUrl, chat: chat.id, signal: ctl.signal, onStatus: setRender, onStart: () => setSongJob(j),
+        driveBase: drive.mode === "local" || drive.mode === "remote" ? drive.base : null,
+      }).finally(() => (setSongJob(null), setRender(null)));
+      if (!file) return null;
+      setSongLength(null);
+      setSong(file);
+      return { file };
+    } catch (e) {
+      fail(e, ctl);
+      return null;
+    }
+  };
+  // A song that finished after this page was closed.
+  const ended = useJobs().find((j) => j.id === songJob?.id && j.state !== "running");
+  useEffect(() => {
+    if (!ended || !songJob || abort.current) return;
+    setSongJob(null);
+    const file = ended.files.find((f) => isAudio(f.filename));
+    if (file) (setSongLength(null), setSong(file));
+    else if (ended.error) setErr(ended.error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ended?.id]);
+  const singing = busy !== null && render !== null;
+  useEffect(() => {
+    if (!singing) return;
+    const t0 = Date.now();
+    setElapsed(0);
+    const t = setInterval(() => setElapsed((Date.now() - t0) / 1000), 500);
+    return () => clearInterval(t);
+  }, [singing]);
+
+  const useOwnSong = (f: File) =>
+    run("song", async () => {
+      const ctl = new AbortController();
+      setErr(null);
+      try {
+        if (!maker.peer) throw new Error("Your own song needs the Pocket 4 on and docked, so it can go in the video.");
+        const sent = await sendFile(maker.peer, f, `og-song-${newJobId().slice(0, 8)}.${f.name.split(".").pop()?.toLowerCase() || "mp3"}`);
+        setSongLength(null);
+        setSong(sent);
+      } catch (e) {
+        fail(e, ctl);
+      }
+    });
+
+  /** The whole video on the Pocket 4: pictures, clips, then one film with the song on it. */
+  const makeFilm = async (list: StoryScene[], track: OutFile | null = song) => {
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setErr(null);
+    try {
+      if (vEngine === "custom") return await queueAll(list);
+      if (cantFilm || !maker.peer) throw new Error(cantFilm ?? "The Pocket 4 isn't answering.");
+      prepareEngine("image");
+      await film.start(maker.peer, filmBody({
+        id: newJobId(), title: songTitle.trim() || lyrics.title || themes.slice(0, 80) || "Music video", chat: chat.id, engine: vEngine, shape, sharp, cut,
+        shots: shotsFrom(list), seed: randomSeed() % 2 ** 32, song: track, perform,
+      }));
+    } catch (e) {
+      fail(e, ctl);
+    }
+  };
+
   const batch = () => {
     try {
-      return comfyBatch(vEngine, scenes, {
-        cutSec: cut,
-        ...(vEngine === "custom" ? { template } : {}),
-      });
+      return comfyBatch(scenes, { cutSec: cut, template });
     } catch {
       setErr("Your custom workflow isn't valid JSON after filling the placeholders.");
       return null;
@@ -337,10 +417,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
   };
 
   const queueAll = async (list: StoryScene[] = scenes) => {
-    const items =
-      list === scenes
-        ? batch()
-        : comfyBatch(vEngine, list, { cutSec: cut, ...(vEngine === "custom" ? { template } : {}) });
+    const items = list === scenes ? batch() : comfyBatch(list, { cutSec: cut, template });
     if (!items) return;
     const og = { id: newJobId(), kind: "video", title: songTitle.trim() || themes.slice(0, 60) || "Music video", total: items.length, chat: chat.id };
     for (const it of items) {
@@ -382,13 +459,37 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
     }
   };
 
+  /** Idea to finished video: lyrics, song, scenes, film. What's already there is kept. */
   const runAll = () =>
     run("all", async () => {
-      const text = await genLyrics();
+      const text = raw.trim() ? raw : await genLyrics();
       if (!text) return;
-      const list = await genStory(parseLyrics(text).lyrics || text);
-      if (list && comfy.state === "online" && TIER_DEFAULTS[tier].render) await queueAll(list);
+      let track = song;
+      let seconds = length;
+      if (!track) {
+        const made = await genSong(text);
+        if (!made) return;
+        track = made.file;
+        seconds = duration;
+      }
+      setStep("B");
+      const list = scenes.length === clipCount(seconds, cut, reuse) ? scenes : await genStory(parseLyrics(text).lyrics || text, seconds);
+      if (!list) return;
+      setStep("C");
+      await makeFilm(list, track);
     });
+  // A clear request from Create ("make a music video about…") starts by itself, once.
+  const [go, setGo] = useChatState(chat, "go", false);
+  const allRef = useRef(runAll);
+  allRef.current = runAll;
+  const ready = maker.checking || (maker.peer && !maker.media) || ollama.state === "checking" ? null : !cantSing && !cantFilm && ollama.state === "online";
+  useEffect(() => {
+    if (!go || ready === null || busy) return;
+    setGo(false);
+    if (ready) setTimeout(() => void allRef.current(), 0);
+    else setErr("Not started yet. Your idea is filled in, so press Make it all when everything is ready.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [go, ready, busy]);
 
   const sendSuno = () =>
     run("suno", async () => {
@@ -431,20 +532,18 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
   const script = stitchBatch(scenes, { ffmpeg, audio: audioFile, folder });
   const pct = scenes.length ? Math.round((done.length / scenes.length) * 100) : 0;
   // One stage at a time (or all four side by side on a big screen).
-  const [step, setStep] = useChatState<"A" | "B" | "C" | "D">(chat, "step", "A");
+  const [step, setStep] = useChatState<"A" | "B" | "C" | "D">(chat, "step", "A"); // D: chats from before the video was joined by itself
   const [showAll, setShowAll] = usePersistentState("og-mv-all", false);
   const STEPS = [
-    { id: "A", label: "Lyrics", done: !!raw.trim() },
+    { id: "A", label: "Song", done: Boolean(song) },
     { id: "B", label: "Scenes", done: scenes.length > 0 },
-    { id: "C", label: "Render", done: scenes.length > 0 && done.length >= scenes.length },
-    { id: "D", label: "Stitch", done: false },
+    { id: "C", label: "Video", done: film.made.length > 0 },
   ] as const;
-  const shown = (id: string) => (showAll || step === id ? "" : "hidden");
-  const nextStep = (id: "A" | "B" | "C") => (
+  const shown = (id: string) => (showAll || step === id || (id === "C" && step === "D") ? "" : "hidden");
+  const nextStep = (id: "A" | "B") => (
     <div className={cn("flex justify-end", showAll && "hidden")}>
-      <Btn variant="ghost" onClick={() => setStep(id === "A" ? "B" : id === "B" ? "C" : "D")}>
-        Next: {id === "A" ? "Scenes" : id === "B" ? "Render" : "Stitch"}{" "}
-        <ChevronRight className="ml-1 inline h-3 w-3" />
+      <Btn variant="ghost" onClick={() => setStep(id === "A" ? "B" : "C")}>
+        Next: {id === "A" ? "Scenes" : "Video"} <ChevronRight className="ml-1 inline h-3 w-3" />
       </Btn>
     </div>
   );
@@ -478,49 +577,11 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sunoTask, sunoStatusUrl, audioUrls.length]);
 
-  // Follow the drive's hardware scan (RTX 5080 → Ultra) unless you switch tier yourself.
-  const drive = useDriveLink();
-  const pickedTier = useRef(false);
-  const scanTier = drive.status?.tier;
-  useEffect(() => {
-    if (scanTier && !pickedTier.current && scanTier !== tier) chooseTier(scanTier);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scanTier]);
-
-  const chooseTier = (t: Tier) => {
-    setTier(t);
-    setLyricModel(TIER_DEFAULTS[t].lyric);
-    setDirModel(TIER_DEFAULTS[t].director);
-  };
-
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Dot label="AI engine" h={ollama} onRetry={() => void checkEngines()} />
         <Dot label="Video renderer" h={comfy} onRetry={() => void checkEngines()} />
-        <div
-          className="flex overflow-hidden rounded-full border border-border font-mono text-[11px]"
-          role="group"
-          aria-label="Hardware tier"
-        >
-          {(Object.keys(TIER_DEFAULTS) as Tier[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => {
-                pickedTier.current = true;
-                chooseTier(t);
-              }}
-              className={cn(
-                "px-2.5 py-1",
-                tier === t
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {TIER_DEFAULTS[t].label}
-            </button>
-          ))}
-        </div>
         <div className="ml-auto flex gap-2">
           {busy ? (
             <Btn variant="danger" onClick={stop}>
@@ -528,9 +589,9 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
               Stop
             </Btn>
           ) : (
-            <Btn onClick={runAll} disabled={offline} className="flex items-center gap-1">
+            <Btn onClick={runAll} disabled={offline || film.going || Boolean(cantSing && !song) || Boolean(vEngine !== "custom" && cantFilm)} className="flex items-center gap-1">
               <Play className="h-3 w-3" />
-              Run full pipeline
+              Make it all
             </Btn>
           )}
         </div>
@@ -538,8 +599,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
       {offline && ollama.state === "offline" && (
         <p className="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs">
           The AI engine on your drive isn't answering. Plug in the drive (or turn on the laptop with
-          it in); this page reconnects by itself. Render prompts (C) and the stitch script (D) still
-          work without it.
+          it in); this page reconnects by itself. Finished videos still play.
         </p>
       )}
       {err && (
@@ -577,7 +637,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                   {st.done ? <Check className="h-3 w-3" /> : st.id}
                 </span>
                 {st.label}
-                {st.id === "C" && scenes.length > 0 && (
+                {vEngine === "custom" && st.id === "C" && scenes.length > 0 && (
                   <span className="font-mono text-[10px] opacity-80">{pct}%</span>
                 )}
               </button>
@@ -601,7 +661,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
         <div className={cn("space-y-2", shown("A"))}>
           <Stage
             n="A"
-            title="Lyrics & Track Structure"
+            title="Lyrics and song"
             icon={<Music2 className="h-4 w-4 text-primary" />}
           >
             <label className={label}>
@@ -634,15 +694,17 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                 />
               </label>
               <label className={label}>
-                Length (s)
+                Length (seconds)
                 <input
                   type="number"
                   min={10}
                   max={600}
+                  list="og-mv-lengths"
                   className={inputCls}
                   value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value) || 90)}
+                  onChange={(e) => setDuration(Math.min(600, Number(e.target.value)) || DEFAULT_SECONDS)}
                 />
+                <datalist id="og-mv-lengths">{SONG_LENGTHS.map((x) => <option key={x} value={x} label={clock(x)} />)}</datalist>
               </label>
             </div>
             <label className={label}>
@@ -706,6 +768,27 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                 </div>
               </div>
             )}
+            <div className="space-y-2 rounded-lg border border-border p-3">
+              <p className="text-xs font-semibold text-foreground">The song</p>
+              {song && <MediaPlayer key={song.filename} file={song} title={songTitle.trim() || lyrics.title || "Your song"} auto onLength={(x) => setSongLength(x)} />}
+              {song && songLength ? <p className="text-xs text-muted-foreground">{clock(songLength)} long. The video will match it.</p> : null}
+              {!song && <MakerNote maker={maker} pack="song" />}
+              {singing ? (
+                <RenderPanel status={render} elapsed={elapsed} onStop={stop} />
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Btn disabled={!!busy || !!cantSing || !raw.trim()} onClick={() => void run("song", () => genSong(raw))}>
+                    <Music2 className="mr-1 inline h-3 w-3" aria-hidden /> {song ? "Make another" : "Make the song"}
+                  </Btn>
+                  <Btn variant="ghost" disabled={!!busy} onClick={() => songFile.current?.click()}>
+                    {busy === "song" ? <Loader2 className="mr-1 inline h-3 w-3 animate-spin" aria-hidden /> : <Upload className="mr-1 inline h-3 w-3" aria-hidden />} Use my own song
+                  </Btn>
+                  <input ref={songFile} type="file" accept="audio/*" className="sr-only" tabIndex={-1} aria-label="Use my own song" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void useOwnSong(f); }} />
+                </div>
+              )}
+              {songJob && !busy && <p role="status" className="text-xs text-muted-foreground">The song is still being made on the Pocket 4. It shows up here when it's done.</p>}
+              <SongCredit />
+            </div>
             <details className="rounded border border-border p-2 text-xs">
               <summary className="cursor-pointer text-muted-foreground">
                 Send to Suno (your API provider)
@@ -781,7 +864,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                   </pre>
                 )}
                 <label className={label}>
-                  Downloaded audio file name (used in Stage D)
+                  Downloaded audio file name (used by the join script)
                   <input
                     className={inputCls}
                     value={audioFile}
@@ -798,7 +881,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
         <div className={cn("space-y-2", shown("B"))}>
           <Stage
             n="B"
-            title="Scene Director · JSON Storyboard"
+            title="Scenes"
             icon={<Clapperboard className="h-4 w-4 text-primary" />}
             right={
               scenes.length > 0 && (
@@ -829,10 +912,10 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                 <input
                   type="number"
                   min={2}
-                  max={20}
+                  max={vEngine === "wan22" ? 5 : 10}
                   className={inputCls}
                   value={cut}
-                  onChange={(e) => setCut(Math.max(2, Number(e.target.value) || 5))}
+                  onChange={(e) => setCut(Math.min(vEngine === "wan22" ? 5 : 10, Math.max(2, Number(e.target.value) || 5)))}
                 />
               </label>
             </div>
@@ -840,6 +923,10 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
               Visual look (kept consistent across scenes)
               <input className={inputCls} value={look} onChange={(e) => setLook(e.target.value)} />
             </label>
+            <Pick
+              label="Scenes" value={reuse ? "twice" : "new"} onPick={(v) => setReuse(v === "twice")}
+              options={[{ id: "new", label: "Every scene new" }, { id: "twice", label: "Show each twice, half the time to make" }]}
+            />
             <Btn
               onClick={() => void run("story", () => genStory(lyrics.lyrics || raw))}
               disabled={!!busy || offline || !raw.trim()}
@@ -850,7 +937,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
               ) : (
                 <Clapperboard className="h-3 w-3" />
               )}
-              Direct {sceneCount(duration, cut)} scenes
+              Plan {n} scenes
             </Btn>
             {busy === "story" && (
               <pre className="max-h-28 overflow-auto rounded bg-background p-2 font-mono text-[10px] text-muted-foreground">
@@ -918,46 +1005,42 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
 
         {/* ── Stage C ── */}
         <div className={cn("space-y-2", shown("C"))}>
-          <Stage
-            n="C"
-            title="ComfyUI Batch Payload · Ready for RTX 5080 Docked Render"
-            icon={<Film className="h-4 w-4 text-primary" />}
-            right={
-              scenes.length > 0 && (
-                <span className="font-mono text-[10px] text-muted-foreground">
-                  {done.length}/{scenes.length} rendered
-                </span>
-              )
-            }
-          >
-            <label className={label}>
-              Video model
-              <select
-                className={inputCls}
-                value={vEngine}
-                onChange={(e) => setVEngine(e.target.value as VideoEngine)}
-              >
-                <option value="ltxv">LTX-Video (fast, 24 fps)</option>
-                <option value="wan21">Wan 2.1 T2V 14B fp8 (quality, 16 fps)</option>
-                <option value="custom">My own workflow (exported from ComfyUI)</option>
-              </select>
-            </label>
-            {!TIER_DEFAULTS[tier].render && (
-              <p className="rounded border border-warning/50 bg-warning/10 px-2 py-1.5 text-[11px]">
-                Portable mode: video rendering is a Stationary / Docked task. Export{" "}
-                <code>workflow_api.json</code> and <code>stitch_video.bat</code> now; queue the
-                render when the RTX 5080 is connected.
-              </p>
-            )}
-            <label className={label}>
-              ComfyUI server address
-              <input
-                className={inputCls}
-                value={comfyUrl}
-                onChange={(e) => connectors.setField("comfyui", "baseUrl", e.target.value)}
-              />
-            </label>
-            {vEngine === "custom" ? (
+          <Stage n="C" title="Video" icon={<Film className="h-4 w-4 text-primary" />}>
+            {film.made.map((c, i) => c.img && <MediaPlayer key={c.id} file={c.img} title={c.prompt} auto={i === 0} />)}
+            <Pick
+              label="Video model" value={vEngine} onPick={(v) => setVEngine(v)} disabled={film.going}
+              options={[{ id: "wan22", label: "Wan 2.2" }, { id: "ltx23", label: "LTX-2.3, sings along" }, { id: "custom", label: "My own workflow" }]}
+            />
+            {vEngine !== "custom" ? (
+              <>
+                <Pick label="Shape" value={shape} onPick={setShape} disabled={film.going} options={SHAPES.map((x) => ({ id: x.id, label: x.label, hint: x.hint }))} />
+                <Pick label="Quality" value={sharp ? "sharp" : "fast"} onPick={(v) => setSharp(v === "sharp")} disabled={film.going} options={[{ id: "fast", label: "Fast" }, { id: "sharp", label: "Sharper, slower" }]} />
+                {vEngine === "ltx23" && (
+                  <>
+                    <Pick label="People in the video" value={perform ? "yes" : "no"} onPick={(v) => setPerform(v === "yes")} disabled={film.going} options={[{ id: "yes", label: "Move to the song" }, { id: "no", label: "Don't follow it" }]} />
+                    <p className="text-xs text-muted-foreground">A very big model, so it may be slow on the Pocket 4.</p>
+                  </>
+                )}
+                <MakerNote maker={maker} pack={pack} />
+                {film.going ? (
+                  <FilmPanel film={film} />
+                ) : (
+                  <>
+                    <Btn className="w-full" disabled={!!busy || !!cantFilm || !scenes.length} onClick={() => void run("film", () => makeFilm(scenes))}>
+                      {busy === "film" ? <Loader2 className="mr-1 inline h-3 w-3 animate-spin" aria-hidden /> : <Film className="mr-1 inline h-3 w-3" aria-hidden />} Make the video
+                    </Btn>
+                    <p className="text-xs text-muted-foreground">
+                      {scenes.length
+                        ? `${scenes.length} clips of ${cut} seconds${song ? "" : ". There's no song yet, so it will be silent"}. ${filmTime(maker.media, paceKey(vEngine, w, h, cut), scenes.length) ?? "It shows the time left once the first clips are done"}${maker.media && maker.media !== "old-kit" && maker.media.pace?.[paceKey(vEngine, w, h, cut)] ? " on your card" : ""}.`
+                        : "Plan the scenes first."}
+                    </p>
+                    <FilmPanel film={film} />
+                  </>
+                )}
+                <SongCredit />
+              </>
+            ) : (
+              <>
               <label className={label}>
                 Paste ComfyUI Workflow → Export (API). Use{" "}
                 {"{{positive}} {{negative}} {{filename}} {{seed}} {{frames}} {{fps}}"} where the
@@ -968,15 +1051,12 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                   onChange={(e) => setTemplate(e.target.value)}
                 />
               </label>
-            ) : (
-              <p className="text-[11px] text-muted-foreground">
-                Built-in graph uses ComfyUI core video nodes and default model file names. If
-                ComfyUI reports a missing node or file, export your working workflow and choose “My
-                own workflow”.
-              </p>
-            )}
+              <label className={label}>
+                ComfyUI server address
+                <input className={inputCls} value={comfyUrl} onChange={(e) => connectors.setField("comfyui", "baseUrl", e.target.value)} />
+              </label>
             {scenes.length === 0 ? (
-              <p className="text-xs text-muted-foreground">Direct the scenes in Stage B first.</p>
+              <p className="text-xs text-muted-foreground">Plan the scenes first.</p>
             ) : (
               <>
                 <div className="h-2 overflow-hidden rounded bg-muted">
@@ -1033,7 +1113,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                   <Btn
                     variant="blue"
                     onClick={() => void run("queue", () => queueAll())}
-                    disabled={!!busy || comfy.state !== "online" || !TIER_DEFAULTS[tier].render}
+                    disabled={!!busy || comfy.state !== "online" || !template.trim()}
                   >
                     {busy === "queue" ? (
                       <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />
@@ -1045,17 +1125,9 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                 </div>
               </>
             )}
-          </Stage>
-          {nextStep("C")}
-        </div>
-
-        {/* ── Stage D ── */}
-        <div className={cn("space-y-2", shown("D"))}>
-          <Stage
-            n="D"
-            title="FFmpeg Stitch Script"
-            icon={<Terminal className="h-4 w-4 text-primary" />}
-          >
+            <details className="rounded border border-border p-2 text-xs">
+              <summary className="cursor-pointer text-muted-foreground">Join the clips yourself (script)</summary>
+              <div className="mt-2 space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <label className={label}>
                 FFmpeg (name or full path)
@@ -1078,7 +1150,7 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
             </div>
             {scenes.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                The script is built from your Stage B scenes.
+                The script is built from your scenes.
               </p>
             ) : (
               <>
@@ -1100,6 +1172,10 @@ function VideoDesk({ chat }: { chat: LiveChat }) {
                   scene, joins them without re-encoding, then adds <code>{audioFile}</code> as the
                   soundtrack → <code>final_master_music_video.mp4</code>.
                 </p>
+              </>
+            )}
+              </div>
+            </details>
               </>
             )}
           </Stage>

@@ -9,7 +9,7 @@ import { driveLink, peerFetch, MACHINE_LABEL, type MachineId, type Peer } from "
  * og_jobs.py), never anywhere else.
  */
 
-export type ChatTool = "print3d" | "image" | "build" | "musicvideo" | "music" | "dev" | "chat";
+export type ChatTool = "print3d" | "image" | "build" | "musicvideo" | "video" | "music" | "dev" | "chat";
 export type ChatHead = {
   id: string;
   tool: ChatTool;

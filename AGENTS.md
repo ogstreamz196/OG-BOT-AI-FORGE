@@ -376,3 +376,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   lines name the files) become self-repair ideas (`pull_tasks`, `task_from_issue`); the result goes to branch
   `ogbot/autofix-gh-<n>`, never main, and back on the issue (`task_comment`). Review it, add a test of the outcome, merge or
   reject, and log it in `docs/OGBOT_RELIABILITY.md`. Give it small single-file tasks with an exact expected result.
+  Kit 1.9.41 (songs and videos): `scripts/og_media.py` (`MediaDesk`, loaded by `media_desk`) holds the pinned model downloads
+  (`PACKS`), the films (`logs/films/<id>.json`) and the join (PyAV from ComfyUI's own Python). Graphs are built in
+  `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured
+  seconds per clip for each engine, size and clip length; never show a time estimate from anything else. Tests:
+  `scripts/test_og_media.py`, `src/test/media-gen.test.ts`.

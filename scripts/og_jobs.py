@@ -16,7 +16,7 @@ JOBS_MAX = 200
 VIEW_MAX = 120
 JOB_SILENT_S = 180   # a job the studio leads (3D, builds) counts as left alone after this long without a word
 RUN_LOST_S = 90      # a render that's in neither ComfyUI's queue nor its history
-JOB_KINDS = ("image", "video", "print", "build", "other")
+JOB_KINDS = ("image", "song", "video", "print", "build", "other")
 JOB_STATES = ("running", "done", "failed", "stopped", "interrupted")
 JOB_SID = re.compile(r"[A-Za-z0-9-]{6,64}")
 PRINT_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
@@ -164,6 +164,14 @@ class JobBook:
             if before != (j["state"], j["print"], j["error"]) or project:
                 self.save()
             return dict(j)
+
+    def add_file(self, sid, f: dict) -> None:
+        """The finished film of a job made of many clips: first in its files, so it's what opens."""
+        with self.lock:
+            j = self._mine(sid)
+            if j and isinstance(f, dict):
+                j["files"] = [f] + [x for x in j["files"] if x != f][:59]
+                self.save()
 
     def checking(self, sid, jid: str, what: str) -> None:
         """A 3D model went to the print desk for this job (`what`: print or styled)."""

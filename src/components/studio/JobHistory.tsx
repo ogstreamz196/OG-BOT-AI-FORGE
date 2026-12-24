@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Box, Clapperboard, Code2, History, Image as ImageIcon, Loader2, Trash2, Zap } from "lucide-react";
+import { Box, Clapperboard, Code2, History, Image as ImageIcon, Loader2, Music2, Trash2, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
 import { creationUrl, type Creation } from "@/lib/gallery";
@@ -8,12 +8,15 @@ import { newChat, openChat, useChats } from "@/lib/chats";
 import { openTool } from "@/lib/open-tool";
 import { workspace } from "@/lib/workspace";
 import { CreationDownload, CreationImage } from "./CreationImage";
+import { MediaPlayer, SongCredit } from "./MediaKit";
+import { isAudio, isVideo } from "@/lib/media-gen";
 import { Btn } from "./ui";
 
-const ICON: Record<JobKind, typeof Box> = { image: ImageIcon, video: Clapperboard, print: Box, build: Code2, other: Zap };
+const ICON: Record<JobKind, typeof Box> = { image: ImageIcon, song: Music2, video: Clapperboard, print: Box, build: Code2, other: Zap };
 const FILTERS: { id: JobKind | "all"; label: string }[] = [
   { id: "all", label: "All" },
   { id: "image", label: "Pictures" },
+  { id: "song", label: "Songs" },
   { id: "video", label: "Videos" },
   { id: "print", label: "3D prints" },
   { id: "build", label: "Websites" },
@@ -36,7 +39,7 @@ export function when(ms: number, now = Date.now()): string {
 }
 
 const asCreation = (j: Job, img: Job["files"][number]): Creation => {
-  const c: Creation = { id: `${j.id}-${img.filename}`, kind: j.kind === "video" ? "video" : "image", prompt: j.title, url: "", seed: 0, createdAt: j.created, img };
+  const c: Creation = { id: `${j.id}-${img.filename}`, kind: j.kind === "video" || j.kind === "song" ? j.kind : "image", prompt: j.title, url: "", seed: 0, createdAt: j.created, img };
   return { ...c, url: creationUrl(c) };
 };
 
@@ -58,7 +61,10 @@ function JobRow({ job: j }: { job: Job }) {
   const here = peerOf(j) !== null;
   const owner = MACHINE_LABEL[j.machine];
   const pictures = j.kind === "print" ? [] : j.files.filter((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.filename));
-  const other = j.kind === "print" ? [] : j.files.filter((f) => !pictures.includes(f));
+  // A film's own file comes first; its clips and first pictures are only parts of it.
+  const media = j.state === "running" ? undefined : j.files.find((f) => isAudio(f.filename) || isVideo(f.filename));
+  const film = Boolean(media && j.total > 1 && j.state === "done");
+  const other = j.kind === "print" || film ? [] : j.files.filter((f) => !pictures.includes(f) && f !== media);
   const act = (what: string, fn: () => Promise<unknown>) => {
     setBusy(what);
     setError(null);
@@ -94,7 +100,12 @@ function JobRow({ job: j }: { job: Job }) {
         </span>
       </div>
       {line && <p className="mt-2 line-clamp-4 break-words text-sm tabular-nums text-muted-foreground">{line}</p>}
-      {pictures.length > 0 && (
+      {media && (
+        <div className="mt-3">
+          <MediaPlayer file={media} title={j.title} />
+        </div>
+      )}
+      {pictures.length > 0 && !film && (
         <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
           {pictures.slice(0, 10).map((f) => {
             const c = asCreation(j, f);
@@ -129,7 +140,7 @@ function JobRow({ job: j }: { job: Job }) {
             {busy === "stop" ? "Stopping" : "Stop"}
           </Btn>
         )}
-        {chat && !j.print && j.state !== "running" && (j.kind === "print" || j.kind === "image") && (
+        {chat && !j.print && j.state !== "running" && (j.kind === "print" || j.kind === "image" || j.kind === "song" || j.kind === "video") && (
           <Btn
             disabled={busy !== null}
             onClick={() =>
@@ -260,13 +271,14 @@ export function JobHistory() {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">{kind === "all" ? "Nothing yet. Your next picture, video, 3D print or website shows up here." : "None of these yet."}</p>
+          <p className="text-sm text-muted-foreground">{kind === "all" ? "Nothing yet. Your next picture, song, video, 3D print or website shows up here." : "None of these yet."}</p>
         )}
         {earlier.length > show && (
           <Btn variant="ghost" className="mt-3" onClick={() => setShow((n) => n + 20)}>
             Show more
           </Btn>
         )}
+        {shown.some((j) => j.kind === "song") && <div className="mt-3"><SongCredit /></div>}
       </section>
     </div>
   );

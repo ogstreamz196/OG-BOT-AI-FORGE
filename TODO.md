@@ -10,7 +10,6 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-- **Full songs and videos (Claude, 2026-12-24)**: Song Studio (ACE Music V1 Flash), Video Studio (Wan 2.2, LTX-2.3), Music Video made start to finish on the Pocket. Files: `scripts/og_media.py`, `Music.tsx`, `VideoGen.tsx`, `MusicVideo.tsx`, `media-gen.ts`, `mv-pipeline.ts`.
 
 
 
@@ -143,7 +142,7 @@ Claude: when the owner says the drive is connected, walk them through this list 
 - [ ] **[you] Pull any roster models you don't have yet** (all ≤14B):
       `phi4:14b`, `gemma4:12b`, `mistral-nemo:12b`, `qwen2.5:7b`, `deepseek-r1:8b`, `hermes3:8b`.
 - [ ] **[you] For music videos:** ComfyUI portable in `<drive>:\OFFLINE AI\ComfyUI_windows_portable\`
-      with an LTX-Video or Wan 2.1 checkpoint; `ffmpeg.exe` on the drive (set its path in Stage D).
+      on the Pocket; the song and video models download by themselves (kit 1.9.41).
 - [ ] **[you] Suno:** pick an API provider, then enter its endpoint + key in Music Video Studio → A.
 - [ ] **[you] Optional cleanup:** delete the old Cloudflare Worker `ogstreamz196-og-bot-ai-forge`
       (no longer serves the domain).

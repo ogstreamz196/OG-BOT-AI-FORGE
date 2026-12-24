@@ -17,6 +17,7 @@ describe("sorting a message", () => {
     ["hey can you create a song about summer", "music"],
     ["build a website for my barber shop", "build"],
     ["make a music video about a road trip", "musicvideo"],
+    ["make me a video of a fox in the snow", "video"],
     ["create a logo for my app", "image"],
     ["design an app icon with a fox", "image"],
     ["make a poster for my music video", "image"],
@@ -43,14 +44,14 @@ describe("sorting a message", () => {
 
 describe("tools", () => {
   it("customers never see D.EV tools, in the list, the prompt or a plan", () => {
-    expect(customer.map((t) => t.id)).toEqual(["image", "music", "musicvideo", "build"]);
+    expect(customer.map((t) => t.id)).toEqual(["image", "music", "video", "musicvideo", "build"]);
     expect(systemPrompt(customer)).not.toMatch(/print3d|Print 3D/);
     expect(parseReply('{"intent":"discuss","reply":"ok","studio":"print3d","plan":[{"tool":"print3d","why":"x"},{"tool":"image","why":"y"}]}', customer)).toMatchObject({ studio: null, plan: [{ tool: "image" }] });
   });
   it("says what's off", () => {
     const off = toolStates({ ai: false, comfy: null, beast: false }, true);
     expect(Object.fromEntries(off.map((t) => [t.id, [t.ready, t.note]]))).toEqual({
-      image: [null, "Checking"], music: [true, "Ready"], musicvideo: [false, "Not ready: the AI engine is off"],
+      image: [null, "Checking"], music: [false, "Not ready: beast mode is off"], video: [false, "Not ready: beast mode is off"], musicvideo: [false, "Not ready: the AI engine is off"],
       build: [false, "Not ready: the AI engine is off"], print3d: [false, "Not ready: beast mode is off"],
     });
   });

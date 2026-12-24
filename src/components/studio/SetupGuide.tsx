@@ -22,6 +22,7 @@ import printDesk from "../../../scripts/og_print.py?raw";
 import jobBook from "../../../scripts/og_jobs.py?raw";
 import jobInbox from "../../../scripts/og_queue.py?raw";
 import planner from "../../../scripts/og_plan.py?raw";
+import mediaDesk from "../../../scripts/og_media.py?raw";
 import clearUp from "../../../scripts/og_clear.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
@@ -73,6 +74,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_plan.py",
     content: planner,
     what: "Planner: when you're online, Claude decides which studio, model and computer suits each Create idea.",
+  },
+  {
+    name: "og_media.py",
+    content: mediaDesk,
+    what: "Songs and videos: downloads the models and makes whole music videos by itself on the Pocket 4.",
   },
   {
     name: "og_clear.py",
@@ -141,7 +147,7 @@ const STEPS: { icon: typeof Cpu; title: string; body: string }[] = [
   {
     icon: Clapperboard,
     title: "6 · Make a music video",
-    body: "Tools → Music Video Studio: a local model directs the track + storyboard; add Suno audio and ComfyUI renders (or export prompts / FFmpeg script in staged mode).",
+    body: "Tools → Music Video Studio: write and sing a song, plan the scenes, and the docked Pocket 4 films them and joins the video by itself.",
   },
 ];
 

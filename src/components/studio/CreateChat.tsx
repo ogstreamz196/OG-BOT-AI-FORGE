@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { Box, Check, Clapperboard, Code2, Image as ImageIcon, Loader2, Music2, Plus } from "lucide-react";
+import { Box, Check, Clapperboard, Film, Code2, Image as ImageIcon, Loader2, Music2, Plus } from "lucide-react";
 import { Btn } from "./ui";
 import { Md } from "./Md";
 import { cn } from "@/lib/utils";
@@ -33,7 +33,7 @@ export function useConversation(chat: LiveChat | null) {
 export const addMessages = (chat: LiveChat, ...m: Msg[]) => chat.set("messages", (old?: Msg[]) => [...(old ?? []), ...m].slice(-200));
 export const editMessage = (chat: LiveChat, id: string, to: Partial<Msg>) => chat.set("messages", (old?: Msg[]) => (old ?? []).map((m) => (m.id === id ? { ...m, ...to } : m)));
 
-const ICON: Record<MakeTool, typeof Box> = { image: ImageIcon, music: Music2, musicvideo: Clapperboard, build: Code2, print3d: Box };
+const ICON: Record<MakeTool, typeof Box> = { image: ImageIcon, music: Music2, video: Film, musicvideo: Clapperboard, build: Code2, print3d: Box };
 
 function PlanCard({ msg, tools, active, onStart, onChange }: { msg: Msg; tools: ToolState[]; active: boolean; onStart: (tool: MakeTool) => void; onChange: () => void }) {
   const plan = msg.plan ?? [];

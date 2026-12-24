@@ -5,8 +5,8 @@
  *      → Suno-style bracket-tagged lyrics + style tags, optional push to a Suno API provider
  *   B. Scene director            (mistral-nemo:12b / qwen2.5:14b, strict JSON)
  *      → one scene per N-second cut, with diffusion + negative prompts
- *   C. ComfyUI batch payload     (Wan 2.1 / LTX-Video, or the user's own exported workflow)
- *   D. FFmpeg stitch script      (Windows .bat: concat scene clips + mux the Suno master)
+ *   C. The film                  (media-gen.ts: made and joined on the Pocket 4), or the user's own exported workflow
+ *   D. FFmpeg stitch script      (only for your own workflow: concat scene clips + the song)
  *
  * Hardware target: RTX 5080 (16 GB) over USB4, so every model here is ≤14B and
  * fully offloads to the GPU. Everything runs against the user's own machine.
@@ -34,30 +34,6 @@ export const DIRECTOR_ENGINES = [
   { tag: "hermes3:8b", label: "Hermes 3 8B · JSON (Handheld)" },
 ];
 
-/**
- * Docked = RTX 5080 eGPU, ≤14B fully in VRAM. Portable = Ryzen AI 9 + 32 GB RAM, same 14B models
- * on the CPU/Radeon 890M. Heavy video/image rendering is reserved for Docked.
- */
-export type Tier = "ultra" | "handheld";
-export const TIER_DEFAULTS: Record<
-  Tier,
-  { label: string; lyric: string; director: string; render: boolean }
-> = {
-  // Lyrics, storyboards and code run at full size everywhere (14B fits the RAM when portable);
-  // only heavy ComfyUI rendering waits for the RTX 5080 dock.
-  ultra: {
-    label: "eGPU Docked Ultra",
-    lyric: "qwen2.5:14b",
-    director: "mistral-nemo:12b",
-    render: true,
-  },
-  handheld: {
-    label: "Pocket 4 Standalone Mobile",
-    lyric: "qwen2.5:14b",
-    director: "mistral-nemo:12b",
-    render: false,
-  },
-};
 export type LyricStyle = "cinematic" | "gritty";
 
 /** Ollama lists "foo" as "foo:latest"; treat them as the same model. */
@@ -261,156 +237,27 @@ export function parseStoryboard(text: string, cutSec = 5): StoryScene[] {
 }
 
 // ── Stage C: ComfyUI payloads ────────────────────────────────────────────────
-export type VideoEngine = "ltxv" | "wan21" | "custom";
 export const sceneFile = (id: number, total: number) =>
   `scene_${String(id).padStart(Math.max(2, String(total).length), "0")}`;
 
-/** Frames for a cut: LTX-Video wants 8n+1 frames at 24 fps; Wan 2.1 4n+1 at 16 fps. */
-export function framesFor(engine: VideoEngine, cutSec: number): { fps: number; frames: number } {
-  if (engine === "wan21") return { fps: 16, frames: Math.round((cutSec * 16) / 4) * 4 + 1 };
-  return { fps: 24, frames: Math.round((cutSec * 24) / 8) * 8 + 1 };
-}
-
 /**
- * Built-in text-to-video graphs (ComfyUI core nodes, recent ComfyUI). Node and model file names
- * vary between installs, so the "custom" option (your own Workflow → Export (API) file with
- * {{positive}} {{negative}} {{filename}} {{seed}} {{frames}} {{fps}} placeholders) is the exact route.
+ * Your own workflow (ComfyUI: Workflow → Export (API)), once per scene, with {{positive}} {{negative}} {{filename}} {{seed}}
+ * {{frames}} {{fps}} filled in. The built-in models are in media-gen.ts.
  */
-export function videoGraph(
-  engine: VideoEngine,
-  scene: StoryScene,
-  o: { cutSec: number; total: number; seed: number; template?: string },
-): Record<string, unknown> {
-  const { fps, frames } = framesFor(engine === "custom" ? "ltxv" : engine, o.cutSec);
-  const filename = sceneFile(scene.scene_id, o.total);
-  if (engine === "custom") {
-    const esc = (s: string) => JSON.stringify(s).slice(1, -1);
-    const filled = (o.template ?? "{}")
-      .replace(/\{\{positive\}\}/g, esc(scene.diffusion_prompt))
-      .replace(/\{\{negative\}\}/g, esc(scene.negative_prompt))
-      .replace(/\{\{filename\}\}/g, esc(filename))
-      .replace(/"?\{\{seed\}\}"?/g, String(o.seed))
+export function comfyBatch(scenes: StoryScene[], o: { cutSec: number; template: string; baseSeed?: number }) {
+  const esc = (s: string) => JSON.stringify(s).slice(1, -1);
+  const frames = Math.round((o.cutSec * 24) / 8) * 8 + 1;
+  return scenes.map((s) => {
+    const filename = sceneFile(s.scene_id, scenes.length);
+    const filled = (o.template.trim() || "{}")
+      .replace(/\{\{positive\}\}/g, () => esc(s.diffusion_prompt))
+      .replace(/\{\{negative\}\}/g, () => esc(s.negative_prompt))
+      .replace(/\{\{filename\}\}/g, () => esc(filename))
+      .replace(/"?\{\{seed\}\}"?/g, String((o.baseSeed ?? 424242) + s.scene_id))
       .replace(/"?\{\{frames\}\}"?/g, String(frames))
-      .replace(/"?\{\{fps\}\}"?/g, String(fps));
-    return JSON.parse(filled) as Record<string, unknown>;
-  }
-  const save = {
-    "20": { class_type: "CreateVideo", inputs: { images: ["8", 0], fps } },
-    "21": {
-      class_type: "SaveVideo",
-      inputs: { video: ["20", 0], filename_prefix: filename, format: "mp4", codec: "h264" },
-    },
-  };
-  if (engine === "wan21") {
-    return {
-      "1": {
-        class_type: "UNETLoader",
-        inputs: { unet_name: "wan2.1_t2v_14B_fp8_e4m3fn.safetensors", weight_dtype: "default" },
-      },
-      "2": {
-        class_type: "CLIPLoader",
-        inputs: { clip_name: "umt5_xxl_fp8_e4m3fn_scaled.safetensors", type: "wan" },
-      },
-      "3": { class_type: "VAELoader", inputs: { vae_name: "wan_2.1_vae.safetensors" } },
-      "4": {
-        class_type: "CLIPTextEncode",
-        inputs: { text: scene.diffusion_prompt, clip: ["2", 0] },
-      },
-      "5": {
-        class_type: "CLIPTextEncode",
-        inputs: { text: scene.negative_prompt, clip: ["2", 0] },
-      },
-      "6": {
-        class_type: "EmptyHunyuanLatentVideo",
-        inputs: { width: 832, height: 480, length: frames, batch_size: 1 },
-      },
-      "7": {
-        class_type: "KSampler",
-        inputs: {
-          seed: o.seed,
-          steps: 30,
-          cfg: 6,
-          sampler_name: "uni_pc",
-          scheduler: "simple",
-          denoise: 1,
-          model: ["1", 0],
-          positive: ["4", 0],
-          negative: ["5", 0],
-          latent_image: ["6", 0],
-        },
-      },
-      "8": { class_type: "VAEDecode", inputs: { samples: ["7", 0], vae: ["3", 0] } },
-      ...save,
-    };
-  }
-  return {
-    "1": {
-      class_type: "CheckpointLoaderSimple",
-      inputs: { ckpt_name: "ltx-video-2b-v0.9.5.safetensors" },
-    },
-    "2": {
-      class_type: "CLIPLoader",
-      inputs: { clip_name: "t5xxl_fp16.safetensors", type: "ltxv" },
-    },
-    "4": { class_type: "CLIPTextEncode", inputs: { text: scene.diffusion_prompt, clip: ["2", 0] } },
-    "5": { class_type: "CLIPTextEncode", inputs: { text: scene.negative_prompt, clip: ["2", 0] } },
-    "9": {
-      class_type: "LTXVConditioning",
-      inputs: { positive: ["4", 0], negative: ["5", 0], frame_rate: fps },
-    },
-    "6": {
-      class_type: "EmptyLTXVLatentVideo",
-      inputs: { width: 768, height: 512, length: frames, batch_size: 1 },
-    },
-    "10": {
-      class_type: "LTXVScheduler",
-      inputs: {
-        steps: 30,
-        max_shift: 2.05,
-        base_shift: 0.95,
-        stretch: true,
-        terminal: 0.1,
-        latent: ["6", 0],
-      },
-    },
-    "11": { class_type: "KSamplerSelect", inputs: { sampler_name: "euler" } },
-    "12": { class_type: "RandomNoise", inputs: { noise_seed: o.seed } },
-    "13": {
-      class_type: "CFGGuider",
-      inputs: { model: ["1", 0], positive: ["9", 0], negative: ["9", 1], cfg: 3 },
-    },
-    "7": {
-      class_type: "SamplerCustomAdvanced",
-      inputs: {
-        noise: ["12", 0],
-        guider: ["13", 0],
-        sampler: ["11", 0],
-        sigmas: ["10", 0],
-        latent_image: ["6", 0],
-      },
-    },
-    "8": { class_type: "VAEDecode", inputs: { samples: ["7", 0], vae: ["1", 2] } },
-    ...save,
-  };
-}
-
-/** Downloadable batch: one ComfyUI /prompt body per scene. */
-export function comfyBatch(
-  engine: VideoEngine,
-  scenes: StoryScene[],
-  o: { cutSec: number; template?: string; baseSeed?: number },
-) {
-  const base = o.baseSeed ?? 424242;
-  return scenes.map((s) => ({
-    scene_id: s.scene_id,
-    filename: sceneFile(s.scene_id, scenes.length),
-    prompt: videoGraph(engine, s, {
-      cutSec: o.cutSec,
-      total: scenes.length,
-      seed: base + s.scene_id,
-      ...(o.template ? { template: o.template } : {}),
-    }),
-  }));
+      .replace(/"?\{\{fps\}\}"?/g, "24");
+    return { scene_id: s.scene_id, filename, prompt: JSON.parse(filled) as Record<string, unknown> };
+  });
 }
 
 /** True once ComfyUI's /history/{id} reply shows outputs for that prompt (i.e. the clip rendered). */

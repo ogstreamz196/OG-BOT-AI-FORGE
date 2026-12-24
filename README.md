@@ -13,6 +13,9 @@ Live (personal/testing): **https://offline.ogbot.co.uk**
 - **AI Builder (chat):** natural-language edits ("add a hero", "set the title to
   …", "change the background to #0a0e17"). Uses your local Ollama model when
   connected; otherwise a deterministic offline edit engine.
+- **Songs and videos:** full songs with singing from an idea or your own lyrics, videos from words or a photo
+  (5 seconds to 5 minutes), and whole music videos, made on your own RTX 5080. Music is made with
+  [ACE Music](https://acemusic.ai) (ACE Music V1 Flash). Videos use Wan 2.2 or LTX-2.3.
 - **Live preview + Code + Layout:** see the site, edit the files, or manage
   sections (reorder / duplicate / remove).
 - **Section library & templates:** navbar, hero, features, pricing, testimonials,

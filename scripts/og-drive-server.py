@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.40"
+VERSION = "1.9.41"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -653,7 +653,7 @@ def ai_busy() -> bool:
     if now - max(last_use["ollama"], last_use["comfy"]) < 600:
         return True
     desk = _print["desk"]
-    if desk and desk.busy():
+    if desk and desk.busy() or _media["it"] and _media["it"].busy():
         return True
     if (state.get("move_home") or {}).get("stage") not in (None, "failed", "waiting"):
         return True
@@ -1770,6 +1770,10 @@ def make_handler(cfg: dict, lan: bool = False):
                 if self.allowed():
                     self.print_route(path)
                 return
+            if path == "/og/media" or path.startswith("/og/media/"):
+                if self.allowed():
+                    self.media_route(path)
+                return
             if path == "/og/plan" and self.command == "POST":
                 if self.allowed():
                     p = planner()
@@ -1938,6 +1942,33 @@ def make_handler(cfg: dict, lan: bool = False):
                     self.reply(200, job)
                 else:
                     self.reply(404, {"error": "not found"})
+
+        def media_route(self, path: str):
+            """Songs and videos: GET /og/media, POST /og/media {get}, POST /og/media/film, GET /og/media/film/<id>."""
+            desk, post = media_desk(), self.command == "POST"
+            bits = path.split("/")[3:]
+            if desk is None:
+                self.reply(503, {"error": "Songs and videos aren't on this computer yet"})
+            elif post and forge_is_off():
+                self.reply(503, {"error": "Forge is off on this computer (game mode)", "forge_off": True})
+            elif not bits:
+                self.reply(200, desk.get(str(self.body_json().get("get") or "")) if post else desk.status())
+            elif bits == ["film"] and post:
+                b, book = self.body_json(8_000_000), job_book()
+                if book and book.stopped({"id": b.get("id")}):
+                    self.reply(409, {"error": "Stopped."})
+                    return
+                self.reply(*desk.start_film(b))
+            elif bits == ["file"] and not post:  # plays with ComfyUI off or the card away
+                from urllib.parse import parse_qsl
+                found = desk.finished(dict(parse_qsl(urlsplit(self.path).query)))
+                if found:
+                    self.send_file(*found)
+                else:
+                    self.reply(404, {"error": "not found"})
+            else:
+                f = desk.film(bits[1]) if len(bits) == 2 and bits[0] == "film" and not post else None
+                self.reply(200 if f else 404, f or {"error": "not found"})
 
         def send_file(self, path: str, ctype: str):
             with open(path, "rb") as f:
@@ -2111,6 +2142,7 @@ def status_body() -> dict:
             "roster": SMOOTH if state["hardware"].get("smooth") else ROSTER[state["tier"]],
             "smooth_models": state.get("smooth_pull"),
             "beast_models": state.get("beast_pull"),
+            "media": media_status(),  # kit 1.9.41: the song and video models (og_media.py)
             "services": {"ollama": port_open(OLLAMA_PORT), "comfyui": port_open(COMFY_PORT)},
             "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
@@ -2147,7 +2179,7 @@ def register(cfg: dict) -> None:
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
-            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"),
+            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"), "media": media_status(),
             # Whether this computer could still update itself with the repo private (true/false only, never the key).
             "update_key": bool(str(cfg.get("github_token") or "").strip()),
             "at": int(time.time())}
@@ -2728,7 +2760,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -2876,6 +2908,63 @@ def job_book(fetch=fetch_bytes):
                 _book["retry"] = time.time() + 300
                 log(f"The job history isn't available: {e}")
         return _book["it"]
+
+
+_media: dict = {"it": None, "retry": 0.0}
+_media_lock = threading.Lock()
+
+
+def media_desk(fetch=fetch_bytes):
+    """Kit 1.9.41 songs and videos (og_media.py). None when it can't be had."""
+    with _media_lock:
+        if _media["it"] is None and time.time() >= _media["retry"]:
+            try:
+                mod = kit_module("og_media", fetch)
+
+                def comfy(path, body=None):
+                    if path == "/prompt":
+                        if forge_is_off():
+                            raise OSError("the Forge is off (game mode)")
+                        if not port_open(COMFY_PORT):  # like the studio's own calls: ask the keeper to start it
+                            threading.Thread(target=comfy_keeper_tick, daemon=True).start()
+                            raise OSError("ComfyUI is not running")
+                        note_use(COMFY_PORT)
+                    return comfy_call(path, body)
+
+                def with_book(do):
+                    book = job_book()
+                    return do(book) if book else None
+
+                _media["it"] = mod.MediaDesk(
+                    HERE, ROOT, log, download=kit_module("og_print", fetch).download, comfy=comfy,
+                    gate=lambda: mod.media_ready(beast_on(), forge_is_off(), state["online"], comfy_working()),
+                    before=lambda: before_engine(COMFY_PORT, "POST", "/prompt"),
+                    queued=lambda tag, pid: with_book(lambda b: b.queued(tag, pid)),
+                    tell=lambda job: with_book(lambda b: b.update(job)),
+                    made=lambda sid, f: with_book(lambda b: b.add_file(sid, f)))
+            except Exception as e:  # noqa: BLE001
+                _media["retry"] = time.time() + 300
+                log(f"Songs and videos aren't available: {e}")
+        return _media["it"]
+
+
+def media_status() -> dict | None:
+    """For the status and the heartbeat: only what's already loaded, so neither ever waits for a download."""
+    try:
+        return _media["it"].status() if _media["it"] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def media_loop() -> None:
+    """The song and video models, and any film a restart cut off. Only where the RTX 5080 docks (never the Intel)."""
+    while not beast_on():
+        time.sleep(60)
+    while True:
+        desk = media_desk()
+        if desk:
+            desk.loop()
+        time.sleep(300)
 
 
 _planner: dict = {"it": None, "retry": 0.0}
@@ -5015,6 +5104,7 @@ def main() -> None:
     threading.Thread(target=home_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=smooth_loop, daemon=True).start()
     threading.Thread(target=beast_loop, daemon=True).start()
+    threading.Thread(target=media_loop, daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     threading.Thread(target=intel_cleanup, daemon=True).start()

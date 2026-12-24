@@ -28,8 +28,8 @@ NO_TOOLS = "Bash,Edit,Write,MultiEdit,Read,Glob,Grep,LS,WebFetch,WebSearch,Noteb
 
 STUDIO_GUIDE = {
     "image": "Image studio: pictures made by ComfyUI (Z-Image) on the RTX 5080",
-    "song": "Song studio: lyrics and a track sketch written by a local language model",
-    "video": "Music video studio: lyrics, a scene-by-scene storyboard, renders on the RTX 5080",
+    "song": "Song studio: full songs with singing (or instrumentals), lyrics by a local language model, made on the RTX 5080",
+    "video": "Video studio: videos from words or a photo up to 5 minutes, or a whole music video with its own song, made on the RTX 5080",
     "build": "Build: a website or web app written by a local coding model with a live preview",
     "print": "Print 3D: photos of a real object made into a printable 3D model (needs the owner's photos)",
 }

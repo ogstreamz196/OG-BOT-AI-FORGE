@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Box, Clapperboard, Code2, Image as ImageIcon, Loader2, MessageSquare, Music2, Pencil, Plus, Search, Terminal, Trash2, X } from "lucide-react";
+import { Box, Clapperboard, Code2, Film, Image as ImageIcon, Loader2, MessageSquare, Music2, Pencil, Plus, Search, Terminal, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { openTool } from "@/lib/open-tool";
 import { deleteChat, newChat, openChat, openIds, renameChat, screens as loaders, syncChats, useChatProblem, useChats, type ChatItem, type ChatTool } from "@/lib/chats";
@@ -11,7 +11,8 @@ const TOOLS: Record<ChatTool, { label: string; icon: typeof Box }> = {
   print3d: { label: "3D print", icon: Box },
   build: { label: "Website", icon: Code2 },
   musicvideo: { label: "Music video", icon: Clapperboard },
-  music: { label: "Melody", icon: Music2 },
+  video: { label: "Video", icon: Film },
+  music: { label: "Song", icon: Music2 },
   dev: { label: "Code", icon: Terminal },
 };
 Object.assign(loaders, {
@@ -20,6 +21,7 @@ Object.assign(loaders, {
   print3d: () => import("./Print3D"),
   build: () => import("./Chat"),
   musicvideo: () => import("./MusicVideo"),
+  video: () => import("./VideoGen"),
   music: () => import("./Music"),
   dev: () => import("./DevWorkbench"),
 });

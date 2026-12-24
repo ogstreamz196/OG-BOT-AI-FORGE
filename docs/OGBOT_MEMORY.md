@@ -33,7 +33,9 @@ owner can review and undo any change from the Dashboard, so make each one small 
 | Dev workbench (dev) | `src/components/studio/DevWorkbench.tsx` |
 | Music video (musicvideo) | `src/components/studio/MusicVideo.tsx`, `src/lib/mv-pipeline.ts` |
 | Image (image) | `src/components/studio/ImageGen.tsx`, `src/lib/image-gen.ts` and `src/lib/comfy-progress.ts`. It scans ComfyUI for models on open and on Refresh, ranks them with `planEngines` (Beast mode: Z-Image Turbo, Flux in 8-bit, SDXL; no RTX 5080: fast models first) and follows each render live with `watchRender` (no fixed time-out; drive kit 1.6.0 `/og/comfy/progress` gives step progress over the tunnel) |
-| Beat Sketchpad (music) | `src/components/studio/Music.tsx` |
+| Song Studio (music) | `src/components/studio/Music.tsx` |
+| Video Studio (video) | `src/components/studio/VideoGen.tsx` |
+| Shared song and video parts, builders | `src/components/studio/MediaKit.tsx`, `src/lib/media-gen.ts`, kit `scripts/og_media.py` |
 | Dashboard (dash) | `src/components/studio/Dashboard.tsx`, `SelfRepair.tsx` |
 | Settings (settings) | `src/components/studio/Settings.tsx` |
 | Setup guide (setup) | `src/components/studio/SetupGuide.tsx` |
@@ -136,3 +138,6 @@ Or, when code can't fix it, only: `NO_CODE_CHANGE: <what the owner should do>`.
   in Settings → Machines if D: is missing, a plug-in drive or too full. `WHAT IS WHERE.txt` there explains the subfolders.
 - Kit 1.9.13: the switch-over to a new home is done by the kit itself (`--switch-to`), and goes back if the new home stays silent.
 - Kit 1.9.14: the Pocket has only the Forge's own Ollama (`OG BOT\ollama\bin`); the separate app on C: is removed. The Intel still uses the app.
+
+- Kit 1.9.41 songs and videos (2026-12-24, `Music.tsx`, `VideoGen.tsx`, `MusicVideo.tsx`, `MediaKit.tsx`, `src/lib/media-gen.ts`, kit file `scripts/og_media.py`): the Pocket downloads the song model (~7 GB) and Wan 2.2 (~38 GB) by itself when docked and free; LTX-2.3 (~42 GB) only on its button. Every video is a "film" (`POST /og/media/film`): all pictures, then all clips, then joined with the song on the Pocket, and it carries on after a restart. 90 seconds is the default length, up to 5 minutes. Finished files play through `/og/media/file` without the RTX 5080.
+- The "ACE Music" link to acemusic.ai must stay visible where songs are made or played (`SongCredit`) and in README: the licence asks for it. Never use MiniMax H3 (its licence excludes the UK) or YuE2 (non-commercial).

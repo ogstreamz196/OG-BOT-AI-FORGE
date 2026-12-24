@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe("Music Video Studio screen", () => {
-  it("offline: shows the reconnect notice, and Stage D still builds the script from saved scenes", async () => {
+  it("offline: shows the reconnect notice, and your own workflow still builds the script from saved scenes", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -48,15 +48,16 @@ describe("Music Video Studio screen", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(await screen.findByText(/AI engine on your drive isn't answering/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /run full pipeline/i })).toBeDisabled();
-    // One step at a time: saved scenes tick B; open D to get the script.
+    expect(screen.getByRole("button", { name: /make it all/i })).toBeDisabled();
+    // One step at a time: saved scenes tick B; open Video to get the script.
     const steps = within(screen.getByRole("navigation", { name: "Music video steps" }));
-    expect(steps.getByRole("button", { name: /Lyrics/ })).toHaveAttribute("aria-current", "step");
-    fireEvent.click(steps.getByRole("button", { name: /Stitch/ }));
-    expect(steps.getByRole("button", { name: /Stitch/ })).toHaveAttribute("aria-current", "step");
+    expect(steps.getByRole("button", { name: /Song/ })).toHaveAttribute("aria-current", "step");
+    fireEvent.click(steps.getByRole("button", { name: /Video/ }));
+    expect(steps.getByRole("button", { name: /Video/ })).toHaveAttribute("aria-current", "step");
+    // Your own workflow keeps the checklist and the join script; the built-in models join it themselves.
+    fireEvent.click(screen.getByRole("button", { name: "My own workflow" }));
     expect(screen.getByRole("button", { name: /copy batch script/i })).toBeInTheDocument();
     expect(document.body.textContent).toContain(">>concat.txt echo file 'scene_02.mp4'");
-    fireEvent.click(steps.getByRole("button", { name: /Render/ }));
     expect(screen.getByRole("checkbox", { name: "Scene 2 rendered" })).toBeInTheDocument();
   });
 });

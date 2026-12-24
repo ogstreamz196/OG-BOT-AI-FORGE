@@ -8,7 +8,7 @@ import { MACHINE_LABEL, type Peer } from "./drive-link";
 export type PlanStudio = "image" | "song" | "video" | "build" | "print";
 export type Plan = { studio: PlanStudio; prompt: string; model: string | null; machine: "intel" | "pocket" | null; steps: string[]; why: string };
 
-export const STUDIO_LABEL: Record<PlanStudio, string> = { image: "Image studio", song: "Song studio", video: "Music video studio", build: "Build", print: "Print 3D" };
+export const STUDIO_LABEL: Record<PlanStudio, string> = { image: "Image studio", song: "Song studio", video: "Video studio", build: "Build", print: "Print 3D" };
 const PLAN_KEY = "og-claude-plans";
 
 /** The computer that can ask Claude (Forge on, Claude set up), or null. */

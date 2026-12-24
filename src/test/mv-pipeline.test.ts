@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  TIER_DEFAULTS,
   comfyFinished,
   sunoAudioUrls,
   sunoTaskId,
   comfyBatch,
   fillSunoBody,
-  framesFor,
   mmss,
   parseLyrics,
   parseStoryboard,
@@ -16,7 +14,6 @@ import {
   sceneFile,
   stitchBatch,
   streamOllama,
-  videoGraph,
   type StoryScene,
 } from "@/lib/mv-pipeline";
 
@@ -82,22 +79,10 @@ describe("Stage B: storyboard", () => {
 });
 
 describe("Stage C: ComfyUI payloads", () => {
-  it("uses valid frame counts per engine", () => {
-    expect(framesFor("ltxv", 5)).toEqual({ fps: 24, frames: 121 });
-    expect(framesFor("wan21", 5)).toEqual({ fps: 16, frames: 81 });
-  });
-  it("builds one graph per scene saving to scene_NN", () => {
-    const b = comfyBatch("ltxv", [scene(1), scene(2)], { cutSec: 5 });
-    expect(b.map((x) => x.filename)).toEqual(["scene_01", "scene_02"]);
-    const save = Object.values(b[0]!.prompt).find(
-      (n) => (n as { class_type: string }).class_type === "SaveVideo",
-    ) as { inputs: { filename_prefix: string } };
-    expect(save.inputs.filename_prefix).toBe("scene_01");
-  });
   it("fills a custom exported workflow, keeping JSON valid and numbers numeric", () => {
     const tpl =
       '{"3":{"inputs":{"text":"{{positive}}","neg":"{{negative}}","seed":"{{seed}}","length":{{frames}},"prefix":"{{filename}}"}}}';
-    const g = videoGraph("custom", scene(3), { cutSec: 5, total: 12, seed: 7, template: tpl }) as {
+    const g = comfyBatch(Array.from({ length: 12 }, (_, i) => scene(i + 1)), { cutSec: 5, baseSeed: 4, template: tpl })[2]!.prompt as {
       "3": { inputs: Record<string, unknown> };
     };
     expect(g["3"].inputs).toEqual({
@@ -170,15 +155,7 @@ describe("Ollama NDJSON streaming", () => {
   });
 });
 
-describe("tiers, Suno status and ComfyUI completion", () => {
-  it("tiers: lyrics/storyboards stay full-size everywhere; only Docked renders media", () => {
-    expect(TIER_DEFAULTS.ultra).toMatchObject({
-      lyric: "qwen2.5:14b",
-      director: "mistral-nemo:12b",
-    });
-    expect(TIER_DEFAULTS.handheld).toMatchObject({ lyric: "qwen2.5:14b", director: "mistral-nemo:12b", render: false });
-    expect(TIER_DEFAULTS.ultra.render).toBe(true);
-  });
+describe("Suno status and ComfyUI completion", () => {
   it("finds task ids in common provider replies", () => {
     expect(sunoTaskId({ code: 200, data: { taskId: "abc" } })).toBe("abc");
     expect(sunoTaskId({ clips: [{ id: "c1" }] })).toBe("c1");

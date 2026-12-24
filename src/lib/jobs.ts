@@ -8,7 +8,7 @@ import type { PrinterId } from "./print3d";
  * The last list is kept in this browser, so it still shows when a computer is off.
  */
 
-export type JobKind = "image" | "video" | "print" | "build" | "other";
+export type JobKind = "image" | "song" | "video" | "print" | "build" | "other";
 export type JobState = "running" | "done" | "failed" | "stopped" | "interrupted";
 export type Job = {
   id: string;

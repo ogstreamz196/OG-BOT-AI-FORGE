@@ -33,10 +33,11 @@ type Live = { node?: string | null; value?: number; max?: number; error?: string
 const phaseOf = (classType: string | undefined): RenderPhase => {
   const c = classType ?? "";
   if (/Loader/.test(c)) return "loading";
+  if (/AceMusic.*(ABC|Encode)|^TextEncodeAceMusic/.test(c)) return "prompt";
   if (/CLIPTextEncode|Conditioning|FluxGuidance|ModelSampling/.test(c)) return "prompt";
   if (/KSampler|Sampler/.test(c)) return "sampling";
   if (/VAEDecode/.test(c)) return "decoding";
-  if (/SaveImage/.test(c)) return "saving";
+  if (/Save(Image|Audio|Video)/.test(c)) return "saving";
   return "loading";
 };
 
@@ -218,7 +219,7 @@ export async function watchRender(
             emit({ phase: "done", text: "Done" });
             return { images: h.images };
           }
-          if (h.finished) return { images: [], error: "ComfyUI finished without saving an image." };
+          if (h.finished) return { images: [], error: "ComfyUI finished without saving anything." };
         }
         if (qRes.ok) ({ running, ahead } = queuePosition(await qRes.json(), promptId));
         if (!running && ahead == null) {
