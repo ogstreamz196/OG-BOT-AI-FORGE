@@ -13,8 +13,17 @@ Tracks the audit findings in `docs/INFRASTRUCTURE_AUDIT.md`. Each fix lists wher
 
 **Upgrade note:** the two PCs must be on the same kit for the home Wi-Fi link (1.9.25 and 1.9.26 signatures differ). While one is still updating (up to 30 minutes), the studio uses the internet link, as it already does when the home link is down.
 
-## Still open (next Phase C PR)
+## Kit 1.9.30 (Phase C part 2)
 
-- **OF-004 supply chain**: pin ComfyUI, Ollama and cloudflared to versions with SHA-256 checks and staged install; custom nodes to commits. Needs the owner's OK because it changes what the PCs download.
-- **OF-003 self-repair prompt**: frame errors as untrusted data, keep the GitHub token out of the model's reach (with Phase G).
-- **Local session token** for the studio (defence in depth beyond the Origin check).
+| Finding | Fix | Tests |
+| --- | --- | --- |
+| OF-004 supply chain | `PINNED` in og-drive-server.py: cloudflared 2026.12.2, ComfyUI portable v0.50.0 (now `Comfy-Org/ComfyUI`), Ollama v0.40.25: exact release files, never "latest". Each download is checked against its SHA-256 before use (`check_download`: a checksum in `PIN_SHA256` if filled in, else the digest GitHub publishes for that exact release file); no checksum or a wrong one = deleted, not installed. Downloads land in `.part` and are only renamed after the check. Custom nodes are reinstalled at the **exact commit** already installed (`git_head`), ComfyUI-Manager at 4.7; a node whose commit can't be read is copied as it is, never fetched at its newest. The image models in `get-comfy-models.bat` are pinned to Hugging Face revisions with SHA-256 checked by `certutil` (FLUX.1-schnell: revision only, its files need a Hugging Face login to read). | `PinnedDownloadTests`, `CustomNodeTests` |
+| OF-003 self-repair prompt | Website error reports go into the prompt fenced as `<<<UNTRUSTED>>>` data with an instruction to treat them only as evidence; fake end markers inside are broken. | `RepairPromptTests` |
+
+To update a pinned version: change the tag in `PINNED` (or the revision and checksum in the .bat), raise the kit version,
+and try it on one PC first. Already-installed engines and models are not re-downloaded.
+
+## Still open
+
+- **Local session token** for the studio (extra layer on top of the address + Origin checks): Phase C part 3, small.
+- Phase G: self-repair to branch + PR only (OF-002, OF-010).
