@@ -36,7 +36,7 @@ export function SignatureDesign({ signature, change }: ReturnType<typeof useSign
         {([false, true] as const).map((value) => (
           <button key={String(value)} type="button" aria-pressed={signature === value}
             onClick={() => change(value)}
-            className={signature === value ? "rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground" : "rounded-lg border border-border px-3 py-2 text-sm"}>
+            className={signature === value ? "min-h-11 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground" : "min-h-11 rounded-lg border border-border px-3 py-2 text-sm"}>
             {value ? "ChatGPT Signature" : "Claude Original"}
           </button>
         ))}

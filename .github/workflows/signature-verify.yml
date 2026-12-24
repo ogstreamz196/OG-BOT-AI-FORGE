@@ -3,14 +3,14 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/forge-appearance-synced]
+    branches: [main, feature/forge-appearance-synced]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,3 +21,26 @@ jobs:
       - run: bunx tsc --noEmit
       - run: bun run test
       - run: bun run build
+      - name: Install isolated browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/forge-visual" --no-save --package-lock=false playwright@1.51.1
+          "$RUNNER_TEMP/forge-visual/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify studio appearance in Chromium
+        run: |
+          mkdir -p artifacts/forge-browser
+          bun run dev --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/forge-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --silent --fail http://127.0.0.1:4173/ >/dev/null
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/forge-visual/node_modules/playwright" node tests/browser/verify-signature.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-browser-verification
+          path: artifacts/forge-browser/
+          if-no-files-found: warn
+          retention-days: 7
