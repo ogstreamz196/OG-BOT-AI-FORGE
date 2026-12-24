@@ -39,12 +39,11 @@ export function EngineBadge() {
       )}>
         {!online && <WifiOff className="h-3 w-3 shrink-0 text-warning" aria-hidden />}
         <MachineDots />
-        {s.online !== true && <span className="hidden whitespace-nowrap sm:inline">{state}</span>}
+        {s.online !== true && <span className="hidden min-w-0 truncate sm:inline">{state}</span>}
         {s.online && (
-          <span className="hidden min-w-0 items-center gap-1 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono font-normal text-foreground xl:flex">
-            <Cpu className="h-3 w-3 text-primary" />
-            {s.model}
-            {facts && <span className="text-muted-foreground">· {facts}</span>}
+          <span className="hidden min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono font-normal text-foreground xl:flex">
+            <Cpu className="h-3 w-3 shrink-0 text-primary" />
+            <span className="min-w-0 truncate">{s.model}{facts && <span className="text-muted-foreground"> · {facts}</span>}</span>
           </span>
         )}
       </span>
