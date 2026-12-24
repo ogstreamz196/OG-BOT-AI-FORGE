@@ -1386,6 +1386,131 @@ class ForgeSwitchTests(unittest.TestCase):
             self.assertEqual(ogds.kit_engines_left(lambda a, **k: types.SimpleNamespace(stdout=""), True),
                              ["comfyui (port 8188)"])
 
+    def test_only_the_kits_own_ollama_is_stopped(self):
+        t = ogds.kit_ollama_test(r"E:\OFFLINE FORGE\OG BOT", None)
+        self.assertIn("StartsWith('E:\\OFFLINE FORGE\\OG BOT\\', [StringComparison]::OrdinalIgnoreCase)", t)
+        self.assertIn("-not ($_.ExecutablePath -and $_.ExecutablePath.Contains('Local-AI'))", t)  # never the signal engine's
+        self.assertNotIn("ProcessId", t)  # no process of ours recorded: nothing by number
+        t = ogds.kit_ollama_test("C:\\it's", 4321)
+        self.assertIn("'C:\\it''s\\'", t)  # quotes can't break out; always ends in a backslash
+        self.assertIn("$_.ProcessId -eq 4321 -or $_.ParentProcessId -eq 4321", t)  # the copy this server started + runners
+        # restart_ollama sends exactly that test: no "every ollama* process" filter any more.
+        sent = []
+        with mock.patch.object(ogds, "IS_WIN", True), mock.patch.object(ogds, "ollama_pid", lambda: 77), \
+                mock.patch.object(ogds.subprocess, "run", lambda a, **k: sent.append(a[-1])), \
+                mock.patch.object(ogds, "kit_owns_ollama_port", lambda *a, **k: None):
+            ogds.restart_ollama("ultra")
+        self.assertEqual(len(sent), 1)
+        self.assertIn(ogds.kit_ollama_test(ogds.ROOT, 77), sent[0])
+        self.assertNotIn("Name like 'ollama%'", sent[0])
+
+    def test_who_owns_the_ollama_port(self):
+        import types
+        out = lambda text: (lambda a, **k: types.SimpleNamespace(stdout=text))  # noqa: E731
+        self.assertTrue(ogds.kit_owns_ollama_port(out("listen\r\nkit\r\n"), True))
+        self.assertFalse(ogds.kit_owns_ollama_port(out("listen\r\n"), True))  # another Ollama (the app, the engine's)
+        self.assertIsNone(ogds.kit_owns_ollama_port(out(""), True))  # nothing listening
+        self.assertIsNone(ogds.kit_owns_ollama_port(out("listen kit"), False))  # not Windows: can't tell
+
+    def test_signal_engine_sharing_the_forge_ai(self):
+        now = 1_800_000_000
+        live = {"at": "2027-01-15T08:00:00Z", "ai": {"source": "forge", "model": "qwen2.5:1.5b"}}
+        import datetime
+        seen = datetime.datetime(2027, 1, 15, 8, 0, tzinfo=datetime.timezone.utc).timestamp()
+        self.assertEqual(ogds.engine_shared_model(live, seen + 60), "qwen2.5:1.5b")
+        self.assertIsNone(ogds.engine_shared_model(live, seen + 3600))  # engine not running any more
+        self.assertIsNone(ogds.engine_shared_model({**live, "ai": {"source": "own", "model": "x"}}, seen))
+        self.assertEqual(ogds.engine_shared_model({"at": now * 1000, "ai": {"source": "forge", "model": "m"}}, now), "m")
+        self.assertIsNone(ogds.engine_shared_model(None, now))
+        self.assertIsNone(ogds.engine_shared_model({"at": "garbage", "ai": {"source": "forge", "model": "m"}}, now))
+
+    def test_unload_keeps_the_engine_model(self):
+        sent = []
+
+        class R:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"{}"
+        with mock.patch.object(ogds, "ollama_loaded", lambda: ["llama3.2:latest", "qwen2.5-coder:14b"]), \
+                mock.patch.object(ogds.urllib.request, "urlopen", lambda req, **k: (sent.append(req.data), R())[1]), \
+                mock.patch.object(ogds, "log", lambda *a: None):
+            self.assertEqual(ogds.free_ollama_vram("game mode", keep=("llama3.2",)),  # same model, with or without :latest
+                             ["qwen2.5-coder:14b"])
+        self.assertEqual(len(sent), 1)
+
+    def _off(self, owns, live, left=()):
+        calls = {"restart": 0, "free": [], "power": []}
+        with mock.patch.object(ogds, "forge_flag", lambda: os.path.join(tempfile.mkdtemp(), "forge-off")), \
+                mock.patch.object(ogds, "kit_owns_ollama_port", lambda *a, **k: owns), \
+                mock.patch.object(ogds, "engine_live", lambda *a, **k: live), \
+                mock.patch.object(ogds, "free_ollama_vram", lambda why, keep=(): calls["free"].append(keep) or []), \
+                mock.patch.object(ogds, "restart_ollama", lambda t: calls.__setitem__("restart", calls["restart"] + 1)), \
+                mock.patch.object(ogds, "stop_comfy", lambda: None), \
+                mock.patch.object(ogds, "kit_engines_left", lambda *a, **k: list(left)), \
+                mock.patch.object(ogds, "set_power", lambda t, *a, **k: calls["power"].append(t)), \
+                mock.patch.object(ogds.time, "sleep", lambda s: None), mock.patch.object(ogds, "log", lambda *a: None):
+            r = ogds._set_forge(False)
+        return r, calls
+
+    def test_off_keeps_the_signal_engine_running(self):
+        import time as _t
+        live = {"at": _t.time(), "ai": {"source": "forge", "model": "qwen2.5:1.5b"}}
+        r, calls = self._off(True, live, left=["ollama.exe"])  # its Ollama stays up on purpose: not a failure
+        self.assertEqual(calls["restart"], 0)
+        self.assertEqual(calls["free"], [("qwen2.5:1.5b",)])
+        self.assertEqual((r["ok"], r["released"], r["kept_for_signal_engine"]), (True, True, "qwen2.5:1.5b"))
+
+    def test_off_leaves_another_ollama_alone(self):
+        r, calls = self._off(False, {"at": 0, "ai": {"source": "forge", "model": "m"}})
+        self.assertEqual(calls["free"], [])  # not ours: its models aren't unloaded
+        self.assertEqual(calls["restart"], 1)  # still stops the kit's own, if any (by kit_ollama_test)
+        self.assertEqual((r["ok"], r["kept_for_signal_engine"]), (True, None))
+
+    def test_off_reports_what_is_still_running(self):
+        r, calls = self._off(True, None, left=["python.exe"])
+        self.assertEqual(calls["restart"], 2)  # tried twice
+        self.assertEqual((r["ok"], r["released"], r["still_running"]), (False, False, ["python.exe"]))
+
+    def test_desktop_switch_says_what_really_happened(self):
+        m = ogds.forge_message
+        self.assertIn("memory freed", m(False, {"ok": True, "released": True, "still_running": []}))
+        bad = m(False, {"ok": False, "released": False, "still_running": ["python.exe"]})
+        self.assertIn("still running: python.exe", bad)
+        self.assertNotIn("memory freed", bad)
+        self.assertIn("qwen2.5:1.5b stays loaded", m(False, {"released": True, "kept_for_signal_engine": "qwen2.5:1.5b"}))
+        self.assertIn("went wrong: disk", m(False, {"state": "ERROR", "error": "disk"}))
+        self.assertIn("still working", m(False, None))
+        self.assertIn("starting", m(True, {"ok": True, "state": "STARTING"}))
+
+    def test_desktop_switch_never_runs_a_second_off_when_the_server_is_slow(self):
+        import urllib.error
+        said, ran = [], []
+
+        def slow(*a, **k):
+            raise urllib.error.URLError(TimeoutError("timed out"))
+        with mock.patch.object(ogds.urllib.request, "urlopen", slow), \
+                mock.patch.object(ogds, "set_forge", lambda on: ran.append(on) or {}), \
+                mock.patch.object(ogds, "notify", lambda text, **k: said.append(text)):
+            ogds.forge_cli(False)
+        self.assertEqual(ran, [])  # the server is still switching: don't start another switch alongside it
+        self.assertIn("still working", said[0])
+
+        def refused(*a, **k):
+            raise urllib.error.URLError(ConnectionRefusedError())
+        said.clear()
+        with mock.patch.object(ogds.urllib.request, "urlopen", refused), \
+                mock.patch.object(ogds, "set_forge", lambda on: ran.append(on) or {"ok": False, "released": False,
+                                                                                    "still_running": ["ollama.exe"]}), \
+                mock.patch.object(ogds, "notify", lambda text, **k: said.append(text)):
+            ogds.forge_cli(False)
+        self.assertEqual(ran, [False])  # no drive server running: switched off here
+        self.assertIn("still running: ollama.exe", said[0])
+
     def test_off_reports_failure_as_error_state(self):
         def boom(on):
             raise RuntimeError("disk")
