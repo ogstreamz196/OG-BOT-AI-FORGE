@@ -566,7 +566,7 @@ function Studio() {
         )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* An open overlay covers the work area; keep its controls out of keyboard and accessibility navigation. */}
-          <div className="contents" inert={overlay !== null}>
+          <div className="contents" inert={overlay !== null} aria-hidden={overlay !== null || undefined}>
             {/* Create: the AIO gateway, full-width on every size */}
             {view === "create" && (
               <div className="min-h-0 flex-1 overflow-hidden p-3">
