@@ -46,6 +46,7 @@ import {
   type ViewId,
 } from "@/lib/print3d";
 import { drawFrom, drawSteps, lookAt, planSides, sameObject, sizesFor, type ObjectLook } from "@/lib/object-look";
+import { crop, trimBars, zoomTo } from "@/lib/photo-tidy";
 import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type Shape } from "@/lib/print-style";
 import { beastVerified } from "./BeastMode";
 import { ChatFrame } from "./ChatFrame";
@@ -72,6 +73,9 @@ type Model = { comfy: OutFile } | { url: string };
 type Result = { id: string; report: PrintReport; shape: Shape | null; views: PhotoView[]; front: Quarter; match: number | null; printer: PrinterId; session?: string | undefined; stl?: Blob };
 type Cut = { masks: HTMLCanvasElement[]; boxes: Box[]; notes: string[]; views: PhotoView[] };
 
+/** The photo zoomed in on the object, so it's sharp and whatever stands next to it stays out. */
+const closeUp = (c: HTMLCanvasElement, seen: ObjectLook | null, i: number) => crop(c, zoomTo(seen?.boxes?.[i], c.width, c.height));
+
 async function loadPhoto(file: Blob, max = 3072): Promise<Photo> {
   const bmp = await createImageBitmap(file);
   const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -80,9 +84,10 @@ async function loadPhoto(file: Blob, max = 3072): Promise<Photo> {
   canvas.height = Math.round(bmp.height * s);
   canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();
+  const photo = trimBars(canvas); // a screenshot of a photo: the black bars go
   // Kept as added, so a chat opened later has the same photo; only a huge file is packed smaller.
   const small = file.size > 12_000_000 ? await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.95)) : null;
-  return { canvas, url: canvas.toDataURL("image/jpeg", 0.8), file: small ?? file };
+  return { canvas: photo, url: photo.toDataURL("image/jpeg", 0.8), file: small ?? file };
 }
 
 /** A tiny picture of the front photo, so the job is easy to spot in the history. */
@@ -449,10 +454,11 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   };
 
   /** Cut the object out of every photo on the graphics card. */
-  const findObject = async (stamp: string, signal: AbortSignal): Promise<Cut> => {
+  const findObject = async (stamp: string, signal: AbortSignal, seen: ObjectLook | null): Promise<Cut> => {
     const comfy = `${base}/comfy`;
     const files = [];
-    for (const v of used) files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
+    const close = used.map((v, i) => closeUp(photos[v.id]!.canvas, seen, i));
+    for (const [i, v] of used.entries()) files.push(await upload(comfy, close[i]!, `og-print-${stamp}-${v.id}.png`));
     const cut = await comfyRun(cutoutWorkflow(files), "Finding the object in your photos", signal);
     if (cut.error) throw new Error(cut.error);
     const out: Cut = { masks: [], boxes: [], notes: [], views: [] };
@@ -460,7 +466,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       const f = nodeFiles(cut.history, cut.id, `mask${i}`)[0];
       const blob = f && (await fetch(viewUrl(comfy, f)).then((r) => (r.ok ? r.blob() : null)));
       if (!blob) throw new Error("The cut-out didn't come back from ComfyUI. Try again.");
-      const photo = photos[v.id]!.canvas;
+      const photo = close[i]!;
       const bmp = await createImageBitmap(blob);
       const m = document.createElement("canvas");
       m.width = photo.width;
@@ -536,9 +542,11 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
         // Only the photos travel; the Pocket 4 does every step itself, so this device can sleep (kit 1.9.28).
         const stamp = Date.now().toString(36);
         const files: string[] = [];
-        for (const v of used) {
+        for (const [i, v] of used.entries()) {
+          const photo = closeUp(photos[v.id]!.canvas, seen, i);
+          if (Math.max(photo.width, photo.height) < 700) setWarn((w) => [...w, `The object is only about ${Math.max(photo.width, photo.height)} pixels wide in the ${v.label.toLowerCase()} photo, so fine detail is lost. Use the original photo instead of a screenshot of it, or take it closer.`]);
           setStep(`Sending the ${v.label.toLowerCase()} photo to the Pocket 4`);
-          files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
+          files.push(await upload(comfy, photo, `og-print-${stamp}-${v.id}.png`));
         }
         // Known object: every side the photos don't show straight on is drawn first, so its depth isn't a guess.
         const real = setup?.real ? sizesFor(seen) : null;
@@ -600,11 +608,11 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       if (!token) throw new Error("Meshy needs your D.EV Google sign-in.");
       const seen = await lookFirst(signal);
       // The cut-outs only serve the colours and the outline check here, so carry on without them.
-      const cut = await findObject(Date.now().toString(36), signal).catch(() => null);
+      const cut = await findObject(Date.now().toString(36), signal, seen).catch(() => null);
       if (signal.aborted) return;
       setWarn((w) => [...w, ...(cut?.notes ?? [])]);
       setStep("Sending the photos to Meshy");
-      const images = used.map((v) => photos[v.id]!.canvas.toDataURL("image/jpeg", 0.92));
+      const images = used.map((v, i) => closeUp(photos[v.id]!.canvas, seen, i).toDataURL("image/jpeg", 0.92));
       const url = await meshyModel(token, images, (p) => setStep(`Meshy is building it · ${p}%`), signal);
       const views = cut?.views ?? [];
       setViews(views);

@@ -38,12 +38,13 @@ describe("Print 3D works out what the object is first", () => {
       asked.push(m.images?.length ?? 0);
       const photo = { angle: "rear", front_points: "right", shows: "badge", same_object: true };
       const c = m.images?.length === 2 ? { name: "Smart", kind: "car", sure: "high", photos: [photo, photo], same_sides: true, length_mm: 2500, width_mm: 1600, height_mm: 1400, colours: [] }
-        : m.images ? { front_visible: true, rear_visible: false, side_visible: true, front_end_is: "at the left of the picture" } : { length_mm: 2700, width_mm: 1660, height_mm: 1550 };
+        : m.images ? { front_visible: true, rear_visible: false, side_visible: true, front_end_is: "at the left of the picture", bbox_2d: [300, 200, 900, 900] } : { length_mm: 2700, width_mm: 1660, height_mm: 1550 };
       return new Response(JSON.stringify({ message: { content: JSON.stringify(c) } }));
     }) as unknown as typeof fetch;
     const l = await lookAt({ ollamaUrl: "http://x", images: ["a", "b"], sides: ["Front", "Back"], hint: "", fetchFn });
     expect(asked).toEqual([2, 1, 1, 0, 0, 0]);
     expect([l.angles, l.noses]).toEqual([["front three-quarter", "front three-quarter"], ["left", "left"]]);
+    expect(l.boxes).toEqual([[300, 200, 900, 900], [300, 200, 900, 900]]);
     expect(l.sizes).toHaveLength(2);
   });
 

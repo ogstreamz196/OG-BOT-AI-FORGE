@@ -202,6 +202,128 @@ def meshfix(v, f):
     return np.asarray(fx.points, dtype=np.float64), ff.astype(np.int64)
 
 
+def contour(field, origin, pitch: float):
+    """The closed surface where a 3D grid of numbers crosses 0 (above 0 is inside), as (points, faces). Each cube is cut into
+    six tetrahedra, so the result is always a proper solid, whatever the shape."""
+    import numpy as np
+    f = np.pad(np.asarray(field, dtype=np.float32), 1, constant_values=-1.0)
+    f[f == 0] = -1e-6
+    nx, ny, nz = f.shape
+    inside = f > 0
+    lo = hi = inside[:-1, :-1, :-1]
+    step = [(a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1)]
+    for a, b, c in step[1:]:
+        part = inside[a:nx - 1 + a, b:ny - 1 + b, c:nz - 1 + c]
+        lo, hi = lo & part, hi | part
+    cube = np.argwhere(hi & ~lo)
+    if not len(cube):
+        return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64)
+    base = cube[:, 0] * (ny * nz) + cube[:, 1] * nz + cube[:, 2]
+    jump = {(1, 0, 0): ny * nz, (0, 1, 0): nz, (0, 0, 1): 1}
+    flat, tris = f.ravel(), []
+    axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    for i, j, k, even in ((0, 1, 2, True), (1, 2, 0, True), (2, 0, 1, True), (0, 2, 1, False), (1, 0, 2, False), (2, 1, 0, False)):
+        a = base
+        b = a + jump[axes[i]]
+        c = b + jump[axes[j]]
+        d = c + jump[axes[k]]
+        q = np.stack([a, b, c, d] if even else [a, c, b, d], 1)
+        case = (flat[q] > 0) @ np.array([1, 2, 4, 8])
+        for n, faces in TETRA.items():
+            t = q[case == n]
+            for face in faces if len(t) else ():
+                tris.append(np.stack([np.sort(t[:, list(e)], 1) for e in face], 1))
+    edges = np.concatenate(tris)                                # (faces, 3 corners, 2 grid points)
+    key = edges[..., 0] * np.int64(f.size) + edges[..., 1]
+    ids, index = np.unique(key.ravel(), return_inverse=True)
+    p, q = ids // f.size, ids % f.size
+    at = lambda n: np.stack([n // (ny * nz), n // nz % ny, n % nz], 1).astype(np.float64)  # noqa: E731
+    t = np.clip(flat[p] / (flat[p] - flat[q]), 0.02, 0.98)[:, None]
+    pts = (at(p) * (1 - t) + at(q) * t - 1) * pitch + np.asarray(origin)
+    return pts, index.reshape(-1, 3)
+
+
+# Which way the surface cuts a tetrahedron (corners 0-3), for every mix of corners inside (bit n = corner n): facing outwards.
+TETRA = {
+    1: [((0, 1), (0, 2), (0, 3))], 14: [((0, 1), (0, 3), (0, 2))],
+    2: [((1, 0), (1, 3), (1, 2))], 13: [((1, 0), (1, 2), (1, 3))],
+    4: [((2, 0), (2, 1), (2, 3))], 11: [((2, 0), (2, 3), (2, 1))],
+    8: [((3, 0), (3, 2), (3, 1))], 7: [((3, 0), (3, 1), (3, 2))],
+    3: [((0, 2), (0, 3), (1, 3)), ((0, 2), (1, 3), (1, 2))], 12: [((0, 2), (1, 3), (0, 3)), ((0, 2), (1, 2), (1, 3))],
+    5: [((0, 1), (2, 1), (2, 3)), ((0, 1), (2, 3), (0, 3))], 10: [((0, 1), (2, 3), (2, 1)), ((0, 1), (0, 3), (2, 3))],
+    9: [((0, 1), (0, 2), (3, 2)), ((0, 1), (3, 2), (3, 1))], 6: [((0, 1), (3, 2), (0, 2)), ((0, 1), (3, 1), (3, 2))],
+}
+
+
+REBUILD_CELLS = 260        # how fine the grid is when a surface has to be rebuilt
+
+
+def rebuild(mesh):
+    """The last way to close a surface that nothing else could: fill it in on a fine 3D grid. None when nothing is left."""
+    import numpy as np
+    import trimesh
+    from scipy import ndimage
+    pitch = float(mesh.extents.max()) / REBUILD_CELLS
+    if pitch <= 0:
+        return None
+    pad = 5
+    pts, _ = trimesh.sample.sample_surface(mesh, int(min(4_000_000, 6 * mesh.area / pitch ** 2 + 1000)), seed=7)
+    pts = np.vstack([pts, mesh.vertices])
+    origin = mesh.bounds[0] - pad * pitch
+    shape = np.ceil(mesh.extents / pitch).astype(int) + 2 * pad + 1
+    grid = np.zeros(shape, dtype=bool)
+    grid[tuple(np.clip(((pts - origin) / pitch).round().astype(int), 0, shape - 1).T)] = True
+    away = ndimage.distance_transform_edt(~grid).astype(np.float32)
+    full = grid
+    for reach in (3, 8, 16):                                    # bridge small gaps first, bigger ones only if it still leaks
+        wide = ndimage.binary_fill_holes(np.pad(away <= reach, reach + 1))
+        k = reach + 1
+        full = (ndimage.distance_transform_edt(wide) > reach)[k:-k, k:-k, k:-k] | grid
+        if full.sum() > 3 * grid.sum():
+            break
+    soft = ndimage.gaussian_filter(full.astype(np.float32), 0.8) - 0.4
+    v, f = contour(soft, origin, pitch)
+    return to_manifold(v, f) if len(f) else None
+
+
+def thicken(mesh, solid, min_wall: float, samples: int = 120_000):
+    """Add material only where walls are thinner than the printer can make: a round bead along the middle of each thin spot.
+    Everything else keeps its exact surface. None when it didn't work."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+    pts, idx = trimesh.sample.sample_surface(mesh, samples, seed=11)
+    inward = -mesh.face_normals[idx]
+    seg = float(mesh.scale) * 2
+    mid = []
+    for p, d in zip(pts, inward):
+        hits = solid.ray_cast(tuple(p + d * 1e-4), tuple(p + d * seg))
+        if hits and hits[0].distance * seg < min_wall * 1.05:
+            mid.append(p + d * hits[0].distance * seg / 2)
+    if not mid:
+        return None
+    mid = np.asarray(mid)
+    radius = min_wall * 0.68
+    pitch = max(min_wall * 0.4, (float(np.prod(np.ptp(mid, axis=0) + 4 * min_wall)) / 40e6) ** (1 / 3))
+    origin = mid.min(0) - radius - 2 * pitch
+    shape = np.ceil((np.ptp(mid, axis=0) + 2 * radius) / pitch).astype(int) + 5
+    seed = np.zeros(shape, dtype=bool)
+    seed[tuple(((mid - origin) / pitch).round().astype(int).T)] = True
+    near = np.argwhere(ndimage.binary_dilation(seed, iterations=int(np.ceil(radius / pitch)) + 1, structure=np.ones((3, 3, 3), dtype=bool)))
+    field = np.full(shape, -1.0, dtype=np.float32)
+    field[tuple(near.T)] = (radius - cKDTree(mid).query(near * pitch + origin, workers=-1)[0]).astype(np.float32)
+    v, f = contour(field, origin, pitch)
+    bead = to_manifold(v, f) if len(f) else None
+    if bead is None:
+        return None
+    if hasattr(bead, "simplify"):
+        bead = bead.simplify(min_wall * 0.04)
+    out = (solid + bead).trim_by_plane((0, 0, 1), 0.0)           # still flat on the bed
+    return out if out.status() == manifold3d.Error.NoError and not out.is_empty() else None
+
+
 def slicer_ok(stl_path: str) -> bool:
     """Read the saved STL the way slicers do (points joined only when exactly equal) and demand a closed solid:
     every edge shared by exactly two faces, facing consistently, positive volume, and manifold3d agrees."""
@@ -434,6 +556,7 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
 
     solid = to_manifold(mesh.vertices, mesh.faces)
     if solid is None:
+        raw = mesh.copy()
         trimesh.repair.fix_normals(mesh)
         fv, ff = meshfix(mesh.vertices, mesh.faces)
         mesh = trimesh.Trimesh(fv, ff, process=True)
@@ -441,7 +564,13 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
         rep["notes"].append("Closed holes and fixed the surface so it's one solid.")
         rep["repaired"] = True
     if solid is None:
-        return block("The surface couldn't be closed into a solid. Try a clearer photo of the whole object.")
+        # The owner, 24 Dec: a print stopped here. Fill it in on a grid instead of giving up.
+        solid = rebuild(raw)
+        if solid is None:
+            return block("The surface couldn't be closed into a solid. Try a clearer photo of the whole object.")
+        mesh = trimesh.Trimesh(*from_manifold(solid), process=False)
+        rep["notes"].append("The surface had gaps that couldn't be patched, so it was filled in and rebuilt as one solid. The finest details are softer.")
+        rep["rebuilt"] = True
 
     # The real object's proportions, when the studio knows what it is.
     sizes = read_sizes(real)
@@ -521,6 +650,19 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
         thin = float((t < min_wall).mean())
         rep["thin_share"] = round(thin, 3)
         rep["thinnest_mm"] = round(float(np.percentile(t, 2)), 2)
+        if thin > THIN_LIMIT:
+            # The owner, 24 Dec: "17% of it is thinner than 1.0 mm" stopped a print. Make those parts sturdy instead.
+            sturdy = thicken(mesh, solid, min_wall)
+            if sturdy is not None:
+                m2 = trimesh.Trimesh(*from_manifold(sturdy), process=False)
+                t2 = wall_thickness(m2, sturdy)
+                thin2 = float((t2 < min_wall * 0.95).mean()) if len(t2) else 1.0
+                if m2.is_watertight and thin2 <= THIN_LIMIT and not too_big(m2.extents, printer):
+                    rep["notes"].append(f"{thin:.0%} of it was thinner than {min_wall} mm, so those parts were thickened to print properly.")
+                    rep["thickened"] = round(thin, 3)
+                    mesh, solid, t, thin = m2, sturdy, t2, thin2
+                    rep.update(size_mm=[round(float(x), 1) for x in mesh.extents], volume_cm3=round(float(solid.volume()) / 1000, 2),
+                               faces_out=int(len(mesh.faces)), thin_share=round(thin, 3), thinnest_mm=round(float(np.percentile(t, 2)), 2))
         if thin > THIN_LIMIT:
             need = height_mm * min_wall / max(float(np.percentile(t, THIN_LIMIT * 100)), 1e-6)
             rep["min_height_mm"] = int(np.ceil(need / 5) * 5)

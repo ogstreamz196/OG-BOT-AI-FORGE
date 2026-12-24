@@ -22,6 +22,8 @@ export type ObjectLook = {
   noses?: Nose[];
   /** False for a photo of something else: it's left out. */
   same?: boolean[];
+  /** Where the object is in each photo, 0 to 1000: left, top, right, bottom. The photo is cropped to it, so a car parked next to it stays out. */
+  boxes?: (number[] | null)[];
   /** What each photo adds that the others don't show. */
   adds?: string[];
   /** Left and right look the same (cars, faces, bottles): one drawn side does for both. */
@@ -152,6 +154,7 @@ export function angleFrom(v: Seen, first: Angle): Angle {
 async function lookAngles(chat: string, l: ObjectLook, images: string[], signal: AbortSignal | null, fetchFn: typeof fetch): Promise<ObjectLook> {
   const yes = { type: "boolean" };
   const angles = [...l.angles];
+  const boxes: (number[] | null)[] = images.map(() => null);
   const noses = [...(l.noses ?? angles.map((): Nose => "camera"))];
   for (const [i, image] of images.entries()) {
     try {
@@ -164,15 +167,17 @@ async function lookAngles(chat: string, l: ObjectLook, images: string[], signal:
           stream: false,
           format: {
             type: "object",
-            properties: { front_visible: yes, rear_visible: yes, side_visible: yes, front_end_is: { type: "string", enum: ["at the left of the picture", "at the right of the picture", "in the middle"] } },
-            required: ["front_visible", "rear_visible", "side_visible", "front_end_is"],
+            properties: { front_visible: yes, rear_visible: yes, side_visible: yes, front_end_is: { type: "string", enum: ["at the left of the picture", "at the right of the picture", "in the middle"] }, bbox_2d: { type: "array", items: { type: "integer" }, minItems: 4, maxItems: 4 } },
+            required: ["front_visible", "rear_visible", "side_visible", "front_end_is", "bbox_2d"],
           },
-          options: { temperature: 0, num_predict: 80 },
-          messages: [{ role: "user", images: [image], content: "Main object in this photo. front_visible: can you see its front face (for a car: headlights and grille)? rear_visible: can you see its back face (for a car: tail lights and boot)? side_visible: can you see along its flank (for a car: doors and both wheels of one side)? front_end_is: where in the picture is its front end? JSON only." }],
+          options: { temperature: 0, num_predict: 120 },
+          messages: [{ role: "user", images: [image], content: "Main object in this photo. front_visible: can you see its front face (for a car: headlights and grille)? rear_visible: can you see its back face (for a car: tail lights and boot)? side_visible: can you see along its flank (for a car: doors and both wheels of one side)? front_end_is: where in the picture is its front end? bbox_2d: the box round the whole of that object, not anything next to it, as [x1, y1, x2, y2] from 0 to 1000. JSON only." }],
         }),
       });
       const d = JSON.parse(((await r.json()) as { message?: { content?: string } }).message?.content ?? "") as Record<string, unknown>;
       if (typeof d["front_visible"] !== "boolean") continue;
+      const box = d["bbox_2d"];
+      if (Array.isArray(box) && box.length === 4 && box.every((v) => typeof v === "number")) boxes[i] = box as number[];
       const at = String(d["front_end_is"]);
       noses[i] = at.includes("left") ? "left" : at.includes("right") ? "right" : "camera";
       angles[i] = angleFrom({ front: d["front_visible"], rear: d["rear_visible"] === true, side: d["side_visible"] === true }, angles[i]!);
@@ -180,7 +185,7 @@ async function lookAngles(chat: string, l: ObjectLook, images: string[], signal:
       if (signal?.aborted) throw e; // the first look's answer stays
     }
   }
-  return { ...l, angles, noses };
+  return { ...l, angles, noses, boxes };
 }
 
 /** Ask for the size again by name alone, three times: the picture misleads it for some things, its memory for others. */

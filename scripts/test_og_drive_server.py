@@ -2386,10 +2386,19 @@ class PrintCheckTests(unittest.TestCase):
 
     def test_thin_is_blocked_with_the_height_that_works(self):
         thin = trimesh.creation.box((1, 1, 0.01))
-        r = self.go(thin)
-        self.assertFalse(r["ok"]); self.assertFalse(self.has_files())
-        self.assertGreaterEqual(r["min_height_mm"], 100)
-        self.assertTrue(self.go(thin, r["min_height_mm"] + 5)["ok"])
+        with unittest.mock.patch.object(ogp, "thicken", return_value=None):  # when it can't be made sturdy
+            r = self.go(thin)
+            self.assertFalse(r["ok"]); self.assertFalse(self.has_files())
+            self.assertGreaterEqual(r["min_height_mm"], 100)
+            self.assertTrue(self.go(thin, r["min_height_mm"] + 5)["ok"])
+
+    def test_thin_is_made_sturdy_first(self):
+        """Kit 1.9.44: a 0.5 mm sheet on a 1 mm printer is thickened, and the saved file really is thick enough."""
+        r = self.go(trimesh.creation.box((1, 1, 0.01)))
+        self.assertTrue(r["ok"], r); self.assertIn("thickened", r)
+        m = trimesh.load(os.path.join(self.out, "model.stl"))
+        t = ogp.wall_thickness(m, ogp.to_manifold(m.vertices, m.faces))
+        self.assertLessEqual(float((t < 0.95).mean()), ogp.THIN_LIMIT)
 
     def test_relax_calms_the_surface_but_keeps_shape_and_size(self):
         import numpy as np

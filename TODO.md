@@ -60,6 +60,7 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
   later Claude can delete the `_lovable.offline` TXT record (kept for now so rollback stays easy).
 - [x] **Print 3D runs on the Pocket 4 by itself (kit 1.9.29)**: the phone only sends the photos; close it and open the model on the laptop from Job history. Left: photo changes ("change the photos with words") and the outline match still need the studio open.
 - [x] **Print 3D works out what the object is first (kit 1.9.42)**: real proportions, missing sides drawn, best try kept, colours from every side.
+- [x] **Print 3D no longer stops on thin or broken shapes, and copes with phone screenshots (kit 1.9.44)**. Left: the owner remakes the Smart on the docked Pocket.
 - [ ] **[you] Make the Smart car again** on the docked Pocket once the 6 GB vision model is in: check "OG BOT sees", then "Make it on my GPU".
 - [ ] **[you] Try Print 3D from the phone**: start it, lock the phone, open the studio on the laptop: Job history shows it running on the Pocket, then the model opens.
 - [x] **C part 2 (kit 1.9.30)**: every download pinned to an exact version and checked by SHA-256 (ComfyUI, Ollama, cloudflared, custom nodes at their installed commit, image models); self-repair treats error reports as untrusted (`docs/SECURITY_REMEDIATION.md`).
