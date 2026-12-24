@@ -10,8 +10,6 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-- [UI] `feature/forge-original-colours`: owner's 2026-12-24 instruction to keep original colours and remove preview appearance toggle; scoped studio route, appearance component/styles, Settings tab styling, browser tests and handover only. No engine, account, kit, security or infrastructure changes. Independent CI and screenshot review required before merge.
-
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
 ## 🛠 Infrastructure directive (owner, 2026-12-24): phases B–J, one PR each
@@ -181,6 +179,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-24 · PR #21 owner instruction: keep original studio colours only; removed alternate appearance component, toggle and CSS, retire its browser-local preference on every launch, preserve existing hardware-indicator colours, 44px wrapping Settings tabs and covered-workspace keyboard/assistive accessibility. Verified code `c466227`: 389 Vitest tests, TypeScript, production build and Chromium at 390×844, 844×390 and 1440×900; all six screenshots inspected. Publication and live verification remain separate from merge.
 
 - 2026-12-24 · PR #19 appearance preview verified at `fb332de`: Original (default) and Signature in Settings, local persistence, machine accent preservation, responsive Settings tabs with 44px controls, and covered work area removed from keyboard and assistive navigation. TypeScript, 389 Vitest tests, production build, and isolated Chromium checks at 390×844, 844×390 and 1440×900 passed; 12 screenshots reviewed. See `docs/SIGNATURE_DESIGN.md` for release evidence. Merge and live production verification are separate.
 
