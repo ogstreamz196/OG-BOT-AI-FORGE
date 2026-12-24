@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // Every computer updates its kit itself when VERSION goes up (og-drive-server.py, kit 1.8.0+).
 // A kit change without a new VERSION would never reach them, so this fails until both move together.
 const DIR = join(__dirname, "../../scripts");
-const FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "launch-hub.bat", "start_ollama.bat", "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"];
+const FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "launch-hub.bat", "start_ollama.bat", "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"];
 
 describe("drive kit self-update", () => {
   it("kit files only change together with a new VERSION", () => {

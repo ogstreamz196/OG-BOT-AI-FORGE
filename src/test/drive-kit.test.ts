@@ -13,6 +13,7 @@ describe("drive kit (plug in and go)", () => {
       "og_clear.py",
       "og_jobs.py",
       "og_print.py",
+      "og_queue.py",
       "og_self_repair.py",
       "start_ollama.bat",
       "uninstall-autostart.bat",

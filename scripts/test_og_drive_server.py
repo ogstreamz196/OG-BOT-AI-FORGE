@@ -28,6 +28,15 @@ class T(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
         self.assertNotIn('"--highvram"', src)
 
+    def test_job_inbox_picks_a_docked_machine(self):
+        """Kit 1.9.31: the Intel hands queued GPU jobs only to a docked machine with the Forge on."""
+        self.assertEqual(ogds.inbox_ready({"tier": "ultra", "services": {"comfyui": True}}), "ready")
+        self.assertEqual(ogds.inbox_ready({"tier": "ultra", "services": {"comfyui": False}}), "start")
+        self.assertEqual(ogds.inbox_ready({"tier": "ultra", "forge_off": True, "services": {"comfyui": True}}), "")
+        self.assertEqual(ogds.inbox_ready({"tier": "handheld", "services": {"comfyui": True}}), "")
+        self.assertEqual(ogds.inbox_ready(None), "")
+        self.assertIn("og_queue.py", ogds.KIT_FILES)
+
     def test_beast_mode_power_plans(self):
         self.assertEqual(ogds.POWER_PLANS, {"ultra": "SCHEME_MIN", "handheld": "SCHEME_BALANCED"})
 

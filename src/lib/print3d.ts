@@ -434,3 +434,83 @@ export async function waitForComfy(
     if (opts.signal?.aborted) throw new DOMException("Stopped", "AbortError");
   }
 }
+
+// ── The Intel PC's job inbox (kit 1.9.31; the owner, 2026-12-24: "Intel should receive every job and hold it in a
+// queue to distribute it to gpu when docked"). With the RTX 5080 away, Print 3D sends the photos and the plan to the
+// always-on Intel PC, which hands them to the Pocket 4 the moment it's docked. Nothing goes to a paid service.
+
+export type QueuedJob = {
+  id: string;
+  kind: "print";
+  title: string;
+  state: "waiting" | "sending" | "sent" | "failed" | "cancelled";
+  note?: string;
+  created?: number;
+  sent_to?: string | null;
+  print_id?: string | null;
+  error?: string | null;
+  position?: number;
+};
+
+/** The photo names ComfyUI keeps for a queued job (it uploads with overwrite, so the name stays). */
+export const queuePhotoName = (stamp: string, view: string) => `og-print-${stamp}-${view}.png`;
+
+/** What the Intel PC is told: the same plan the Pocket 4 runs, plus the photos as PNG (base64). */
+export function queueBody(o: {
+  title: string;
+  stamp: string;
+  photos: { id: ViewId; label: string; png: string }[];
+  tries: number;
+  height_mm: number;
+  printer: string;
+  seed?: () => number;
+}) {
+  const seed = o.seed ?? (() => Math.floor(Math.random() * 2 ** 31));
+  const files = o.photos.map((p) => queuePhotoName(o.stamp, p.id));
+  const sides = o.photos.map((p) => ({ id: p.id, file: `og-print-${o.stamp}-${p.id}-cut.png` }));
+  const shapes = Array.from({ length: o.tries }, () => {
+    const s = seed();
+    return [shapeWorkflow(sides, s, 1536), shapeWorkflow(sides, s, 1024)];
+  });
+  return {
+    kind: "print" as const,
+    title: o.title,
+    photos: o.photos.map((p, i) => ({ name: files[i]!, png: p.png })),
+    make: {
+      photos: o.photos.map((p, i) => ({ id: p.id, file: files[i]!, cut: sides[i]!.file, label: p.label })),
+      cutout: cutoutWorkflow(files),
+      shapes,
+      height_mm: o.height_mm,
+      printer: o.printer,
+    },
+  };
+}
+
+export async function sendToQueue(intel: string, body: ReturnType<typeof queueBody>, fetchFn: typeof fetch = fetch): Promise<QueuedJob> {
+  const r = await fetchFn(`${intel}/og/queue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = (await r.json().catch(() => ({}))) as QueuedJob & { error?: string };
+  if (r.status === 404 || r.status === 503) throw new Error("The Intel PC hasn't got the job inbox yet. It updates itself within 30 minutes: try again then.");
+  if (!r.ok) throw new Error(d.error || "The Intel PC didn't take the job. Try again.");
+  return d;
+}
+
+export async function listQueue(intel: string, fetchFn: typeof fetch = fetch): Promise<QueuedJob[]> {
+  const r = await fetchFn(`${intel}/og/queue`).catch(() => null);
+  if (!r?.ok) return [];
+  const d = (await r.json().catch(() => ({}))) as { jobs?: QueuedJob[] };
+  return Array.isArray(d.jobs) ? d.jobs : [];
+}
+
+export async function cancelQueued(intel: string, id: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  const r = await fetchFn(`${intel}/og/queue/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || "It couldn't be cancelled.");
+}
+
+/** One line about a queued job, in plain words. */
+export function queueLine(j: QueuedJob): string {
+  if (j.state === "waiting") return `Waiting for the RTX 5080${j.position ? ` (number ${j.position} in line)` : ""}`;
+  if (j.state === "sending") return "Sending it to the Pocket 4";
+  if (j.state === "sent") return "Being made on the Pocket 4";
+  if (j.state === "failed") return j.error ? `Couldn't be handed over: ${j.error}` : "Couldn't be handed over";
+  return "Cancelled";
+}
