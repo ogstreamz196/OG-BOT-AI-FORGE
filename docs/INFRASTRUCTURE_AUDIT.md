@@ -70,8 +70,8 @@ All ten were still present on 2026-12-24 (line numbers are today's). Status: **c
 **More found in Phase A** (to fix in the phase shown):
 
 - A1 (C): the LAN signature covers time, method and path, **not the body**, and a captured request can be replayed within `LAN_SKEW_S` (no nonce).
-- A2 (B): **FORGE OFF does not survive a restart**: `forge_is_off` deletes the flag when the computer booted after it was written. The directive requires OFF to persist.
-- A3 (B): FORGE OFF frees Ollama and ComfyUI and sets the power plan to Balanced, but doesn't stop queued jobs, the self-repair loop, beast-model downloads or watchdogs explicitly, doesn't verify that memory was released, and has no STARTING/READY/BUSY/STOPPING/DEGRADED/ERROR states. It also sets "handheld" power rather than restoring the plan Forge replaced.
+- A2 (B, **fixed in kit 1.9.25**): **FORGE OFF did not survive a restart**: `forge_is_off` deletes the flag when the computer booted after it was written. The directive requires OFF to persist.
+- A3 (B, **mostly fixed in kit 1.9.25**, see `docs/FORGE_LIFECYCLE.md` for what's left): FORGE OFF frees Ollama and ComfyUI and sets the power plan to Balanced, but doesn't stop queued jobs, the self-repair loop, beast-model downloads or watchdogs explicitly, doesn't verify that memory was released, and has no STARTING/READY/BUSY/STOPPING/DEGRADED/ERROR states. It also sets "handheld" power rather than restoring the plan Forge replaced.
 - A4 (A): no CI on pull requests, Python untested in CI, no `permissions:` blocks.
 
 ## 5. Plan (each phase = its own PR, checks run, handover updated)

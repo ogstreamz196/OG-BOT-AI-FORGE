@@ -1,6 +1,7 @@
 import os
 """Self-test for og-drive-server.py:  python test_og_drive_server.py"""
-import importlib.util, os, shutil, unittest
+import importlib.util, os, shutil, tempfile, unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("ogds", os.path.join(os.path.dirname(__file__), "og-drive-server.py"))
 ogds = importlib.util.module_from_spec(spec); spec.loader.exec_module(ogds)
@@ -636,10 +637,31 @@ class BeastTuneTests(unittest.TestCase):
                 return types.SimpleNamespace(returncode=0 if "/overlaysetactive" not in args or overlay else 1, stdout=out)
             return run
         high, bal = "GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "GUID: 381b4222-f694-41f0-9685-ff5bb260df2e"
-        self.assertIn("High performance", ogds.set_power("ultra", runner(high, True), True))
-        self.assertIn("Best performance", ogds.set_power("ultra", runner(bal, True), True))
-        self.assertIn("kept its own", ogds.set_power("ultra", runner(bal, False), True))
-        self.assertIn("Balanced", ogds.set_power("handheld", runner(bal, True), True))
+        with tempfile.TemporaryDirectory() as d:
+            note = os.path.join(d, "power-before")
+            self.assertIn("High performance", ogds.set_power("ultra", runner(high, True), True, note))
+            self.assertFalse(os.path.exists(note))  # already High performance: nothing to put back
+            self.assertIn("Best performance", ogds.set_power("ultra", runner(bal, True), True, note))
+            self.assertIn("kept its own", ogds.set_power("ultra", runner(bal, False), True, note))
+            self.assertIn("Balanced", ogds.set_power("handheld", runner(bal, True), True, os.path.join(d, "none")))
+
+    def test_power_plan_put_back_as_it_was(self):
+        import types
+        mine = "GUID: 11111111-2222-3333-4444-555555555555  (My gaming plan)"
+        calls = []
+        def run(args, **k):
+            calls.append(args[1:])
+            return types.SimpleNamespace(returncode=0, stdout=mine if "/getactivescheme" in args else "")
+        with tempfile.TemporaryDirectory() as d:
+            note = os.path.join(d, "power-before")
+            ogds.set_power("ultra", run, True, note)
+            ogds.set_power("ultra", run, True, note)  # docked again: still remembers the owner's plan
+            with open(note, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "11111111-2222-3333-4444-555555555555")
+            self.assertIn("put back", ogds.set_power("handheld", run, True, note))
+            self.assertIn(["/setactive", "11111111-2222-3333-4444-555555555555"], calls)
+            self.assertFalse(os.path.exists(note))
+        self.assertIsNone(ogds.scheme_guid("nothing here"))
 
     def test_stays_awake_only_when_needed(self):
         self.assertTrue(ogds.awake_wanted("intel", False, False))
@@ -1294,10 +1316,41 @@ class HomeLinkTests(unittest.TestCase):
 
 
 class ForgeSwitchTests(unittest.TestCase):
-    def test_off_until_restart(self):
-        self.assertTrue(ogds.forge_off_active(2000, 1000))       # switched off after the last start
-        self.assertFalse(ogds.forge_off_active(500, 1000))       # the computer restarted since: on again
-        self.assertFalse(ogds.forge_off_active(None, 1000))
+    def test_off_survives_restarts(self):
+        self.assertTrue(ogds.forge_off_active(2000))   # off until FORGE ON, whenever the PC last started
+        self.assertTrue(ogds.forge_off_active(0))
+        self.assertFalse(ogds.forge_off_active(None))
+
+    def test_states(self):
+        st = ogds.forge_state_of
+        self.assertEqual(st(True, "stopping", None, True, False, False, False), "STOPPING")
+        self.assertEqual(st(True, None, "boom", False, True, False, False), "OFF")
+        self.assertEqual(st(False, "starting", None, False, True, False, False), "STARTING")
+        self.assertEqual(st(False, None, "boom", True, False, False, False), "ERROR")
+        self.assertEqual(st(False, None, None, False, False, False, False), "DEGRADED")  # Ollama down
+        self.assertEqual(st(False, None, None, True, True, False, False), "DEGRADED")   # ComfyUI wanted, down
+        self.assertEqual(st(False, None, None, True, True, True, True), "BUSY")
+        self.assertEqual(st(False, None, None, True, False, False, False), "READY")
+        self.assertTrue(set(ogds.FORGE_STATES) >= {"OFF", "STARTING", "READY", "BUSY", "STOPPING", "DEGRADED", "ERROR"})
+
+    def test_release_check_names_what_is_left(self):
+        import types
+        run = lambda args, **k: types.SimpleNamespace(returncode=0, stdout="ollama.exe\r\npython.exe\r\n")  # noqa: E731
+        with mock.patch.object(ogds, "port_open", lambda port, *a, **k: False):
+            self.assertEqual(ogds.kit_engines_left(run, True), ["ollama.exe", "python.exe"])
+            self.assertEqual(ogds.kit_engines_left(lambda a, **k: types.SimpleNamespace(stdout=""), True), [])
+        with mock.patch.object(ogds, "port_open", lambda port, *a, **k: port == ogds.COMFY_PORT):
+            self.assertEqual(ogds.kit_engines_left(lambda a, **k: types.SimpleNamespace(stdout=""), True),
+                             ["comfyui (port 8188)"])
+
+    def test_off_reports_failure_as_error_state(self):
+        def boom(on):
+            raise RuntimeError("disk")
+        with mock.patch.object(ogds, "_set_forge", boom), mock.patch.object(ogds, "log", lambda *a: None):
+            r = ogds.set_forge(False)
+        self.assertEqual((r["ok"], r["state"]), (False, "ERROR"))
+        self.assertIsNone(ogds.state["forge_phase"])
+        ogds.state["forge_error"] = None
 
     def test_flag_and_503(self):
         import tempfile, threading, urllib.request, urllib.error
@@ -1318,12 +1371,11 @@ class ForgeSwitchTests(unittest.TestCase):
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/ollama/api/tags", timeout=5)
             self.assertEqual(e.exception.code, 503)
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/og/forge", timeout=5) as r:
-                self.assertEqual(ogds.json.load(r), {"on": False})
+                self.assertEqual(ogds.json.load(r), {"on": False, "state": "OFF"})
             srv.shutdown()
             with open(ogds.forge_flag(), "w") as f:
-                f.write("5")  # written long before this computer started
-            self.assertFalse(ogds.forge_is_off())
-            self.assertFalse(os.path.exists(ogds.forge_flag()))
+                f.write("5")  # written long before this computer started: still off (kit 1.9.25)
+            self.assertTrue(ogds.forge_is_off())
         finally:
             ogds.forge_flag = orig
             shutil.rmtree(d)

@@ -38,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.24"
+VERSION = "1.9.25"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -583,20 +583,52 @@ POWER_MODES = {"ultra": "ded574b5-45a0-4f42-8737-46345c09c238", "handheld": "000
 HIGH_PLAN_GUID = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 
 
-def set_power(tier: str, run=subprocess.run, win: bool = IS_WIN) -> str | None:
-    """Beast mode docked, Balanced otherwise. No admin needed. Says what really happened. Tested."""
+def power_note() -> str:
+    """Kit 1.9.25: the power plan that was active before beast mode, so it can be put back."""
+    return os.path.join(os.path.dirname(forge_flag()), "power-before")
+
+
+def scheme_guid(text: str) -> str | None:
+    """The plan GUID in `powercfg /getactivescheme` output. Pure + tested."""
+    m = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", str(text or "").lower())
+    return m.group(0) if m else None
+
+
+def set_power(tier: str, run=subprocess.run, win: bool = IS_WIN, note: str | None = None) -> str | None:
+    """Beast mode docked; otherwise the plan that was active before beast mode (Balanced when unknown).
+    No admin needed. Says what really happened. Tested."""
     if not win:
         return None
     which = "ultra" if tier == "ultra" else "handheld"
+    note = note or power_note()
 
     def cfg(*args: str):
         return run(["powercfg", *args], capture_output=True, text=True, timeout=10, creationflags=0x08000000)
     try:
-        cfg("/setactive", POWER_PLANS[which])
+        before = None
+        if which == "ultra" and not os.path.exists(note):
+            before = scheme_guid(cfg("/getactivescheme").stdout)
+            if before and before != HIGH_PLAN_GUID:
+                os.makedirs(os.path.dirname(note), exist_ok=True)
+                with open(note, "w", encoding="utf-8") as f:
+                    f.write(before)
+        saved = None
+        if which == "handheld":
+            try:
+                with open(note, encoding="utf-8") as f:
+                    saved = scheme_guid(f.read())
+            except OSError:
+                saved = None
+        cfg("/setactive", saved or POWER_PLANS[which])
+        if saved:
+            try:
+                os.remove(note)
+            except OSError:
+                pass
         plan = HIGH_PLAN_GUID in str(cfg("/getactivescheme").stdout or "").lower()
         mode = cfg("/overlaysetactive", POWER_MODES[which]).returncode == 0
         if which == "handheld":
-            msg = "Power back to Balanced"
+            msg = "Power plan put back as it was before beast mode" if saved else "Power back to Balanced"
         elif plan or mode:
             msg = "Beast mode ON: " + ("High performance power plan" if plan else "Best performance power mode")
         else:
@@ -1427,7 +1459,7 @@ def make_handler(cfg: dict, lan: bool = False):
                     if self.command == "POST":
                         self.reply(200, set_forge(bool(self.body_json().get("on"))))
                     else:
-                        self.reply(200, {"on": not forge_is_off()})
+                        self.reply(200, {"on": not forge_is_off(), "state": forge_state()})
                 return
             if path == "/og/lan" and self.command == "GET":
                 if self.allowed():
@@ -1868,7 +1900,7 @@ def status_body() -> dict:
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
             "home_link": {"port": LAN_PORT, "peers": [p["id"] for p in lan_live()]},
-            "forge_off": forge_is_off(),
+            "forge_off": forge_is_off(), "forge_state": forge_state(),
             "kit": {"auto_update": True, "latest": state.get("kit_latest"), "checked_at": state.get("kit_checked_at")},
             "last_model_update": state["last_update"], "log": state["log"][-15:],
             "self_repair": repair.readiness() if repair else None}
@@ -2732,21 +2764,10 @@ def forge_flag() -> str:
     return os.path.join(base, FORGE_OFF_NAME)
 
 
-def boot_time() -> float:
-    """When this computer last started (0 when unknown)."""
-    try:
-        if IS_WIN:
-            ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
-            return time.time() - ctypes.windll.kernel32.GetTickCount64() / 1000
-        with open("/proc/uptime", encoding="utf-8") as f:
-            return time.time() - float(f.read().split()[0])
-    except Exception:  # noqa: BLE001
-        return 0.0
-
-
-def forge_off_active(written_at: float | None, booted_at: float) -> bool:
-    """Forge OFF holds until the computer restarts. Pure + tested."""
-    return written_at is not None and written_at >= booted_at - 60
+def forge_off_active(written_at: float | None) -> bool:
+    """Kit 1.9.25: Forge OFF holds until FORGE ON, through restarts too (the owner's directive, 2026-12-24).
+    Pure + tested."""
+    return written_at is not None
 
 
 def forge_is_off() -> bool:
@@ -2755,13 +2776,7 @@ def forge_is_off() -> bool:
             written = float(f.read().strip() or 0)
     except (OSError, ValueError):
         return False
-    if forge_off_active(written, boot_time()):
-        return True
-    try:
-        os.remove(forge_flag())  # restarted since: the Forge is back on
-    except OSError:
-        pass
-    return False
+    return forge_off_active(written)
 
 
 def stop_comfy() -> None:
@@ -2774,9 +2789,71 @@ def stop_comfy() -> None:
                    capture_output=True, timeout=60, creationflags=0x08000000)
 
 
+FORGE_STATES = ("OFF", "STARTING", "READY", "BUSY", "STOPPING", "DEGRADED", "ERROR")
+_forge_lock = threading.Lock()
+
+
+def forge_state_of(off: bool, phase: str | None, error: str | None, ollama_up: bool, comfy_wanted: bool,
+                   comfy_up: bool, busy: bool) -> str:
+    """Kit 1.9.25: this computer's Forge in one word (FORGE_STATES). Pure + tested."""
+    if phase == "stopping":
+        return "STOPPING"
+    if off:
+        return "OFF"
+    if phase == "starting":
+        return "STARTING"
+    if error:
+        return "ERROR"
+    if not ollama_up or (comfy_wanted and not comfy_up):
+        return "DEGRADED"
+    return "BUSY" if busy else "READY"
+
+
+def forge_state() -> str:
+    ollama_up = port_open(OLLAMA_PORT)
+    comfy_wanted = state["tier"] == "ultra" and comfy_installed()
+    comfy_up = port_open(COMFY_PORT)
+    desk = _print["desk"]
+    busy = (time.time() - last_use["ollama"] < 30 or (comfy_up and comfy_working()) or bool(desk and desk.busy()))
+    return forge_state_of(forge_is_off(), state.get("forge_phase"), state.get("forge_error"), ollama_up,
+                          comfy_wanted, comfy_up, busy)
+
+
+def kit_engines_left(run=subprocess.run, win: bool = IS_WIN) -> list[str]:
+    """After FORGE OFF: the kit's own engines still running (never the signal engine's Ollama). Tested."""
+    left = []
+    if win:
+        root = ROOT.replace(chr(39), chr(39) * 2)
+        try:
+            p = run(["powershell", "-NoProfile", "-Command",
+                     "Get-CimInstance Win32_Process | Where-Object { ($_.Name -like 'ollama*' -and -not ($_.ExecutablePath "
+                     "-and $_.ExecutablePath.Contains('Local-AI'))) -or ($_.CommandLine -and $_.CommandLine.Contains('main.py') "
+                     f"-and $_.ExecutablePath -and $_.ExecutablePath.StartsWith('{root}')) }} | ForEach-Object {{ $_.Name }}"],
+                    capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+            left += [n.strip().lower() for n in str(p.stdout or "").splitlines() if n.strip()]
+        except Exception:  # noqa: BLE001
+            pass
+    if port_open(COMFY_PORT) and not any("python" in n for n in left):
+        left.append("comfyui (port 8188)")
+    return left
+
+
 def set_forge(on: bool) -> dict:
-    """Switch the Forge's AI on this computer on or off (game mode)."""
+    """Switch the Forge's AI on this computer on or off (game mode). One switch at a time."""
+    with _forge_lock:
+        try:
+            return _set_forge(on)
+        except Exception as e:  # noqa: BLE001
+            state["forge_phase"] = None
+            state["forge_error"] = f"{type(e).__name__}: {e}"[:200]
+            log(f"Forge {'ON' if on else 'OFF'} went wrong: {state['forge_error']}")
+            return {"ok": False, "on": not forge_is_off(), "state": "ERROR", "error": state["forge_error"]}
+
+
+def _set_forge(on: bool) -> dict:
+    state["forge_error"] = None
     if not on:
+        state["forge_phase"] = "stopping"
         os.makedirs(os.path.dirname(forge_flag()), exist_ok=True)
         with open(forge_flag(), "w", encoding="utf-8") as f:
             f.write(str(int(time.time())))
@@ -2784,12 +2861,26 @@ def set_forge(on: bool) -> dict:
             free_ollama_vram("game mode")
         except Exception:  # noqa: BLE001
             pass
-        restart_ollama(state["tier"])  # stops the kit's Ollama (the signal engine's own one stays)
-        stop_comfy()
+        left: list[str] = []
+        for _ in range(2):  # stop, check, and try once more if something held on
+            restart_ollama(state["tier"])  # stops the kit's Ollama (the signal engine's own one stays)
+            stop_comfy()
+            for _ in range(10):
+                left = kit_engines_left()
+                if not left:
+                    break
+                time.sleep(1)
+            if not left:
+                break
         state["gpu_owner"] = None
         set_power("handheld")
-        log("Forge OFF: AI stopped and memory freed. Ready for gaming. FORGE ON (desktop) turns it back on.")
-        return {"ok": True, "on": False}
+        state["forge_phase"] = None
+        if left:
+            log(f"Forge OFF: still running after two tries: {', '.join(left)}. Restart the PC to free them.")
+        else:
+            log("Forge OFF: AI stopped and memory freed (checked). Ready for gaming. FORGE ON (desktop) turns it back on.")
+        return {"ok": not left, "on": False, "state": "OFF", "released": not left, "still_running": left}
+    state["forge_phase"] = "starting"
     try:
         os.remove(forge_flag())
     except OSError:
@@ -2802,9 +2893,18 @@ def set_forge(on: bool) -> dict:
     set_power(state["tier"])
     start_engines(state["tier"])
     share_ai_if_docked(state["tier"])
-    threading.Thread(target=warm_up, daemon=True).start()
+    threading.Thread(target=forge_warm_up, daemon=True).start()
     log("Forge ON: AI starting")
-    return {"ok": True, "on": True}
+    return {"ok": True, "on": True, "state": "STARTING"}
+
+
+def forge_warm_up() -> None:
+    """After FORGE ON: STARTING until the warm-up is done (about 90 s at most), then the normal states."""
+    try:
+        warm_up()
+    finally:
+        if state.get("forge_phase") == "starting":
+            state["forge_phase"] = None
 
 
 def notify(text: str, title: str = "OFFLINE FORGE", seconds: int = 4) -> None:
@@ -4404,7 +4504,7 @@ def main() -> None:
     state["hardware"] = scan_hardware()
     state["tier"] = state["hardware"]["tier"]
     if forge_is_off():
-        log("Forge is OFF (game mode): the AI stays off until FORGE ON or a restart")
+        log("Forge is OFF (game mode): the AI stays off until FORGE ON (restarts keep it off)")
         set_power("handheld")
     else:
         set_power(state["tier"])

@@ -123,7 +123,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   netsh rule (private networks, local subnet); otherwise Windows asks once to allow Python. Off with `"home_link": false`.
   Kit 1.9.8 Forge ON / OFF and quick jobs (the owner, 2026-12-17: "Build both but remember only make that happen when on
   home network", "add 2 switch which is forge on n off on desktop so I can get rid of all old stuff on pocket 4"). Forge OFF
-  (game mode, `set_forge(False)`): flag `%LOCALAPPDATA%\OG-BOT\forge-off` (holds until FORGE ON or the computer restarts,
+  (game mode, `set_forge(False)`): flag `%LOCALAPPDATA%\OG-BOT\forge-off` (holds until FORGE ON; since kit 1.9.25 restarts keep it off, see `docs/FORGE_LIFECYCLE.md` for the 7 states, the release check and the power plan put back;
   `forge_off_active`), unloads the models, stops the kit's Ollama and ComfyUI, power to Balanced; `start_engines`,
   `dock_loop`, the ComfyUI keeper, `warm_up` and `prepare_engine` all do nothing while it's set, and `/ollama` `/comfy` answer
   503 so the studio moves the call. The drive server stays up as a small relay (home Wi-Fi, tunnel, `/og/forge` to switch back).
