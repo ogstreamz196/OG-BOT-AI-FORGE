@@ -120,7 +120,7 @@ export function Settings() {
               in. It finds the drive, updates the kit, turns on plug-in autostart and starts OG BOT.
             </p>
             <div className="flex flex-wrap gap-2">
-              <DriveSetupButton />
+              <DriveSetupButton className="min-h-11 max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" />
               <Btn variant="ghost" className="min-h-11" onClick={() => openTool("setup")}>
                 Setup Guide
               </Btn>
