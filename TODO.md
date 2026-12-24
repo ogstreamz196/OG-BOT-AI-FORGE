@@ -22,7 +22,17 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 - [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
 - [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
 - [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).
-- [ ] **[dev, ask the owner first] Move off Lovable (the owner, 2026-12-24: "plan is to move away from lovable")**: host offline.ogbot.co.uk on Cloudflare (`deploy.yml` already builds and deploys to Workers by hand), then point the domain there. Needs the owner's OK before the DNS change. Until then Lovable still serves the site; the drive server already trusts no lovable.app address (kit 1.9.27).
+- [ ] **Move off Lovable (the owner said yes, 2026-12-24)**. Plan: Cloudflare builds the site from GitHub on every merge into
+  `main` (Workers Builds on the existing worker `ogstreamz196-og-bot-ai-forge`), then offline.ogbot.co.uk moves to it.
+  - [ ] **[you, once, ~2 min]** dash.cloudflare.com → Workers & Pages → `ogstreamz196-og-bot-ai-forge` → Settings → Build →
+    Connect → GitHub → `ogstreamz196/OG-BOT-AI-FORGE`, branch `main`. Build command `bun run build`, deploy command
+    `npx wrangler deploy`, root `/`. Then tell Claude "done".
+  - [ ] **[dev]** Check the first build deployed (worker deployments API, newest version from Workers Builds), then switch the
+    domain: delete the A record `offline` → 185.158.133.1 (Lovable) and the `_lovable.offline` TXT, add the Worker custom
+    domain `offline.ogbot.co.uk` (Cloudflare adds its own DNS record), check the live site, update AGENTS.md (hosting) and CLAUDE
+    notes. Sign-in stays on the same address, so nothing changes in Supabase.
+  - Why not deploy from a Claude session: the session proxy replaces the upload pass Cloudflare uses for site files (401 on
+    `/workers/assets/upload`), and the worker was last deployed 2026-11-08, so the domain must not move before the first build.
 - [ ] **[dev] C part 2**: OF-004 pinned versions + checksums + staged install (ask the owner first: it changes what the PCs download), OF-003, a local session token.
 - [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.
 - [ ] **[dev] E: one model-fit check for every route** (`src/lib/orchestrator.ts`), resource-aware queue.
