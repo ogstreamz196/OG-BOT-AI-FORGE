@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.28"
+VERSION = "1.9.29"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1826,8 +1826,9 @@ def make_handler(cfg: dict, lan: bool = False):
                 if book and book.stopped({"id": b.get("session")}):
                     self.reply(409, {"error": "Stopped."})
                     return
-                code, body = desk.start(b)
-                if book and code == 200 and b.get("session"):
+                session = b.get("session")
+                code, body = desk.start(b, lambda: bool(book and session and book.stopped({"id": session})))
+                if book and code == 200 and session:
                     book.checking(str(b["session"]), body["id"], "styled" if b.get("style") else "print")
                 self.reply(code, body)
             else:

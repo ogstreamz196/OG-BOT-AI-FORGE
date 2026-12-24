@@ -170,6 +170,15 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   kept, was 57%), `relax` after slimming, 3 tries and the best outline match wins (`compareOutline`).
   Words: Pixal3D only reads pictures, so "Describe a change" edits the photos first with FLUX.2 Klein 4B (`editWorkflow`, `EDIT_MODELS`,
   Apache 2.0), front first, then the other sides follow the changed front; the owner sees the photos before any 3D work.
+- **Print 3D runs on the Pocket 4 from start to finish (kit 1.9.29; the owner, 2026-12-24: "Jobs from my phone should get
+  sent to laptop to be processed").** The studio only uploads the photos to ComfyUI and posts `/og/print {make, session}`
+  (`makeModel` in `src/lib/print3d.ts`): the cut-out graph, one [full, medium] shape graph pair per try, height, printer.
+  `PrintDesk.start_make`/`_make` (`og_print.py`) then runs the cut-out, cuts each object out on black (`og_print.py --cut`
+  under ComfyUI's Python, same framing as `frameViews`), builds each try (medium detail when full runs out of memory),
+  checks it and keeps the best (stops at the first that passes). The job book follows it (`checking`), so the phone can
+  sleep or close and Job history / the chat opens the model on any device. Stop: the job book's stop is checked every poll
+  and cancels the ComfyUI run. The outline match against the photos isn't computed for these (no masks in the browser).
+  Meshy and photo changes are still led by the studio.
 - Viewing Print 3D without the card (the owner, 2026-12-23: "I know beast mode is not connected but I should still be able to view"): never lock the
   whole screen. Only making or changing a model needs `beastVerified`; photos, words, settings, the finished model, recolouring and plain downloads
   always work. The chat keeps the finished view itself (`seen`: report + preview.stl), so it opens with every computer off; older chats read it

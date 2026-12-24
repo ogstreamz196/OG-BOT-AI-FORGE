@@ -23,6 +23,7 @@ import {
   nodeFiles,
   outOfMemory,
   PRINTERS,
+  makeModel,
   printFile,
   shapeWorkflow,
   startSetup,
@@ -403,51 +404,47 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       setGpuBusy(true);
       setModel(null);
       setWarn([]);
-      let best: (Result & { m: Model }) | null = null;
       try {
         setStep("Getting the graphics card ready");
         prepareEngine("image");
         const info = await fetch(`${comfy}/object_info`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         if (!info) throw new Error("ComfyUI isn't answering yet. Give it a minute after docking, then try again.");
         if (!comfyCanPrint(info)) throw new Error("ComfyUI on the laptop is too old for this. In its ComfyUI_windows_portable\\update folder, run update_comfyui.bat, then try again.");
+        // Only the photos travel; the Pocket 4 does every step itself, so this device can sleep (kit 1.9.28).
         const stamp = Date.now().toString(36);
-        const cut = await findObject(stamp, signal);
-        setViews(cut.views); // saved now, so the finished model can be compared even if the studio is closed
-        const notes = cut.notes;
-        setWarn([...notes]);
-        const frames = frameViews(cut.boxes);
-        const sides = [];
-        for (const [i, v] of used.entries())
-          sides.push({ id: v.id, file: await upload(comfy, cutOut(photos[v.id]!.canvas, cut.masks[i]!, frames[i]!), `og-print-${stamp}-${v.id}-cut.png`) });
-
-        // Each try is a fresh sculpture of the same photos; the one that passes and fits their outlines best wins.
-        let detail: 1536 | 1024 = 1536;
-        for (let n = 1; n <= tries; n++) {
-          const label = tries > 1 ? `Try ${n} of ${tries} · ` : "";
-          try {
-            const seed = randomSeed();
-            let made = await comfyRun(shapeWorkflow(sides, seed, detail), `${label}Building the shape`, signal);
-            if (made.error && detail === 1536 && outOfMemory(made.error)) {
-              detail = 1024;
-              notes.push("The card ran out of memory at full detail, so this was made at medium detail.");
-              setWarn([...notes]);
-              made = await comfyRun(shapeWorkflow(sides, seed, detail), `${label}Building the shape at medium detail`, signal);
-            }
-            if (made.error) throw new Error(made.error);
-            const glb = nodeFiles(made.history, made.id, "save")[0];
-            if (!glb) throw new Error("ComfyUI finished without a model. Try again.");
-            const r = await check({ comfy: glb }, cut.views, label, signal);
-            const score = (x: Result) => (x.report.ok ? 1 + (x.match ?? 0) : 0);
-            if (!best || score(r) > score(best)) best = { ...r, m: { comfy: glb } };
-          } catch (e) {
-            if (signal.aborted || (n === tries && !best)) throw e; // otherwise the other tries still count
-          }
+        const files: string[] = [];
+        for (const v of used) {
+          setStep(`Sending the ${v.label.toLowerCase()} photo to the Pocket 4`);
+          files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
+        }
+        const sides = used.map((v) => ({ id: v.id, file: `og-print-${stamp}-${v.id}-cut.png` }));
+        const shapes = Array.from({ length: tries }, () => {
+          const seed = randomSeed();
+          return [shapeWorkflow(sides, seed, 1536), shapeWorkflow(sides, seed, 1024)];
+        });
+        const make = {
+          photos: used.map((v, i) => ({ id: v.id, file: files[i]!, cut: sides[i]!.file, label: v.label })),
+          cutout: cutoutWorkflow(files),
+          shapes,
+          height_mm: mm,
+          printer: kitPrinter,
+        };
+        const r = await makeModel(base!, make, (t: string) => setStep(`${t} (on the Pocket 4: you can close this)`), signal, lead.current?.id);
+        setWarn(r.report.notes ?? []);
+        const out: Result = { ...r, shape: null, views: [], front: 0, match: null, printer, session: lead.current?.id };
+        if (!r.report.ok) return out;
+        try {
+          const stl = await printFile(base!, r.id, "preview.stl");
+          const shape = readShape(readStl(await stl.arrayBuffer()));
+          const made = { ...out, shape, stl };
+          setResult(made);
+          return made;
+        } catch {
+          return out; // the files are fine, only the view didn't load
         }
       } finally {
         setGpuBusy(false);
-        if (best) (setModel(best.m), setResult(best)); // also after Stop: the best so far
       }
-      return best;
     });
 
   const makeWithMeshy = () =>
