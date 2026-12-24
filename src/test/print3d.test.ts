@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { BED, comfyCanPrint, cutoutWorkflow, editPrompt, editWorkflow, EDITOR, fitShare, frameViews, maskBox, nodeFiles, outOfMemory, PIXAL, PRINTERS, shapeWorkflow, touchesEdge } from "@/lib/print3d";
+import { BED, comfyCanPrint, comfyWaitVerdict, cutoutWorkflow, editPrompt, editWorkflow, EDITOR, fitShare, frameViews, maskBox, nodeFiles, outOfMemory, PIXAL, PRINTERS, shapeWorkflow, touchesEdge, waitForComfy } from "@/lib/print3d";
 
 const cls = (g: ReturnType<typeof shapeWorkflow>) => Object.values(g).map((n) => n.class_type);
 
@@ -91,5 +91,41 @@ describe("photo framing", () => {
   it("notices an object cut off by the photo", () => {
     expect(touchesEdge({ x: 0, y: 50, w: 50, h: 50 }, 200, 200)).toBe(true);
     expect(touchesEdge({ x: 50, y: 50, w: 50, h: 50 }, 200, 200)).toBe(false);
+  });
+});
+
+describe("waiting for ComfyUI (the owner, 2026-12-24: \"ComfyUI isn't answering\" with everything connected)", () => {
+  it("names the real reason instead of a generic message", () => {
+    expect(comfyWaitVerdict(503, { forge_off: true })).toEqual({ wait: false, error: expect.stringContaining("game mode") });
+    expect(comfyWaitVerdict(503, { state: "needs_dock" })).toEqual({ wait: false, error: expect.stringContaining("isn't docked") });
+    expect(comfyWaitVerdict(503, { state: "not_installed" })).toEqual({ wait: false, error: expect.stringContaining("1-click setup") });
+    const crashed = comfyWaitVerdict(503, { state: "crashed", detail: "CUDA out of memory" });
+    expect(crashed).toEqual({ wait: false, error: expect.stringContaining("Last error: CUDA out of memory") });
+    expect(comfyWaitVerdict(401, { error: "sign in with a D.EV account" })).toEqual({ wait: false, error: expect.stringContaining("signed in") });
+  });
+  it("keeps waiting while it starts, restarts or the link blinks", () => {
+    expect(comfyWaitVerdict(503, { state: "starting" })).toEqual({ wait: true });
+    expect(comfyWaitVerdict(503, { state: "stopped" })).toEqual({ wait: true });
+    expect(comfyWaitVerdict(502, { error: "engine not running" })).toEqual({ wait: true });
+    expect(comfyWaitVerdict(null, null)).toEqual({ wait: true });
+  });
+  it("waits for ComfyUI to come up, then returns its node list", async () => {
+    const answers = [
+      new Response(JSON.stringify({ error: "ComfyUI is not running", state: "starting" }), { status: 503 }),
+      new Response(JSON.stringify({ error: "ComfyUI is not running", state: "starting" }), { status: 503 }),
+      new Response(JSON.stringify({ RemeshMesh: {} }), { status: 200 }),
+    ];
+    const waits: number[] = [];
+    const info = await waitForComfy("http://x/comfy", { pollMs: 1, fetchFn: async () => answers.shift()!, onWait: (s) => waits.push(s) });
+    expect(info).toEqual({ RemeshMesh: {} });
+    expect(waits.length).toBe(2);
+  });
+  it("stops waiting with the reason when it can't start", async () => {
+    const fetchFn = async () => new Response(JSON.stringify({ state: "crashed", detail: "torch not compiled with CUDA" }), { status: 503 });
+    await expect(waitForComfy("http://x/comfy", { pollMs: 1, fetchFn })).rejects.toThrow(/keeps stopping.*torch not compiled/);
+  });
+  it("gives up after the time limit", async () => {
+    const fetchFn = async () => { throw new TypeError("Failed to fetch"); };
+    await expect(waitForComfy("http://x/comfy", { pollMs: 1, timeoutMs: 5, fetchFn })).rejects.toThrow(/didn't start within 3 minutes/);
   });
 });

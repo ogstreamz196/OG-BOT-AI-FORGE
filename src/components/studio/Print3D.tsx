@@ -11,6 +11,7 @@ import { openTool } from "@/lib/open-tool";
 import {
   checkModel,
   comfyCanPrint,
+  waitForComfy,
   cutoutWorkflow,
   editPrompt,
   editWorkflow,
@@ -369,6 +370,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       try {
         setStep("Getting the graphics card ready");
         prepareEngine("image");
+        await waitForComfy(comfy, { signal, onWait: (t) => setStep(`Starting ComfyUI on the Pocket 4 (${t} s)`) });
         const stamp = Date.now().toString(36);
         const seed = randomSeed();
         const done: Photos = {};
@@ -407,8 +409,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       try {
         setStep("Getting the graphics card ready");
         prepareEngine("image");
-        const info = await fetch(`${comfy}/object_info`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-        if (!info) throw new Error("ComfyUI isn't answering yet. Give it a minute after docking, then try again.");
+        const info = await waitForComfy(comfy, { signal, onWait: (t) => setStep(`Starting ComfyUI on the Pocket 4 (${t} s)`) });
         if (!comfyCanPrint(info)) throw new Error("ComfyUI on the laptop is too old for this. In its ComfyUI_windows_portable\\update folder, run update_comfyui.bat, then try again.");
         // Only the photos travel; the Pocket 4 does every step itself, so this device can sleep (kit 1.9.28).
         const stamp = Date.now().toString(36);

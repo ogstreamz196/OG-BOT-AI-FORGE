@@ -373,3 +373,64 @@ export async function waitComfy(base: string, promptId: string, onTick: () => vo
     onTick();
   }
 }
+
+/**
+ * What a failed `/comfy` call means. The drive answers 503 with `{forge_off}` or `{state, detail}` when ComfyUI isn't
+ * up, and starts it by itself (its keeper). `wait` = it's starting or the link blinked, so check again. Pure + tested.
+ */
+export function comfyWaitVerdict(status: number | null, body: unknown): { wait: true } | { wait: false; error: string } {
+  const b = (body ?? {}) as { forge_off?: boolean; state?: string; detail?: string; error?: unknown };
+  if (status === 401 || status === 403)
+    return { wait: false, error: "This device isn't signed in to the Pocket 4 any more. Sign in again with your D.EV account, then try again." };
+  if (b.forge_off) return { wait: false, error: "The Pocket 4 is in game mode. Press FORGE ON (Settings, Machines), then try again." };
+  switch (b.state) {
+    case "needs_dock":
+      return { wait: false, error: "The Pocket 4 isn't docked to the RTX 5080 right now. Dock it: ComfyUI starts by itself within a minute." };
+    case "not_installed":
+      return { wait: false, error: "ComfyUI isn't on the Pocket 4's drive yet. Run the 1-click setup on the docked Pocket 4." };
+    case "crashed":
+      return {
+        wait: false,
+        error: `ComfyUI keeps stopping on the Pocket 4.${b.detail ? ` Last error: ${String(b.detail).slice(0, 240)}` : ""} It tries again by itself in a few minutes.`,
+      };
+  }
+  return { wait: true };
+}
+
+/** How long Print 3D waits for ComfyUI to start (the drive gives it 150 s before calling it stuck). */
+export const COMFY_WAIT_MS = 180_000;
+
+/**
+ * ComfyUI's node list, waiting while the Pocket 4 starts it (instead of failing on the first try).
+ * `onWait(seconds)` reports the wait so the screen can say so.
+ */
+export async function waitForComfy(
+  comfy: string,
+  opts: { signal?: AbortSignal; onWait?: (seconds: number) => void; timeoutMs?: number; pollMs?: number; fetchFn?: typeof fetch } = {},
+): Promise<unknown> {
+  const get = opts.fetchFn ?? ((u: string, i?: RequestInit) => fetch(u, i));
+  const started = Date.now();
+  for (;;) {
+    let status: number | null = null;
+    let body: unknown = null;
+    try {
+      const r = await get(`${comfy}/object_info`, { signal: opts.signal ?? null });
+      if (r.ok) return await r.json();
+      status = r.status;
+      body = await r.json().catch(() => null);
+    } catch (e) {
+      if (opts.signal?.aborted) throw e;
+    }
+    const v = comfyWaitVerdict(status, body);
+    if (!v.wait) throw new Error(v.error);
+    const waited = Date.now() - started;
+    if (waited >= (opts.timeoutMs ?? COMFY_WAIT_MS))
+      throw new Error("ComfyUI on the Pocket 4 didn't start within 3 minutes. Check the Pocket 4 is on and docked, then try again.");
+    opts.onWait?.(Math.round(waited / 1000));
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, opts.pollMs ?? 5000);
+      opts.signal?.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+    });
+    if (opts.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+  }
+}
