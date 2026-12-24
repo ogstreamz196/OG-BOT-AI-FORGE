@@ -10,7 +10,7 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-(Infrastructure directive: Phases A and B done; C–J below are not started. Any Claude may take the next one: put your line here first.)
+(Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
 ## 🛠 Infrastructure directive (owner, 2026-12-24): phases B–J, one PR each
 
@@ -21,7 +21,8 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 - [x] **B: FORGE ON/OFF state machine (kit 1.9.25)**: OFF survives restarts, 7 states in `/og/forge` + `/og/status.forge_state`, release check, power plan put back. Left: cancel a running Print 3D download, restore the power-mode slider (`docs/FORGE_LIFECYCLE.md`).
 - [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
 - [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
-- [ ] **[dev] C: security**: OF-001 (Host + Origin check + local session token), OF-005, OF-009, LAN body signing + nonce, OF-004 (pinned versions + checksums + staged install), OF-003.
+- [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).
+- [ ] **[dev] C part 2**: OF-004 pinned versions + checksums + staged install (ask the owner first: it changes what the PCs download), OF-003, a local session token.
 - [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.
 - [ ] **[dev] E: one model-fit check for every route** (`src/lib/orchestrator.ts`), resource-aware queue.
 - [ ] **[dev] F: local-first**: escalation package + owner approval before any paid AI; usage counters.

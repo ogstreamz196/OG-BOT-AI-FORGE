@@ -58,10 +58,45 @@ class T(unittest.TestCase):
         self.assertNotRegex(src, r'["\'][A-Za-z]:\\\\(?!Windows)')  # only C:\Windows\System32 for nvidia-smi
 
     def test_origins(self):
-        for o in ["https://offline.ogbot.co.uk", "https://ogcloud.lovable.app", "http://localhost:8080", "http://127.0.0.1"]:
+        for o in ["https://offline.ogbot.co.uk", "https://ogcloud.lovable.app", "http://localhost:8080", "http://127.0.0.1",
+                  "https://id-preview--0b1ce1b7-6fa9-4766-87ba-ee8cb5504134.lovable.app"]:
             self.assertTrue(ogds.origin_allowed(o), o)
-        for o in ["https://evil.example", "https://offline.ogbot.co.uk.evil.com", None]:
+        for o in ["https://evil.example", "https://offline.ogbot.co.uk.evil.com", None, "null",
+                  "https://someone-else.lovable.app"]:  # kit 1.9.26: not every Lovable site
             self.assertFalse(ogds.origin_allowed(o), o)
+
+    def test_local_requests_need_this_computer_and_this_studio(self):
+        ok = {"Host": "127.0.0.1:11500"}
+        self.assertIsNone(ogds.local_refusal(ok))  # the desktop switches, the watcher (no Origin)
+        self.assertIsNone(ogds.local_refusal({"Host": "localhost:11500", "Origin": "https://offline.ogbot.co.uk"}))
+        self.assertEqual(ogds.local_refusal({**ok, "Origin": "https://evil.example"}), "origin not allowed")
+        self.assertEqual(ogds.local_refusal({**ok, "Origin": "null"}), "origin not allowed")
+        self.assertEqual(ogds.local_refusal({"Host": "attacker.example:11500"}), "use 127.0.0.1")  # DNS rebinding
+        self.assertEqual(ogds.local_refusal({}), "use 127.0.0.1")
+
+    def test_token_cache_respects_expiry_and_size(self):
+        import base64
+        def tok(exp):
+            b = base64.urlsafe_b64encode(ogds.json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+            return f"h.{b}.s"
+        self.assertEqual(ogds.token_expiry(tok(1234)), 1234.0)
+        self.assertIsNone(ogds.token_expiry("junk"))
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, *a): return b'{"email": "a@b.c"}'
+        cfg = {"supabase_url": "https://x", "supabase_key": "k", "allowed_emails": ["a@b.c"]}
+        ogds._token_cache.clear()
+        with mock.patch.object(ogds.urllib.request, "urlopen", lambda *a, **k: R()):
+            soon = tok(ogds.time.time() + 20)
+            self.assertEqual(ogds.verify_token(soon, cfg), "a@b.c")
+            self.assertLessEqual(ogds._token_cache[soon][1], ogds.time.time() + 21)  # not 5 minutes
+            ogds.verify_token(tok(ogds.time.time() - 5), cfg)  # already expired: not cached
+            self.assertEqual(len(ogds._token_cache), 1)
+            for i in range(ogds.TOKEN_CACHE_MAX + 10):
+                ogds.verify_token(tok(ogds.time.time() + 100 + i), cfg)
+            self.assertLessEqual(len(ogds._token_cache), ogds.TOKEN_CACHE_MAX)
+        ogds._token_cache.clear()
 
     def test_tunnel_url(self):
         line = "2026-11-10 INF |  https://brave-neon-cat.trycloudflare.com  |"
@@ -1244,6 +1279,14 @@ class HomeLinkTests(unittest.TestCase):
         self.assertFalse(ogds.lan_check(key, h, "GET", "/og/apps", now=1030))      # other path
         self.assertFalse(ogds.lan_check("cd" * 32, h, "GET", "/og/status", now=1030))  # other key
         self.assertFalse(ogds.lan_check(key, h, "GET", "/og/status", now=1000 + ogds.LAN_SKEW_S + 1))  # too old
+        # Kit 1.9.26: the body is signed too, and a signature works only once.
+        hb = ogds.lan_header(key, "POST", "/og/jobs", b'{"stop": 1}', now=1000)
+        self.assertTrue(ogds.lan_check(key, hb, "POST", "/og/jobs", b'{"stop": 1}', now=1001))
+        self.assertFalse(ogds.lan_check(key, hb, "POST", "/og/jobs", b'{"stop": 2}', now=1001))  # body changed
+        seen: dict = {}
+        self.assertTrue(ogds.lan_check(key, hb, "POST", "/og/jobs", b'{"stop": 1}', now=1001, seen=seen))
+        self.assertFalse(ogds.lan_check(key, hb, "POST", "/og/jobs", b'{"stop": 1}', now=1002, seen=seen))  # replay
+        self.assertFalse(ogds.lan_check(key, h.split(".")[0] + "." + h.split(".")[2], "GET", "/og/status", now=1030))
         self.assertFalse(ogds.lan_check(key, None, "GET", "/og/status"))
         self.assertFalse(ogds.lan_check(key, "junk", "GET", "/og/status"))
 
