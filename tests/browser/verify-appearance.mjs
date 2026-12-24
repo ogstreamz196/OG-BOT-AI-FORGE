@@ -729,6 +729,136 @@ try {
         }
       }
 
+      // Create planner presentation: use an in-memory synthetic plan and exact drive
+      // status only. A real planning, media, account, hardware or network request is forbidden.
+      {
+        const mock = await browser.newContext({
+          viewport: { width, height }, deviceScaleFactor: 1,
+          reducedMotion: "reduce", serviceWorkers: "block",
+        });
+        const idea = "A tiny local fixture website";
+        const long = "fixture-model-" + "unbroken".repeat(11);
+        const fakePlan = {
+          studio: "build", machine: "intel", model: long,
+          why: "A local website keeps the synthetic example simple.",
+          prompt: "Create the fixture website with a clean title and a responsive layout.\n" + "fixture-long-segment-".repeat(8),
+          steps: ["Create the layout.", "Add a responsive title and controls.", "Check the fixture on narrow and wide screens."],
+        };
+        let networkPlanRequests = 0;
+        await mock.route("**/*", route => {
+          const req = route.request(), url = new URL(req.url());
+          if (url.pathname.endsWith("/og/plan")) networkPlanRequests++;
+          if (!["GET","HEAD"].includes(req.method())) return route.abort("blockedbyclient");
+          if (url.origin !== origin || /^\/(api|rpc)(\/|$)/.test(url.pathname)) return route.abort("blockedbyclient");
+          return route.continue();
+        });
+        await mock.addInitScript(({ fakePlan, idea }) => {
+          const original = window.fetch.bind(window);
+          window.__planFixtureReads = 0;
+          window.__planFixtureRequests = [];
+          window.fetch = (input, init) => {
+            const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+            if (url.origin !== "http://127.0.0.1:11500") return original(input, init);
+            const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+            let payload;
+            if (method === "POST" && url.pathname === "/og/plan") {
+              const body = JSON.parse(init.body);
+              if (body.idea !== idea) return Promise.reject(new Error("Unexpected planner fixture idea"));
+              window.__planFixtureRequests.push(body);
+              payload = { plan: fakePlan };
+            } else if (method !== "GET") {
+              // Other background calls may be attempted, but never leave this document.
+              return Promise.reject(new Error("Mock blocks every non-planning drive mutation"));
+            } else if (url.pathname === "/og/status") {
+              window.__planFixtureReads++;
+              payload = { ok: true, version: "1.9.33", hardware: { machine: "intel", gpu: null, rtx5080: false, vram_gb: 0, tier: "handheld" },
+                services: { ollama: false, comfyui: false }, tier: "handheld", online: true, registered: false,
+                public_url: null, forge_off: false, forge_state: "STARTING", planner: true,
+                claude_usage: { left: 30, window: "weekly", resets_at: "2030-01-01T12:00:00Z", warn: true } };
+            } else if (url.pathname === "/og/lan") payload = { peers: [] };
+            else if (url.pathname.endsWith("/ollama/api/tags")) payload = { models: [] };
+            else return Promise.reject(new Error("Mock blocks other drive endpoints"));
+            return Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } }));
+          };
+        }, { fakePlan, idea });
+        const p = await mock.newPage(), mockExceptions = [], mockAssets = [];
+        p.on("pageerror", error => mockExceptions.push(error.message));
+        p.on("response", response => {
+          if (new URL(response.url()).origin === origin && response.status() >= 400 &&
+              ["script","stylesheet","image","font"].includes(response.request().resourceType()))
+            mockAssets.push(response.status() + " " + new URL(response.url()).pathname);
+        });
+        try {
+          await p.goto(base, { waitUntil: "domcontentloaded" });
+          await p.waitForFunction(() => window.__planFixtureReads >= 1);
+          const checkbox = p.getByRole("checkbox", { name: /Claude plans it/ });
+          await checkbox.waitFor();
+          const warning = p.getByRole("alert").filter({ hasText: "Only 30% of your Claude weekly limit is left." });
+          await warning.waitFor();
+          await p.getByText("OG BOT's AI isn't answering yet.", { exact: true }).waitFor();
+          const label = checkbox.locator("..");
+          const labelBox = await label.boundingBox();
+          assert.ok(labelBox && labelBox.height >= 44 && labelBox.width >= 44 && labelBox.x >= 0 && labelBox.x + labelBox.width <= width + 1);
+          await checkbox.focus();
+          await p.keyboard.press("Space");
+          assert.equal(await checkbox.isChecked(), false);
+          await p.keyboard.press("Space");
+          assert.equal(await checkbox.isChecked(), true);
+          const modes = p.getByRole("radiogroup", { name: "What to make" });
+          await modes.getByRole("radio", { name: "Image", exact: true }).click();
+          assert.equal(await checkbox.count(), 0, "planner stays restricted to Auto");
+          await modes.getByRole("radio", { name: "Auto", exact: true }).click();
+          await checkbox.waitFor();
+          await label.scrollIntoViewIfNeeded();
+          await p.screenshot({ path: file("create-planner-warning"), animations: "disabled" });
+          const input = p.getByRole("textbox", { name: "Describe what to create" });
+          await input.fill(idea);
+          await input.locator("..").getByRole("button", { name: "Create", exact: true }).click();
+          const planCard = p.getByRole("region", { name: "Claude's plan" });
+          await planCard.waitFor();
+          assert.ok((await planCard.innerText()).includes(long), "the fixture model label must remain readable");
+          assert.ok((await planCard.innerText()).includes("fixture-long-segment-"));
+          assert.equal(await planCard.locator("ol li").count(), 3);
+          assert.equal(await planCard.evaluate(el => el.scrollWidth > el.clientWidth + 1), false, "long plan must wrap");
+          const planHead = planCard.getByRole("status");
+          await planHead.scrollIntoViewIfNeeded();
+          await checkLayout(p, name + " Create plan heading");
+          await p.screenshot({ path: file("create-plan-heading"), animations: "disabled" });
+          await planCard.scrollIntoViewIfNeeded();
+          await checkLayout(p, name + " Create plan");
+          await p.screenshot({ path: file("create-plan-card"), animations: "disabled" });
+          const actions = planCard.getByRole("group", { name: "Plan actions" });
+          const buttons = actions.getByRole("button");
+          for (const control of await buttons.all()) {
+            await control.scrollIntoViewIfNeeded();
+            const box = await control.boundingBox();
+            assert.ok(box && box.height >= 44 && box.width >= 44 && box.x >= 0 && box.x + box.width <= width + 1 &&
+              box.y >= 0 && box.y + box.height <= height + 1, "plan action must fit and be scroll-reachable");
+          }
+          const go = actions.getByRole("button", { name: "Go: open Build", exact: true });
+          const fallback = actions.getByRole("button", { name: "Let OG BOT decide", exact: true });
+          const cancel = actions.getByRole("button", { name: "Cancel", exact: true });
+          await go.focus();
+          await p.keyboard.press("Tab");
+          assert.equal(await fallback.evaluate(el => document.activeElement === el), true);
+          await p.keyboard.press("Tab");
+          assert.equal(await cancel.evaluate(el => document.activeElement === el), true);
+          await p.screenshot({ path: file("create-plan-actions"), animations: "disabled" });
+          await p.keyboard.press("Enter");
+          assert.equal(await planCard.count(), 0, "Cancel closes the local synthetic plan");
+          assert.equal(await input.inputValue(), idea, "Cancel preserves the idea");
+          assert.equal(await p.evaluate(() => window.__planFixtureRequests.length), 1, "exactly one synthetic plan request");
+          assert.equal(networkPlanRequests, 0, "the planner request never left the in-memory fixture");
+          assert.deepEqual(mockExceptions, [], "uncaught mock planner browser exceptions");
+          assert.deepEqual(mockAssets, [], "broken mock planner local assets");
+        } catch (error) {
+          await p.screenshot({ path: file("create-planner-failure"), animations: "disabled" }).catch(() => {});
+          throw error;
+        } finally {
+          await mock.close();
+        }
+      }
+
       assert.deepEqual(exceptions, [], "uncaught browser exceptions");
       assert.deepEqual(assets, [], "broken local assets");
       result.push({ name, width, height, passed: true, exceptions, assets });
