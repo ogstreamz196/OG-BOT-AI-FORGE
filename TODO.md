@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- **Full songs and videos (Claude, 2026-12-24)**: Song Studio (ACE Music V1 Flash), Video Studio (Wan 2.2, LTX-2.3), Music Video made start to finish on the Pocket. Files: `scripts/og_media.py`, `Music.tsx`, `VideoGen.tsx`, `MusicVideo.tsx`, `media-gen.ts`, `mv-pipeline.ts`.
+
 
 
 
