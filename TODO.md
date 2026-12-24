@@ -24,9 +24,8 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 - [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).
 - [ ] **Move off Lovable (the owner said yes, 2026-12-24)**. Plan: Cloudflare builds the site from GitHub on every merge into
   `main` (Workers Builds on the existing worker `ogstreamz196-og-bot-ai-forge`), then offline.ogbot.co.uk moves to it.
-  - [ ] **[you, once, ~2 min]** dash.cloudflare.com → Workers & Pages → `ogstreamz196-og-bot-ai-forge` → Settings → Build →
-    Connect → GitHub → `ogstreamz196/OG-BOT-AI-FORGE`, branch `main`. Build command `bun run build`, deploy command
-    `npx wrangler deploy`, root `/`. Then tell Claude "done".
+  - [x] **[you]** `CLOUDFLARE_API_TOKEN` saved in GitHub (2026-12-24). `.github/workflows/deploy.yml` now checks (tsc, vitest,
+    Python tests) and deploys to Cloudflare on every merge into `main`.
   - [ ] **[dev]** Check the first build deployed (worker deployments API, newest version from Workers Builds), then switch the
     domain: delete the A record `offline` → 185.158.133.1 (Lovable) and the `_lovable.offline` TXT, add the Worker custom
     domain `offline.ogbot.co.uk` (Cloudflare adds its own DNS record), check the live site, update AGENTS.md (hosting) and CLAUDE
