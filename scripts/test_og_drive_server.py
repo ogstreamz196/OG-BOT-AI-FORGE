@@ -1815,8 +1815,8 @@ class PrintDeskTests(unittest.TestCase):
         b["make"]["photos"][0]["file"] = "../../secret.png"
         self.assertEqual(self.desk.start(b)[0], 400)
         b = self.make_body()
-        b["make"]["printer"] = "nope"
-        self.assertEqual(self.desk.start(b)[0], 400)
+        # Kit 1.9.36: an unknown printer is made for the H3C, never refused.
+        self.assertEqual(ogp.print_settings({"printer": "nope"})[0], "h3c")
         b = self.make_body(0)
         self.assertEqual(self.desk.start(b)[0], 400)
 
@@ -1897,8 +1897,8 @@ class PrintDeskTests(unittest.TestCase):
         self.assertEqual(self.desk.start({**ok, "url": "https://assets.meshy.ai/a.glb"})[0], 503)  # no ComfyUI here
         self.fake_comfy({"ok": True})
         self.assertEqual(self.desk.start({**ok, "url": "https://evil.com/a.glb"})[0], 400)
-        for h in (0, 4, 1001, "x", None, float("nan")):
-            self.assertEqual(self.desk.start({"height_mm": h, "printer": "fdm", "comfy": {"filename": "a.glb"}})[0], 400, h)
+        for h in (0, 4, 1001, "x", None, float("nan")):  # kit 1.9.36: any height is brought into 5-1000 mm, so only the missing model stops it
+            self.assertEqual(self.desk.start({"height_mm": h, "printer": "fdm", "comfy": {"filename": "a.glb"}})[0], 404, h)
         self.assertEqual(self.desk.start({"height_mm": 50, "printer": "laser"})[0], 400)
         for c in ({"filename": "../../x.glb"}, {"subfolder": "/etc", "filename": "passwd"}, {"filename": "no.glb"}, {}):
             self.assertEqual(self.desk.start({**ok, "comfy": c})[0], 404, c)
