@@ -160,6 +160,12 @@ try {
         await page.keyboard.press("Tab");
         assert.equal(await allTabs[1].evaluate(el => document.activeElement === el), true,
           "settings tabs must remain keyboard reachable");
+        const setup = page.getByRole("button", { name: "Download 1-click setup", exact: true });
+        await setup.waitFor();
+        const setupBounds = await setup.boundingBox();
+        assert.ok(setupBounds && setupBounds.height >= 44 && setupBounds.width >= 44 &&
+          setupBounds.x >= 0 && setupBounds.x + setupBounds.width <= width + 1,
+          "setup action must fit the viewport and meet the 44px target");
         await checkLayout(page, name + " settings");
         return settingsTabs;
       }
