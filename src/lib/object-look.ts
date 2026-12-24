@@ -10,6 +10,7 @@ export const VISION_MODEL = "qwen3-vl:8b-instruct";
 
 export const ANGLES = ["front", "front three-quarter", "side", "rear three-quarter", "rear", "top", "other"] as const;
 export type Angle = (typeof ANGLES)[number];
+export type Nose = "left" | "right" | "camera" | "away";
 export type ObjectLook = {
   name: string;
   kind: string;
@@ -17,6 +18,12 @@ export type ObjectLook = {
   clues: string;
   /** The angle of each photo, in the order sent. */
   angles: Angle[];
+  /** Where its front points in each photo, so a side photo goes to the right side wherever it was added. */
+  noses?: Nose[];
+  /** False for a photo of something else: it's left out. */
+  same?: boolean[];
+  /** What each photo adds that the others don't show. */
+  adds?: string[];
   /** Left and right look the same (cars, faces, bottles): one drawn side does for both. */
   same_sides: boolean;
   width_mm: number;
@@ -35,11 +42,20 @@ const text = (maxLength: number) => ({ type: "string", maxLength });
 export const lookSchema = (photos: number) => ({
   type: "object",
   properties: {
-    clues: text(240),
+    clues: text(300),
     name: text(80),
     kind: text(30),
     sure: { type: "string", enum: ["high", "medium", "low"] },
-    angles: { type: "array", minItems: photos, maxItems: photos, items: { type: "string", enum: ANGLES } },
+    photos: {
+      type: "array",
+      minItems: photos,
+      maxItems: photos,
+      items: {
+        type: "object",
+        properties: { angle: { type: "string", enum: ANGLES }, front_points: { type: "string", enum: ["left", "right", "camera", "away"] }, shows: text(140), same_object: { type: "boolean" } },
+        required: ["angle", "front_points", "shows", "same_object"],
+      },
+    },
     same_sides: { type: "boolean" },
     length_mm: num,
     width_mm: num,
@@ -47,18 +63,18 @@ export const lookSchema = (photos: number) => ({
     colours: { type: "array", maxItems: 8, items: { type: "object", properties: { part: text(30), hex: { type: "string" } }, required: ["part", "hex"] } },
     details: text(300),
   },
-  required: ["clues", "name", "kind", "sure", "angles", "same_sides", "length_mm", "width_mm", "height_mm", "colours", "details"],
+  required: ["clues", "name", "kind", "sure", "photos", "same_sides", "length_mm", "width_mm", "height_mm", "colours", "details"],
 });
 
 export const LOOK_SYSTEM =
-  "You are looking at photos of one real object that will be made into a scale model. First work out exactly what it is: read badges, plates, shapes and trim. Then use what you know about that exact make and model. Answer in JSON only.";
+  "You are looking at photos of one real object, usually from different angles, that will be made into a scale model. Find that same object in every photo and ignore everything around it. Then put together what all the photos show to work out exactly what it is: read badges, plates, shapes and trim. Then use what you know about that exact make and model. Answer in JSON only.";
 
 export function lookPrompt(sides: string[], hint: string): string {
   return [
     sides.length > 1 ? `The ${sides.length} photos were added as: ${sides.join(", ")}.` : "",
     hint.trim() ? `The owner says about it (believe this over the picture): "${hint.trim().slice(0, 300)}".` : "",
     "Fill in: clues (what you can see that identifies it), name (make, model, generation, trim), kind (car, figure, shoe, ...), sure,",
-    "angles (what each photo really shows, in order: a photo that shows two sides at once is three-quarter, not front),",
+    "photos (one entry per photo, in order: angle, where a photo that shows two sides at once is three-quarter, not front; front_points, which way the object's front points in that picture; shows, the badges, parts and details visible in that photo; same_object, false only when it is clearly a different object from the first photo),",
     "same_sides (true when its left and right sides look the same), length_mm (front to back), width_mm (left to right), height_mm of the REAL object as made,",
     "colours (up to 8 main parts, with hex colours), details (what a modeller must not miss, in two short sentences).",
   ].filter(Boolean).join(" ");
@@ -76,14 +92,18 @@ export function parseLook(answer: string, photos: number): ObjectLook | null {
   }
   const name = String(d["name"] ?? "").trim().slice(0, 80);
   if (!name) return null;
-  const angles = Array.isArray(d["angles"]) ? (d["angles"] as unknown[]) : [];
+  const angles = Array.isArray(d["photos"]) ? (d["photos"] as Record<string, unknown>[]) : [];
   const colours = Array.isArray(d["colours"]) ? (d["colours"] as { part?: unknown; hex?: unknown }[]) : [];
+  const each = <T,>(f: (p: Record<string, unknown>, i: number) => T): T[] => Array.from({ length: photos }, (_, i) => f(angles[i] ?? {}, i));
   return {
     name,
     kind: String(d["kind"] ?? "").trim().slice(0, 30) || "object",
     sure: d["sure"] === "high" || d["sure"] === "medium" ? d["sure"] : "low",
     clues: String(d["clues"] ?? "").trim().slice(0, 300),
-    angles: Array.from({ length: photos }, (_, i) => (ANGLES.includes(angles[i] as Angle) ? (angles[i] as Angle) : "other")),
+    angles: each((p) => (ANGLES.includes(p["angle"] as Angle) ? (p["angle"] as Angle) : "other")),
+    noses: each((p) => (["left", "right", "away"].includes(String(p["front_points"])) ? (p["front_points"] as Nose) : "camera")),
+    same: each((p, i) => i === 0 || p["same_object"] !== false),
+    adds: each((p) => String(p["shows"] ?? "").trim().slice(0, 160)),
     same_sides: d["same_sides"] === true,
     width_mm: size(d["width_mm"]),
     length_mm: size(d["length_mm"]),
@@ -114,6 +134,53 @@ export function withSizes(l: ObjectLook, recalled: Size[]): ObjectLook {
   if (!looked) return { ...l, width_mm: spec[0], length_mm: spec[1], height_mm: spec[2] };
   const [w, d, h] = looked.map((x, i) => Math.round(Math.sqrt(x * spec[i]!))) as Size;
   return { ...l, width_mm: w, length_mm: d, height_mm: h, sizes: [looked, spec] };
+}
+
+export type Seen = { front: boolean; rear: boolean; side: boolean };
+/**
+ * The angle from plain yes/no answers about one photo. Straight on only when exactly one face shows: measured on Smart photos, asking
+ * "which angle?" about four at once called an angled front "rear". `first`: that answer, only used to break a tie. Pure + tested.
+ */
+export function angleFrom(v: Seen, first: Angle): Angle {
+  if (v.front && v.rear) return first.startsWith("rear") ? "rear three-quarter" : "front three-quarter";
+  if (v.front) return v.side ? "front three-quarter" : "front";
+  if (v.rear) return v.side ? "rear three-quarter" : "rear";
+  return v.side ? "side" : first === "top" ? "top" : "other";
+}
+
+/** Look at each photo by itself for its angle. */
+async function lookAngles(chat: string, l: ObjectLook, images: string[], signal: AbortSignal | null, fetchFn: typeof fetch): Promise<ObjectLook> {
+  const yes = { type: "boolean" };
+  const angles = [...l.angles];
+  const noses = [...(l.noses ?? angles.map((): Nose => "camera"))];
+  for (const [i, image] of images.entries()) {
+    try {
+      const r = await fetchFn(chat, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model: VISION_MODEL,
+          stream: false,
+          format: {
+            type: "object",
+            properties: { front_visible: yes, rear_visible: yes, side_visible: yes, front_end_is: { type: "string", enum: ["at the left of the picture", "at the right of the picture", "in the middle"] } },
+            required: ["front_visible", "rear_visible", "side_visible", "front_end_is"],
+          },
+          options: { temperature: 0, num_predict: 80 },
+          messages: [{ role: "user", images: [image], content: "Main object in this photo. front_visible: can you see its front face (for a car: headlights and grille)? rear_visible: can you see its back face (for a car: tail lights and boot)? side_visible: can you see along its flank (for a car: doors and both wheels of one side)? front_end_is: where in the picture is its front end? JSON only." }],
+        }),
+      });
+      const d = JSON.parse(((await r.json()) as { message?: { content?: string } }).message?.content ?? "") as Record<string, unknown>;
+      if (typeof d["front_visible"] !== "boolean") continue;
+      const at = String(d["front_end_is"]);
+      noses[i] = at.includes("left") ? "left" : at.includes("right") ? "right" : "camera";
+      angles[i] = angleFrom({ front: d["front_visible"], rear: d["rear_visible"] === true, side: d["side_visible"] === true }, angles[i]!);
+    } catch (e) {
+      if (signal?.aborted) throw e; // the first look's answer stays
+    }
+  }
+  return { ...l, angles, noses };
 }
 
 /** Ask for the size again by name alone, three times: the picture misleads it for some things, its memory for others. */
@@ -155,7 +222,7 @@ export async function lookAt(o: { ollamaUrl: string; images: string[]; sides: st
       model: VISION_MODEL,
       stream: false,
       format: lookSchema(o.images.length),
-      options: { temperature: 0.1, num_predict: 900, repeat_penalty: 1.1 },
+      options: { temperature: 0.1, num_predict: 900 + 150 * o.images.length, repeat_penalty: 1.1 },
       messages: [
         { role: "system", content: LOOK_SYSTEM },
         { role: "user", content: lookPrompt(o.sides, o.hint), images: o.images },
@@ -167,7 +234,8 @@ export async function lookAt(o: { ollamaUrl: string; images: string[]; sides: st
   if (!r.ok) throw new Error(d.error || `The AI engine answered with error ${r.status}.`);
   const l = parseLook(d.message?.content ?? "", o.images.length);
   if (!l) throw new Error("The AI couldn't make out the object. Say what it is, then try again.");
-  return withSizes(l, await recall(chat, l, o.signal ?? null, fetchFn));
+  const seen = await lookAngles(chat, l, o.images, o.signal ?? null, fetchFn);
+  return withSizes(seen, await recall(chat, l, o.signal ?? null, fetchFn));
 }
 
 const SIDE_WORDS: Record<ViewId, string> = {
@@ -177,12 +245,13 @@ const SIDE_WORDS: Record<ViewId, string> = {
   right: "side view, a pure side profile, its front pointing to the RIGHT edge of the picture",
 };
 
-/** What the photo editor is told to draw. Pure + tested. */
-export function sidePrompt(l: ObjectLook, side: ViewId): string {
+/** What the photo editor is told to draw. `refs`: how many photos it's given. Pure + tested. */
+export function sidePrompt(l: ObjectLook, side: ViewId, refs = 1): string {
   // Only a size the owner typed is worth saying: the drawing is a vote against the AI's own guesses (settle_size in og_print.py).
   const s = l.sizes ? null : realSize(l);
   const wide = s ? (side === "front" || side === "back" ? s[0] : s[1]) / s[2] : 0;
   return [
+    refs > 1 ? `Image 1 and image 2 are photos of the same ${l.kind}, a ${l.name}, from different angles. Use both to get its parts right.` : "",
     `Show this exact ${l.kind}, a ${l.name}, as a straight-on ${SIDE_WORDS[side]}.`,
     "Orthographic product view, camera level with its middle, no perspective, not at an angle.",
     wide ? `Seen from here it is ${wide.toFixed(2)} times as wide as it is tall.` : "",
@@ -191,41 +260,59 @@ export function sidePrompt(l: ObjectLook, side: ViewId): string {
   ].filter(Boolean).join(" ");
 }
 
-/** Does this photo really show its slot straight on? */
-const straight = (side: ViewId, a: Angle | undefined) => (side === "front" ? a === "front" : side === "back" ? a === "rear" : a === "side");
+/** Photos of the object itself: one the AI is sure shows something else is left out. */
+export const sameObject = (used: ViewId[], l: ObjectLook | null) => used.filter((_, i) => l?.same?.[i] !== false);
 
-export type SidePlan = { keep: ViewId[]; draw: ViewId[]; mirror: ViewId | null };
+/** The side a photo shows straight on, whichever box it was added to; null when it was taken at an angle. */
+function straightSide(slot: ViewId, a: Angle | undefined, nose: Nose | undefined): ViewId | null {
+  if (a === "front") return "front";
+  if (a === "rear") return "back";
+  if (a !== "side") return null;
+  return nose === "left" || nose === "right" ? nose : slot === "left" || slot === "right" ? slot : null;
+}
+
+/** `keep`: side -> the box of the photo that shows it. */
+export type SidePlan = { keep: Partial<Record<ViewId, ViewId>>; draw: ViewId[]; mirror: ViewId | null };
 /**
  * Which photos are used as they are and which straight-on sides the AI draws. A photo taken at an angle is only the example
  * to draw from. Pure + tested.
  */
 export function planSides(used: ViewId[], l: ObjectLook): SidePlan {
-  const keep = used.filter((v, i) => straight(v, l.angles[i]));
+  const good = sameObject(used, l);
+  const keep: SidePlan["keep"] = {};
+  used.forEach((v, i) => {
+    const side = good.includes(v) ? straightSide(v, l.angles[i], l.noses?.[i]) : null;
+    if (side) keep[side] ??= v;
+  });
   const all: ViewId[] = ["front", "left", "back", "right"];
-  const missing = all.filter((v) => !keep.includes(v));
-  const other = (v: ViewId): ViewId => (v === "left" ? "right" : "left");
+  const missing = all.filter((v) => !keep[v]);
   const sides = missing.filter((v) => v === "left" || v === "right");
   // Same on both sides: a photographed or drawn side is flipped for the other one, so they always agree.
-  const mirror = l.same_sides && sides.length ? (sides.length === 2 ? "right" : keep.includes(other(sides[0]!)) ? sides[0]! : null) : null;
+  const mirror = l.same_sides && sides.length ? (sides.length === 2 ? "right" : sides[0]!) : null;
   return { keep, draw: missing.filter((v) => v !== mirror), mirror };
 }
 
-/** The photo that shows the most of this side: what it's drawn from. Pure + tested. */
-export function drawFrom(used: ViewId[], l: ObjectLook, side: ViewId): ViewId {
-  const good: Angle[] = side === "back" ? ["rear", "rear three-quarter", "side"] : side === "front" ? ["front three-quarter", "front", "side"] : ["side", "front three-quarter", "rear three-quarter"];
-  for (const a of good) {
-    const i = l.angles.indexOf(a);
-    if (i >= 0 && used[i]) return used[i]!;
-  }
-  return used[0]!;
+/** The (up to two) photos that show the most of this side: what it's drawn from. Pure + tested. */
+export function drawFrom(used: ViewId[], l: ObjectLook, side: ViewId): ViewId[] {
+  const good: Angle[] = side === "back" ? ["rear", "rear three-quarter", "side"] : side === "front" ? ["front", "front three-quarter", "side"] : ["side", "front three-quarter", "rear three-quarter"];
+  const mark = (v: ViewId) => {
+    const i = used.indexOf(v);
+    const at = good.indexOf(l.angles[i]!);
+    // For a side, a photo that shows that very side beats one of the other side.
+    return (at < 0 ? 9 : at) + ((side === "left" || side === "right") && l.noses?.[i] !== side ? 0.5 : 0);
+  };
+  return [...sameObject(used, l)].sort((a, b) => mark(a) - mark(b)).slice(0, 2);
 }
 
 /** The drawing steps for the kit: two versions of each, the second for when the first comes out wrong. */
-export function drawSteps(o: { look: ObjectLook; plan: SidePlan; from: (v: ViewId) => string; stamp: string; label: (v: ViewId) => string; seed: () => number }) {
-  return o.plan.draw.map((v) => ({
-    id: v,
-    label: o.label(v),
-    file: `og-print-${o.stamp}ai-${v}.png`,
-    graphs: [0, 1].map(() => editWorkflow(o.from(v), null, sidePrompt(o.look, v), o.seed())),
-  }));
+export function drawSteps(o: { look: ObjectLook; plan: SidePlan; from: (v: ViewId) => string[]; stamp: string; label: (v: ViewId) => string; seed: () => number }) {
+  return o.plan.draw.map((v) => {
+    const [main, other] = o.from(v);
+    return {
+      id: v,
+      label: o.label(v),
+      file: `og-print-${o.stamp}ai-${v}.png`,
+      graphs: [0, 1].map(() => editWorkflow(main!, other ?? null, sidePrompt(o.look, v, other ? 2 : 1), o.seed())),
+    };
+  });
 }

@@ -396,3 +396,9 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   too long, while the drawn sides were within 4% (the side view had been told the real proportions; not yet measured without). `lookAt` asks both ways (`sizes`), and `settle_size` takes the middle vote of those two
   and what the sides (or, with none, the shape itself) show. A size the owner types is one `real` size and is believed. Don't put the
   AI's guessed proportions in `sidePrompt`: the drawing must stay an independent vote.
+  Several photos (the owner, 2026-12-24: "4 photos of the same car from different angles ... spot the same object in each image and work out
+  more details"): one look at all of them together gives each photo's angle, which way the front points (`noses`), what it adds (`adds`) and
+  whether it is the same object (`same`; a stranger is left out and the screen says so). `planSides` sorts photos by what they show, not
+  by the box they were added to, and `drawFrom` gives the photo editor the two best photos of each missing side.
+  Angles come from yes/no questions about one photo at a time (`lookAngles`, `angleFrom`): asked about four at once, the model called an
+  angled front "rear". A photo counts as straight on only when a single face shows; any doubt means the side is drawn.

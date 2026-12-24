@@ -45,7 +45,7 @@ import {
   type PrintSetup,
   type ViewId,
 } from "@/lib/print3d";
-import { drawFrom, drawSteps, lookAt, planSides, sizesFor, type ObjectLook } from "@/lib/object-look";
+import { drawFrom, drawSteps, lookAt, planSides, sameObject, sizesFor, type ObjectLook } from "@/lib/object-look";
 import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type Shape } from "@/lib/print-style";
 import { beastVerified } from "./BeastMode";
 import { ChatFrame } from "./ChatFrame";
@@ -542,19 +542,20 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
         }
         // Known object: every side the photos don't show straight on is drawn first, so its depth isn't a guess.
         const real = setup?.real ? sizesFor(seen) : null;
+        const same = sameObject(used.map((v) => v.id), seen);
         const plan = real && seen && seen.sure !== "low" && setup?.edit ? planSides(used.map((v) => v.id), seen) : null;
         const fileOf = Object.fromEntries(used.map((v, i) => [v.id, files[i]!])) as Record<ViewId, string>;
         const label = (id: ViewId) => VIEWS.find((v) => v.id === id)!.label;
         const cutName = (id: ViewId) => `og-print-${stamp}-${id}-cut.png`;
-        const draw = plan && seen ? drawSteps({ look: seen, plan, from: (v) => fileOf[drawFrom(used.map((x) => x.id), seen, v)], stamp, label, seed: randomSeed }) : [];
+        const draw = plan && seen ? drawSteps({ look: seen, plan, from: (v) => drawFrom(used.map((x) => x.id), seen, v).map((x) => fileOf[x]), stamp, label, seed: randomSeed }) : [];
         const twin = plan?.mirror === "left" ? "right" : "left";
         const shots: MakeBody["photos"] = plan
           ? VIEWS.map(({ id }) => {
               const from = plan.mirror === id ? twin : id;
               const drawn = draw.find((d) => d.id === from);
-              return { id, file: drawn?.file ?? fileOf[from], cut: cutName(id), label: label(id), ...(drawn || plan.mirror === id ? { drawn: true } : {}), ...(plan.mirror === id ? { mirror: true } : {}) };
+              return { id, file: drawn?.file ?? fileOf[plan.keep[from]!], cut: cutName(id), label: label(id), ...(drawn || plan.mirror === id ? { drawn: true } : {}), ...(plan.mirror === id ? { mirror: true } : {}) };
             })
-          : used.map((v, i) => ({ id: v.id, file: files[i]!, cut: cutName(v.id), label: v.label }));
+          : same.map((id) => ({ id, file: fileOf[id], cut: cutName(id), label: label(id) }));
         const sides = shots.map((p) => ({ id: p.id, file: p.cut }));
         const flat = draw.length > 0;
         const shapes = Array.from({ length: tries }, () => {
@@ -810,6 +811,15 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">{known.clues} Changed the name? Press Look again for its real size.</p>
+                {used.length > 1 && (
+                  <ul className="mt-2 space-y-1 text-xs text-muted-foreground" aria-label="What each photo shows">
+                    {used.map((v, i) => (
+                      <li key={v.id} className={cn(known.same?.[i] === false && "text-warning")}>
+                        Photo {i + 1}: {known.same?.[i] === false ? "looks like something else, so it's left out" : `${known.angles[i]}${known.adds?.[i] ? `. ${known.adds[i]}` : ""}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="flex flex-wrap gap-1" aria-label={`Colours: ${known.colours.map((c) => c.part).join(", ")}`}>
                     {known.colours.map((c, i) => (
