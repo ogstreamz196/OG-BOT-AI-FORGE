@@ -299,6 +299,29 @@ function EngineLine({ live }: { live: EngineLive }) {
   return <p className="w-full text-[11px] text-muted-foreground">{engineLine(live)}</p>;
 }
 
+/** What POST /og/forge answered (kit 1.9.25+; kept_for_signal_engine since 1.9.28). */
+export type ForgeReply = {
+  ok?: boolean;
+  state?: string;
+  error?: string;
+  released?: boolean;
+  still_running?: string[];
+  kept_for_signal_engine?: string | null;
+};
+
+/** The message after pressing FORGE ON/OFF, from what the machine really did (not just that it answered). */
+export function forgeReplyText(on: boolean, httpOk: boolean, r: ForgeReply | null): string {
+  if (!httpOk || !r) return "That machine didn't answer";
+  if (r.state === "ERROR" || r.error) return `Something went wrong: ${r.error ?? "unknown error"}`;
+  if (on) return "On: the AI is starting (about a minute)";
+  const left = r.still_running ?? [];
+  if (left.length || r.released === false)
+    return `Off, but still running: ${left.join(", ") || "unknown"}. Restart that PC before gaming`;
+  if (r.kept_for_signal_engine)
+    return `Off: ${r.kept_for_signal_engine} stays loaded for the OG SIGNAL ENGINE`;
+  return "Off: memory freed, ready for gaming";
+}
+
 /**
  * Forge ON / OFF per machine (kit 1.9.8): Forge OFF frees the computer for gaming; the other machine does the
  * AI over the home Wi-Fi. The same switches are on the Pocket 4's desktop.
@@ -316,7 +339,8 @@ export function ForgeSwitches() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ on }),
       });
-      setMsg((m) => ({ ...m, [p.id]: r.ok ? (on ? "On: the AI is starting (about a minute)" : "Off: ready for gaming") : "That machine didn't answer" }));
+      const body = (await r.json().catch(() => null)) as ForgeReply | null;
+      setMsg((m) => ({ ...m, [p.id]: forgeReplyText(on, r.ok, body) }));
       void resolveDrive();
     } catch {
       setMsg((m) => ({ ...m, [p.id]: "That machine didn't answer" }));

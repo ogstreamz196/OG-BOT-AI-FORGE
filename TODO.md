@@ -19,6 +19,9 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 
 - [ ] **[dev] A2: PR checks workflow**: frozen `bun install`, tsc, vitest, pytest, build on every PR; `permissions: contents: read`.
 - [x] **B: FORGE ON/OFF state machine (kit 1.9.25)**: OFF survives restarts, 7 states in `/og/forge` + `/og/status.forge_state`, release check, power plan put back. Left: cancel a running Print 3D download, restore the power-mode slider (`docs/FORGE_LIFECYCLE.md`).
+- [x] **B safety (kit 1.9.28)**: FORGE OFF stops and unloads only the Forge's own Ollama, keeps the OG SIGNAL ENGINE's model when
+  it shares the Forge's Ollama, and the desktop switch and website say what really happened (no more "memory freed" when it
+  wasn't, no second OFF when the server is slow). Left: restore the power-mode slider, cancel a running Print 3D download.
 - [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
 - [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
 - [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).
@@ -26,7 +29,7 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
   GitHub Actions on every merge into `main` after the checks. Old Lovable A record removed (backup in
   `docs/DEPLOYMENT_AND_ROLLBACK.md`). **[you, optional]** In Lovable, remove offline.ogbot.co.uk from the project's domains;
   later Claude can delete the `_lovable.offline` TXT record (kept for now so rollback stays easy).
-- [x] **Print 3D runs on the Pocket 4 by itself (kit 1.9.28)**: the phone only sends the photos; close it and open the model on the laptop from Job history. Left: photo changes ("change the photos with words") and the outline match still need the studio open.
+- [x] **Print 3D runs on the Pocket 4 by itself (kit 1.9.29)**: the phone only sends the photos; close it and open the model on the laptop from Job history. Left: photo changes ("change the photos with words") and the outline match still need the studio open.
 - [ ] **[you] Try Print 3D from the phone**: start it, lock the phone, open the studio on the laptop: Job history shows it running on the Pocket, then the model opens.
 - [ ] **[dev] C part 2**: OF-004 pinned versions + checksums + staged install (ask the owner first: it changes what the PCs download), OF-003, a local session token.
 - [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.

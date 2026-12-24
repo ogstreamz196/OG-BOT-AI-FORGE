@@ -126,7 +126,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   Kit 1.9.8 Forge ON / OFF and quick jobs (the owner, 2026-12-17: "Build both but remember only make that happen when on
   home network", "add 2 switch which is forge on n off on desktop so I can get rid of all old stuff on pocket 4"). Forge OFF
   (game mode, `set_forge(False)`): flag `%LOCALAPPDATA%\OG-BOT\forge-off` (holds until FORGE ON; since kit 1.9.25 restarts keep it off, see `docs/FORGE_LIFECYCLE.md` for the 7 states, the release check and the power plan put back;
-  `forge_off_active`), unloads the models, stops the kit's Ollama and ComfyUI, power to Balanced; `start_engines`,
+  `forge_off_active`), unloads the models, stops the kit's Ollama and ComfyUI, power to Balanced (kit 1.9.28: only the kit's
+  own Ollama, found by `kit_ollama_test` = started from the kit folder or the pid in `ollama-started.json`; models are unloaded
+  only when `kit_owns_ollama_port`; when the OG SIGNAL ENGINE says it thinks with the Forge's Ollama (`engine_shared_model`)
+  that Ollama keeps running with the engine's model and the answer says `kept_for_signal_engine`. The desktop box
+  (`forge_message`) and the website (`forgeReplyText`) say what really happened, and a slow answer never starts a second OFF); `start_engines`,
   `dock_loop`, the ComfyUI keeper, `warm_up` and `prepare_engine` all do nothing while it's set, and `/ollama` `/comfy` answer
   503 so the studio moves the call. The drive server stays up as a small relay (home Wi-Fi, tunnel, `/og/forge` to switch back).
   Switches: `POST /og/forge {on}` (Settings → Machines → `ForgeSwitches`, phone included) and, on the Pocket 4 home,
@@ -166,7 +170,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   kept, was 57%), `relax` after slimming, 3 tries and the best outline match wins (`compareOutline`).
   Words: Pixal3D only reads pictures, so "Describe a change" edits the photos first with FLUX.2 Klein 4B (`editWorkflow`, `EDIT_MODELS`,
   Apache 2.0), front first, then the other sides follow the changed front; the owner sees the photos before any 3D work.
-- **Print 3D runs on the Pocket 4 from start to finish (kit 1.9.28; the owner, 2026-12-24: "Jobs from my phone should get
+- **Print 3D runs on the Pocket 4 from start to finish (kit 1.9.29; the owner, 2026-12-24: "Jobs from my phone should get
   sent to laptop to be processed").** The studio only uploads the photos to ComfyUI and posts `/og/print {make, session}`
   (`makeModel` in `src/lib/print3d.ts`): the cut-out graph, one [full, medium] shape graph pair per try, height, printer.
   `PrintDesk.start_make`/`_make` (`og_print.py`) then runs the cut-out, cuts each object out on black (`og_print.py --cut`
