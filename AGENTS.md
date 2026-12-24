@@ -291,6 +291,6 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   There is no model split across machines (the owner removed it: too slow).
 
 - **Security (kit 1.9.26, Phase C part 1)**: local requests must use `127.0.0.1`/`localhost` and, if a browser sends an Origin,
-  an allowed one (`local_refusal`; only offline.ogbot.co.uk, ogcloud.lovable.app, this project's preview, localhost). Sign-ins
+  an allowed one (`local_refusal`; only offline.ogbot.co.uk and localhost, no Lovable address since 1.9.27). Sign-ins
   are cached until the token's own expiry at most. Home Wi-Fi requests are signed over the body with a one-time nonce (both
   PCs need the same kit). Error reports are redacted (`redact` in `src/lib/error-log.ts`). See `docs/SECURITY_REMEDIATION.md`.

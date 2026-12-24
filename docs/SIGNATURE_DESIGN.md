@@ -1,7 +1,11 @@
 # Signature design handover
 
-ChatGPT owns visual work on feature/chatgpt-forge-signature. Claude owns infrastructure. Coordinate shared src/routes/index.tsx changes before merging. Original appearance remains default. Settings > Studio appearance selects a browser-local preference; no hardware or AI commands are issued. The existing Intel, laptop and Beast accent tokens remain in use. First module is a visual foundation, not a complete redesign.
+Updated 2026-12-24. PR #19, branch `feature/forge-appearance-synced`, supersedes draft #15 only after verification.
 
-Next: Create, Build, Dev, dashboard, hardware, creative tools, and real lifecycle/credit telemetry after Claude supplies contracts. Preserve OG BOT branding, existing permissions and export attribution. No paid AI calls or new dependencies.
+Visual work owns `src/components/studio/SignatureDesign.tsx`, `src/components/studio/signature-design.css`, the appearance-only integration in `src/routes/index.tsx`, and the Signature browser verification workflow. Infrastructure remains separate. The branch now includes main's kit 1.9.27 update restricting drive origins to the production site and localhost. Do not undo this restriction or trigger hardware actions.
 
-Verification pending: TypeScript, Vitest, production build, browser screenshots at mobile and desktop sizes, keyboard navigation, original/signature switching and hardware accent combinations. Do not merge or publish before verification. No physical hardware testing performed.
+Original remains default. Settings → Studio appearance selects a browser-local preference. No AI engines, paid services, account permissions or gaming mode are changed. Keep Intel, laptop and docked machine accent tokens intact.
+
+Current checks: prior branch SHA `24ffe92c59a03d62e8be8a15cd38adc224f17c42` passed TypeScript, Vitest and build ([CI](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51480077292)); those results do not verify the newly integrated main. Permanent responsive browser checks and visual evidence are pending. No real hardware testing performed. Do not merge or publish until current checks and screenshot inspection pass.
+
+Next: Create, Build, Dev, dashboard, hardware and creative tools after agreed interface contracts. Preserve branding, permissions and export attribution.

@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.26"
+VERSION = "1.9.27"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -87,10 +87,9 @@ def smooth_mode(gpus: list[dict], threads: int | None) -> bool:
     return not gpus and bool(threads) and threads <= SMOOTH_THREADS
 
 ALLOWED_ORIGINS = re.compile(
-    # Kit 1.9.26 (audit OF-001): only this studio's own Lovable addresses, not every site on lovable.app.
-    r"^(https://offline\.ogbot\.co\.uk|https://ogcloud\.lovable\.app"
-    r"|https://(id-preview--|preview--)?0b1ce1b7-6fa9-4766-87ba-ee8cb5504134\.lovable\.app"
-    r"|http://(localhost|127\.0\.0\.1)(:\d+)?)$"
+    # Kit 1.9.27 (the owner, 2026-12-24: "Stick to my offline, plan is to move away from lovable"): only the studio's own
+    # address and this computer. No lovable.app address can reach the drive server.
+    r"^(https://offline\.ogbot\.co\.uk|http://(localhost|127\.0\.0\.1)(:\d+)?)$"
 )
 
 sys.path.insert(0, HERE)

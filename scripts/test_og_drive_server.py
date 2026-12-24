@@ -58,11 +58,11 @@ class T(unittest.TestCase):
         self.assertNotRegex(src, r'["\'][A-Za-z]:\\\\(?!Windows)')  # only C:\Windows\System32 for nvidia-smi
 
     def test_origins(self):
-        for o in ["https://offline.ogbot.co.uk", "https://ogcloud.lovable.app", "http://localhost:8080", "http://127.0.0.1",
-                  "https://id-preview--0b1ce1b7-6fa9-4766-87ba-ee8cb5504134.lovable.app"]:
+        for o in ["https://offline.ogbot.co.uk", "http://localhost:8080", "http://127.0.0.1"]:
             self.assertTrue(ogds.origin_allowed(o), o)
         for o in ["https://evil.example", "https://offline.ogbot.co.uk.evil.com", None, "null",
-                  "https://someone-else.lovable.app"]:  # kit 1.9.26: not every Lovable site
+                  "https://someone-else.lovable.app", "https://offlineforge.lovable.app",
+                  "https://id-preview--0b1ce1b7-6fa9-4766-87ba-ee8cb5504134.lovable.app"]:  # kit 1.9.27: no Lovable address
             self.assertFalse(ogds.origin_allowed(o), o)
 
     def test_local_requests_need_this_computer_and_this_studio(self):
