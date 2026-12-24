@@ -48,10 +48,12 @@ and `npx vitest run`, then fast-forward `main` to it (`git push origin HEAD:main
 Never force-push. If `main` has moved on, merge it in first. If checks fail,
 fix them before pushing; never push a broken build to `main`.
 
-After pushing to `main`, also publish without asking: wait until Lovable's
-`get_project` shows `latest_commit_sha` equal to the pushed commit, then call
-`deploy_project` for project `0b1ce1b7-6fa9-4766-87ba-ee8cb5504134`
-(live at https://ogcloud.lovable.app). Publishing costs no AI credits.
+**Hosting (the owner, 2026-12-24: "plan is to move away from lovable").** offline.ogbot.co.uk is served by the Cloudflare
+Worker `ogstreamz196-og-bot-ai-forge` (custom domain). Every push to `main` runs `.github/workflows/deploy.yml`: tsc,
+vitest, the Python tests, build, `wrangler deploy` (secret `CLOUDFLARE_API_TOKEN`). A failed check means nothing is
+deployed. **Don't publish with Lovable** (`deploy_project` only updates the old Lovable copy, which no longer serves the
+domain). Check a deploy with the Cloudflare API (`/accounts/<id>/workers/scripts/<worker>/deployments`) and the live site.
+Rollback: `docs/DEPLOYMENT_AND_ROLLBACK.md`.
 
 ## Branding
 

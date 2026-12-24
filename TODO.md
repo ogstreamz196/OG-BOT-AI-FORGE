@@ -22,16 +22,10 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 - [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
 - [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
 - [x] **C part 1 (kit 1.9.26)**: OF-001 (address + Origin checks, only this studio's Lovable sites), OF-005, OF-009, home Wi-Fi body signing + one-time nonce (`docs/SECURITY_REMEDIATION.md`).
-- [ ] **Move off Lovable (the owner said yes, 2026-12-24)**. Plan: Cloudflare builds the site from GitHub on every merge into
-  `main` (Workers Builds on the existing worker `ogstreamz196-og-bot-ai-forge`), then offline.ogbot.co.uk moves to it.
-  - [x] **[you]** `CLOUDFLARE_API_TOKEN` saved in GitHub (2026-12-24). `.github/workflows/deploy.yml` now checks (tsc, vitest,
-    Python tests) and deploys to Cloudflare on every merge into `main`.
-  - [ ] **[dev]** Check the first build deployed (worker deployments API, newest version from Workers Builds), then switch the
-    domain: delete the A record `offline` → 185.158.133.1 (Lovable) and the `_lovable.offline` TXT, add the Worker custom
-    domain `offline.ogbot.co.uk` (Cloudflare adds its own DNS record), check the live site, update AGENTS.md (hosting) and CLAUDE
-    notes. Sign-in stays on the same address, so nothing changes in Supabase.
-  - Why not deploy from a Claude session: the session proxy replaces the upload pass Cloudflare uses for site files (401 on
-    `/workers/assets/upload`), and the worker was last deployed 2026-11-08, so the domain must not move before the first build.
+- [x] **Moved off Lovable (2026-12-24)**: offline.ogbot.co.uk is served by Cloudflare (Worker custom domain), deployed by
+  GitHub Actions on every merge into `main` after the checks. Old Lovable A record removed (backup in
+  `docs/DEPLOYMENT_AND_ROLLBACK.md`). **[you, optional]** In Lovable, remove offline.ogbot.co.uk from the project's domains;
+  later Claude can delete the `_lovable.offline` TXT record (kept for now so rollback stays easy).
 - [ ] **[dev] C part 2**: OF-004 pinned versions + checksums + staged install (ask the owner first: it changes what the PCs download), OF-003, a local session token.
 - [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.
 - [ ] **[dev] E: one model-fit check for every route** (`src/lib/orchestrator.ts`), resource-aware queue.
