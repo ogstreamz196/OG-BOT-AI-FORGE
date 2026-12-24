@@ -28,7 +28,7 @@ owner can review and undo any change from the Dashboard, so make each one small 
 ## Where things are
 | Screen (view id) | File |
 |---|---|
-| Create (create) | `src/components/studio/Create.tsx` |
+| Create (create) | `src/components/studio/Create.tsx`, its chat `CreateChat.tsx` + `src/lib/create-chat.ts` (sorting, tool list, reply check) |
 | Build / AI builder chat (build) | `src/components/studio/Chat.tsx`, `Preview.tsx`, `SplitView.tsx`, `CodeEditor.tsx` |
 | Dev workbench (dev) | `src/components/studio/DevWorkbench.tsx` |
 | Music video (musicvideo) | `src/components/studio/MusicVideo.tsx`, `src/lib/mv-pipeline.ts` |

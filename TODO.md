@@ -10,7 +10,6 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-- **Chat on the Create page** (Claude, branch `claude/fervent-wright-hu9gvu`, 2026-12-24): `Create.tsx`, new `CreateChat.tsx` + `create-chat.ts`, small hooks in `ImageGen.tsx`, `ChatSidebar.tsx`, `chats.ts`, `index.tsx`. Please leave these until this line is gone.
 
 
 
@@ -21,6 +20,8 @@ P1 = next, P2 = soon, P3 = polish.
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
 ## Recent visual handover (2026-12-24)
+
+- **Chat on the Create page: done** (all of the handover's A to E). Tests: `create-chat.test.ts`, `create-chat-ui.test.tsx`; browser run at 390 and 1440 with a stand-in PC. Left: **[you]** try it on the real PCs, as the small model's wording hasn't been seen there yet.
 
 - **PR #42 (claim #40)**: studio top bar 44px minimum button targets and keyboard focus, compact existing engine pill, graceful ellipsis, responsive optional-control grouping, no original palette/label/order/callback/status behavior changes. Additive appearance checks measure six customer targets and visible extra buttons, pointer-center visibility, independent keyboard tab order and focus, no offscreen/overlapping controls. Initial [51598977388](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51598977388) passed 399 tests, TypeScript, build and Chromium at each viewport; [artifact 17772993510](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51598977388/artifacts/17772993510) top bar screenshots reviewed across customer, D.EV, Intel and laptop synthetic states. Final exact verification and live release in PR #42. No real hardware, auth or engine calls.
 

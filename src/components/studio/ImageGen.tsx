@@ -432,6 +432,20 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
     void generate(buildOpts(useSeed));
   };
 
+  // A clear request from Create ("make me a picture of…") starts by itself, once, as soon as the best engine is picked.
+  const [go, setGo] = useChatState(chat, "go", false);
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    if (!go || !chat.state["go"] || comfyOk === null || scanning || busy) return;
+    if (comfyOk && !scannedAt) return;
+    const best = plan[0];
+    if (comfyOk && best && !pickedByHand.current && engineId !== best.id) return;
+    setGo(false);
+    if (comfyOk && best) setTimeout(() => runRef.current(), 0);
+    else setErr(comfyOk ? "Not started: no picture model is installed yet." : "Not started: the image engine is off. Your idea is filled in, so press Generate once it's on.");
+  }, [go, setGo, setErr, chat, comfyOk, scanning, busy, scannedAt, plan, engineId]);
+
   const vary = (shot: Creation) => {
     if (!shot.opts) return;
     const s = randomSeed();

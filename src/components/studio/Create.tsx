@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Sparkles,
   Image as ImageIcon,
@@ -9,6 +9,8 @@ import {
   Zap,
   Code2,
   Box,
+  MessageSquare,
+  Send,
 } from "lucide-react";
 import { Btn, inputCls } from "./ui";
 import { cn } from "@/lib/utils";
@@ -30,16 +32,22 @@ import { Suspense } from "react";
 import { screens } from "./screens";
 import { DriveSetupButton } from "./DriveSetupButton";
 import { openTool } from "@/lib/open-tool";
-import { newChat } from "@/lib/chats";
-import { MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
+import { chatRef, currentChat, newChat, useCurrentChat, useIsOpening } from "@/lib/chats";
+import { addMessages, Conversation, editMessage, useConversation } from "./CreateChat";
+import { askChat, ideaFrom, isQuestion, isYes, MAKE_TOOLS, newMsg, settle, sortMessage, TOOL_KIND, toolsForIdea, toolStates, type MakeTool, type Msg } from "@/lib/create-chat";
+import { pickRouter } from "@/lib/orchestrator";
+import { useJobs } from "@/lib/jobs";
+import { beastVerified } from "./BeastMode";
+import { isGpuBusy, MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
 import { askPlan, plannerPeer, plansOn, setPlansOn, STUDIO_LABEL, type Plan } from "@/lib/planner";
 
 const { ImageGen, Music, MusicVideo } = screens;
 
-type Mode = "auto" | CreationKind;
+type Mode = "auto" | "chat" | CreationKind;
 
 const MODES: { id: Mode; label: string; icon: typeof ImageIcon }[] = [
   { id: "auto", label: "Auto", icon: Zap },
+  { id: "chat", label: "Chat", icon: MessageSquare },
   { id: "image", label: "Image", icon: ImageIcon },
   { id: "song", label: "Song", icon: Music2 },
   { id: "video", label: "Video", icon: Clapperboard },
@@ -67,14 +75,19 @@ const EXAMPLES: { text: string; kind: CreationKind }[] = [
 ];
 
 const MODE_HINT: Record<Mode, string> = {
-  auto: "Auto: OG BOT reads your idea and opens the right studio. Websites and apps open in Build.",
+  auto: "Auto: OG BOT chats back, or opens the right studio when you ask for one clear thing. Bigger ideas get a plan first.",
+  chat: "Chat: ask anything or talk an idea through. OG BOT says which tools it needs.",
   image: "Image: a picture made with ComfyUI on your RTX 5080 (a few seconds each).",
   song: "Song: lyrics and a track sketch; finish it in Music Video Studio with Suno.",
   video: "Video: lyrics, a scene-by-scene storyboard, then renders and a stitch script.",
   build: "Website / app: OG BOT builds it in Build with a live preview.",
 };
 
-export function Create() {
+const TOOL_NAME = (t: MakeTool) => MAKE_TOOLS[t].label;
+const STALE_MS = 6 * 3_600_000;
+const AI_OFF = "The AI engine is off, so I can't chat right now. Turn on the Intel PC or the Pocket 4 (or press FORGE ON if it's in game mode), then press Try again.";
+
+export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV tools. */ dev?: boolean }) {
   useConnectors(); // re-check the engines when the drive connects (it switches them on)
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState<Mode>("auto");
@@ -96,6 +109,33 @@ export function Create() {
   const [usePlans, setUsePlans] = useState(plansOn);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [liveModels, setLiveModels] = useState<string[]>([]);
+
+  // The conversation above the box (the owner, 2026-12-24). It's a saved chat like every tool's.
+  const talk = useCurrentChat("chat");
+  const opening = useIsOpening(talk);
+  const { messages, thinking, opens } = useConversation(talk);
+  const rendering = useJobs().find((j) => j.state === "running" && ["image", "video", "print"].includes(j.kind));
+  const input = useRef<HTMLTextAreaElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
+  // Coming back hours later starts a fresh page; the old talk is in the chat list. One opened from there stays.
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!talk || opening || looked.current) return;
+    looked.current = true;
+    const last = messages.at(-1);
+    if (last && !opens && !thinking && Date.now() - last.at > STALE_MS) newChat("chat");
+  }, [talk, opening, messages, thinking, opens]);
+  // Picking another conversation in the chat list shows it, whatever studio is open here.
+  const shownTalk = talk ? `${talk.key}:${opens}` : "";
+  const wasTalk = useRef(shownTalk);
+  useEffect(() => {
+    if (wasTalk.current && wasTalk.current !== shownTalk) setRouted(null);
+    wasTalk.current = shownTalk;
+  }, [shownTalk]);
 
   const ollama = connectors.isEnabled("ollama") ? connectors.configOf("ollama")["baseUrl"] : null;
   const comfyUrl = connectors.configOf("comfyui")["baseUrl"] ?? "http://127.0.0.1:8188";
@@ -125,7 +165,7 @@ export function Create() {
   }, [ollama, comfyUrl]);
 
   const resolveKind = async (text: string): Promise<{ kind: CreationKind; byAi: boolean }> => {
-    if (mode !== "auto") return { kind: mode, byAi: false };
+    if (mode !== "auto" && mode !== "chat") return { kind: mode, byAi: false };
     // Auto: let a local model route when available; fall back to the classifier.
     if (ollama) {
       try {
@@ -167,14 +207,14 @@ export function Create() {
   };
 
   /** Each idea starts its own chat in the right studio. */
-  const start = (kind: Exclude<CreationKind, "build">, text: string, byAi: boolean) => {
+  const start = (kind: Exclude<CreationKind, "build">, text: string, byAi: boolean, go = false) => {
     if (kind === "video") newChat("musicvideo", { themes: text });
-    else newChat(kind === "song" ? "music" : "image", { prompt: text });
+    else newChat(kind === "song" ? "music" : "image", { prompt: text, ...(go && kind === "image" ? { go } : {}) });
     setRouted({ kind, prompt: text, byAi });
   };
 
   /** Do what Claude planned: open the studio it chose, with its prompt and model. */
-  const runPlan = (p: Plan) => {
+  const runPlan = (p: Plan, go = false) => {
     setPlan(null);
     if (p.model && liveModels.includes(p.model)) models.setActive(p.model);
     if (p.studio === "print") {
@@ -187,25 +227,112 @@ export function Create() {
       buildHandoff.send(p.prompt);
       return;
     }
-    start(p.studio, p.prompt, true);
+    start(p.studio, p.prompt, true, go);
+  };
+
+  const tools = toolStates({ ai: ollama ? (llmCount === null ? null : llmCount > 0) : false, comfy: comfyOk, beast: beastVerified(link) }, dev);
+
+  /** Open a tool with this prompt. `go`: a clear request, so a picture starts by itself. */
+  const openMaker = (tool: MakeTool, text: string, go: boolean) => {
+    const kind = TOOL_KIND[tool];
+    if (!kind) {
+      newChat("print3d", { ask: text });
+      openTool("print3d");
+    } else if (kind === "build") buildHandoff.send(text);
+    else start(kind, text, true, go);
+  };
+
+  /** Talk with OG BOT. It may only open something for one clear request, and only while this page is still showing. */
+  const converse = async (text: string, chatMode: boolean, again?: Msg) => {
+    if (!talk || opening || thinking) return;
+    const chat = talk;
+    const read = () => (chat.state["messages"] as Msg[] | undefined) ?? [];
+    if (again) chat.set("messages", read().filter((m) => m.id !== again.id));
+    else addMessages(chat, newMsg("user", text));
+    setPrompt("");
+    setRouted(null);
+    const all = read();
+    const say = (t: string, more: Partial<Msg> = {}) => addMessages(chat, newMsg("assistant", t, more));
+    const waiting = all.filter((m) => m.plan?.length).at(-1);
+    if (isYes(text) && waiting?.plan?.some((s) => !s.opened)) return say("Press Start on the plan and I'll open the first tool.");
+
+    const sorted = sortMessage(text);
+    const idea = ideaFrom(all) || text;
+    if (!ollama || llmCount === 0) {
+      // The rules still know which tools an idea needs; only the talking needs the AI.
+      const plan = sorted.intent === "discuss" ? toolsForIdea(idea).filter((t) => tools.some((x) => x.id === t)).map((tool) => ({ tool, why: "" })) : [];
+      return say(plan.length ? `${AI_OFF}\n\nHere are the tools this needs:` : AI_OFF, { failed: true, ...(plan.length ? { plan, idea } : {}) });
+    }
+
+    const spare = Boolean(rendering) || isGpuBusy();
+    const stop = chatRef<AbortController | null>(chat, "abort", null);
+    const ac = (stop.current = new AbortController());
+    let late = false;
+    const timer = setTimeout(() => ((late = true), ac.abort()), spare ? 180_000 : 90_000);
+    chat.set("thinking", spare ? `The graphics card is busy${rendering?.title ? ` with “${rendering.title.slice(0, 60)}”` : ""}, so OG BOT is answering without it. This can take a minute.` : "OG BOT is thinking…");
+    try {
+      const reply = await askChat(ollama, pickRouter(liveModels) ?? models.activeTag() ?? "llama3.2:3b", all, tools, { spare, signal: ac.signal });
+      const from = all.map((m) => Boolean(m.done)).lastIndexOf(true) + 1;
+      const asked = all.slice(from).filter((m) => m.role === "assistant" && !m.failed && !m.plan?.length && m.text.includes("?")).length;
+      const next = settle(reply, text, sorted, { chatMode, tools, idea: toolsForIdea(idea), asked });
+      if (next.do === "say") return say(next.text, next.plan.length ? { plan: next.plan, idea } : {});
+      if (!alive.current || currentChat("chat") !== chat) return say("That's one clear thing to make. Press Start when you're ready.", { plan: [{ tool: next.tool, why: "" }], idea: text });
+      chat.set("thinking", "");
+      say(`Opened ${TOOL_NAME(next.tool)} with your idea.`, { done: true });
+      openMaker(next.tool, text, true);
+    } catch {
+      say(late ? "That took too long, so I stopped waiting. The AI may be busy or still starting." : ac.signal.aborted ? "Stopped." : "The AI engine didn't answer. It may be off or still starting.", { failed: true });
+    } finally {
+      clearTimeout(timer);
+      stop.current = null;
+      chat.set("thinking", "");
+    }
+  };
+
+  /** Start on a plan: open its next tool with the prompt filled in. */
+  const startStep = (m: Msg, tool: MakeTool) => {
+    if (!talk) return;
+    editMessage(talk, m.id, { done: true, plan: (m.plan ?? []).map((s) => (s.tool === tool ? { ...s, opened: true } : s)) });
+    openMaker(tool, m.idea || ideaFrom(messages), false);
   };
 
   const create = async (skipPlan = false) => {
     const text = prompt.trim();
-    if (!text || routing) return;
+    if (!text || routing || thinking) return;
+    // Auto and Chat sort the message first; the other buttons make exactly what they say.
+    const sorts = mode === "auto" || mode === "chat";
+    const example = EXAMPLES.find((x) => x.text === text)?.kind;
+    const sorted = sortMessage(text);
+    const canMake = (sorted.tools[0] ?? "image") !== "print3d" || dev;
+    const clear = sorts && sorted.intent === "create" && sorted.how === "clear" && canMake;
+    const likely = Boolean(example) || (sorted.intent === "create" && canMake);
+    // No local AI to ask, but Claude can: its plan waits for Go, so nothing starts on a guess.
+    const forClaude = llmCount === 0 && Boolean(planPeer) && usePlans && !isQuestion(text) && !(sorted.intent === "chat" && sorted.how === "clear");
+    if (!skipPlan && ((mode === "chat" && !clear) || (mode === "auto" && !likely && !forClaude))) return converse(text, mode === "chat");
     setRouting(true);
     setNote(null);
     setPlan(null);
     if (!skipPlan && mode === "auto" && usePlans && planPeer) {
       try {
-        setPlan(await askPlan(planPeer.base, text, link.peers, liveModels));
+        const p = await askPlan(planPeer.base, text, link.peers, liveModels, clear ? AbortSignal.timeout(60_000) : undefined);
         setRouting(false);
+        // "Make me…" is a clear request: it starts straight away. Anything looser shows the plan first.
+        if (!clear) setPlan(p);
+        else if (alive.current) runPlan(p, true);
         return;
       } catch (e) {
-        setNote(`${(e as Error).message}`);
+        setNote((e as Error).name === "TimeoutError" ? "Claude took too long, so OG BOT handled it." : `${(e as Error).message}`);
       }
     }
-    const { kind, byAi } = await resolveKind(text);
+    if (sorts && !alive.current) return;
+    if (clear && sorted.tools[0]) {
+      setRouting(false);
+      if (messages.length && talk) addMessages(talk, newMsg("user", text), newMsg("assistant", `Opened ${TOOL_NAME(sorted.tools[0])} with your idea.`, { done: true }));
+      setPrompt("");
+      openMaker(sorted.tools[0], text, true);
+      return;
+    }
+    const { kind, byAi } = example && mode === "auto" ? { kind: example, byAi: false } : sorted.how === "likely" && mode === "auto" && sorted.tools[0] ? { kind: TOOL_KIND[sorted.tools[0]] ?? "image", byAi: false } : await resolveKind(text);
     if (kind === "build") {
       // A website / app: OG BOT builds it in the Build view.
       setRouting(false);
@@ -240,6 +367,7 @@ export function Create() {
       )}
     >
       <textarea
+        ref={input}
         rows={routed ? 2 : 3}
         aria-label="Describe what to create"
         value={prompt}
@@ -250,7 +378,7 @@ export function Create() {
             void create();
           }
         }}
-        placeholder="Describe an image, a song, a music video, or a website…"
+        placeholder={mode === "chat" ? "Ask OG BOT anything, or talk an idea through…" : "Say hello, or describe an image, a song, a music video or a website…"}
         className={cn(
           inputCls,
           "min-w-0 resize-none border border-border/70 bg-background/30 px-4 py-3 font-sans text-base leading-relaxed focus:border-primary focus:ring-2 focus:ring-primary/25",
@@ -279,7 +407,7 @@ export function Create() {
             );
           })}
         </div>
-        <button
+        {mode !== "chat" && (<button
           onClick={() => void enhance()}
           disabled={enhancing || !prompt.trim() || !llmCount}
           title={
@@ -295,22 +423,25 @@ export function Create() {
             <Wand2 className="h-3.5 w-3.5" />
           )}
           Enhance
-        </button>
+        </button>)}
         <Btn
           onClick={() => void create()}
-          disabled={routing || !prompt.trim()}
-          title={prompt.trim() ? "Make it" : "Type an idea first"}
+          disabled={routing || Boolean(thinking) || !prompt.trim()}
+          title={!prompt.trim() ? "Type something first" : mode === "chat" ? "Send" : "Make it"}
           className="og-gradient ml-auto min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {routing ? (
             <Loader2 className="mr-1 inline h-4 w-4 animate-spin" />
+          ) : mode === "chat" ? (
+            <Send className="mr-1 inline h-4 w-4" />
           ) : (
             <Sparkles className="mr-1 inline h-4 w-4" />
           )}
-          Create
+          {mode === "chat" ? "Send" : "Create"}
         </Btn>
       </div>
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MODE_HINT[mode]}</p>
+      {routing && mode === "auto" && usePlans && planPeer && <p role="status" className="mt-3 text-xs text-muted-foreground">Claude is working out the best way to make this…</p>}
       {note && <div role="status" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">{note}</div>}
       {usage?.warn && (
         <div role="alert" className="mt-3 flex min-w-0 items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed text-foreground">
@@ -439,7 +570,7 @@ export function Create() {
               onClick={() => setRouted(null)}
               className="ml-auto shrink-0 text-primary hover:underline"
             >
-              New creation
+              {messages.length ? "Back to chat" : "New creation"}
             </button>
           </div>
           <Suspense
@@ -463,15 +594,39 @@ export function Create() {
   return (
     <div className="h-full min-h-0 overflow-y-auto">
       <div className="mx-auto flex max-w-5xl flex-col gap-5 px-1 pb-8 pt-5 sm:gap-6 sm:px-5 sm:pt-10">
-        <div className="border-l-2 border-primary/60 pl-4 sm:pl-6">
+        {!messages.length && <div className="border-l-2 border-primary/60 pl-4 sm:pl-6">
           <p className="og-eyebrow mb-2">OFFLINE FORGE · Create</p>
           <h1 className="font-brand text-3xl font-semibold leading-tight tracking-tight text-foreground sm:text-4xl">
             What will you create?
           </h1>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-            One prompt. OG BOT picks the right studio, or you choose.
+            Chat it through, or ask for one thing and OG BOT opens the right studio.
           </p>
-        </div>
+        </div>}
+        {messages.length > 0 && (
+          <Conversation
+            messages={messages}
+            thinking={thinking}
+            tools={tools}
+            onStart={startStep}
+            onChange={() => {
+              setMode("chat");
+              setPrompt("");
+              setNote("Say what to change, for example “no music” or “add a poster”.");
+              input.current?.focus();
+            }}
+            onRetry={(m) => {
+              const q = messages.filter((x) => x.role === "user").at(-1);
+              if (q) void converse(q.text, true, m);
+            }}
+            onStop={() => talk && chatRef<AbortController | null>(talk, "abort", null).current?.abort()}
+            onNew={() => {
+              newChat("chat");
+              setNote(null);
+              input.current?.focus();
+            }}
+          />
+        )}
         {composer}
         <div role="status" className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
           <span

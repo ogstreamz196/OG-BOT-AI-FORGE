@@ -354,8 +354,9 @@ function Studio() {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
-      if (id === "build" || id === "dev") {
-        setView(id);
+      // "chat" is the Create page's own conversation.
+      if (id === "build" || id === "dev" || id === "chat") {
+        setView(id === "chat" ? "create" : id);
         setOverlayRaw(null);
         setBack(null);
       } else if (TOOLS.some((t) => t.id === id) || id === "settings" || id === "dash")
@@ -570,7 +571,7 @@ function Studio() {
         {chatsOpen && (
           <ChatSidebar
             dev={effectiveDev}
-            showing={overlay ?? view}
+            showing={overlay ?? (view === "create" ? "chat" : view)}
             onClose={() => showChats(false)}
           />
         )}
@@ -580,7 +581,7 @@ function Studio() {
             {/* Create: the AIO gateway, full-width on every size */}
             {view === "create" && (
               <div className="min-h-0 flex-1 overflow-hidden p-3">
-                <Create />
+                <Create dev={effectiveDev} />
               </div>
             )}
 
