@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- [design] CLAIMED: Settings AI models, Account & device, Workspace & data presentation — `src/components/studio/Settings.tsx`, `tests/browser/verify-appearance.mjs`, `TODO.md` — Dot visual design — 2026-12-24 12:29 UTC; [issue #32](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/issues/32). Machines and Print3D excluded; no model/device/account actions or logic.
+
 
 
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
