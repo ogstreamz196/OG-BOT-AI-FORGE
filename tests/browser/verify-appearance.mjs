@@ -93,6 +93,30 @@ try {
       assert.match(originalBackground, /^oklch\((?:0?\.12|12%)\s+0?\.035\s+266\)/,
         "original indigo studio background must remain active");
       assert.equal(await page.getByRole("group", { name: "Studio appearance" }).count(), 0);
+      const composer = page.getByRole("textbox", { name: "Describe what to create" });
+      const radios = page.getByRole("radiogroup", { name: "What to make" }).getByRole("radio");
+      await composer.focus();
+      assert.equal(await composer.evaluate(el => document.activeElement === el), true);
+      await page.keyboard.press("Tab");
+      assert.equal(await radios.first().evaluate(el => document.activeElement === el), true,
+        "first mode is keyboard reachable from the composer");
+      for (const radio of await radios.all()) {
+        const box = await radio.boundingBox();
+        assert.ok(box && box.width >= 44 && box.height >= 44 && box.x >= 0 &&
+          box.x + box.width <= width + 1, "creation mode must fit and meet 44px target");
+      }
+      assert.equal(await page.getByRole("heading", { name: "What will you create?" }).count(), 1);
+      assert.equal(await page.getByRole("region", { name: "Ideas to try" }).count(), 1);
+      // Reach content below the fold in both phone orientations without opening a studio.
+      const idea = page.getByRole("region", { name: "Ideas to try" }).getByRole("button").last();
+      await idea.scrollIntoViewIfNeeded();
+      const visibleIdea = await idea.boundingBox();
+      assert.ok(visibleIdea && visibleIdea.x >= 0 && visibleIdea.y >= 0 &&
+        visibleIdea.x + visibleIdea.width <= width + 1 && visibleIdea.y + visibleIdea.height <= height + 1,
+        "the last sample card must be reachable by scrolling");
+      await shot("original-home-ideas");
+      const heading = page.getByRole("heading", { name: "What will you create?" });
+      await heading.scrollIntoViewIfNeeded();
       await shot("original-home");
       await checkLayout(page, name + " original");
 
@@ -111,6 +135,38 @@ try {
           assert.ok(b && b.height >= 44 && b.width >= 44 && b.x >= 0 && b.x + b.width <= width + 1,
             "settings tabs must fit the viewport and meet the 44px target");
         }
+        const machineList = page.getByRole("list", { name: "Your machines" });
+        await machineList.waitFor();
+        for (const machine of ["Intel PC", "Pocket 4", "RTX 5080"]) {
+          const card = machineList.getByText(machine, { exact: true });
+          await card.waitFor();
+          const bounds = await card.boundingBox();
+          assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1,
+            machine + " label must fit viewport");
+        }
+        const rowLayout = await machineList.evaluate(list => ({
+          grid: getComputedStyle(list).display,
+          clips: [...list.children].filter(el => el.scrollWidth > el.clientWidth + 1).length,
+          overlaps: [...list.children].some((el,i,all) => all.slice(i+1).some(other => {
+            const a = el.getBoundingClientRect(), b = other.getBoundingClientRect();
+            return Math.min(a.right,b.right)-Math.max(a.left,b.left)>1 &&
+              Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1;
+          })),
+        }));
+        assert.deepEqual(rowLayout, { grid: "grid", clips: 0, overlaps: false },
+          "machine hardware cards must fit without clipping or overlap");
+        await allTabs[0].focus();
+        assert.equal(await allTabs[0].evaluate(el => document.activeElement === el), true);
+        await page.keyboard.press("Tab");
+        assert.equal(await allTabs[1].evaluate(el => document.activeElement === el), true,
+          "settings tabs must remain keyboard reachable");
+        const setup = page.getByRole("button", { name: "Download 1-click setup", exact: true });
+        await setup.waitFor();
+        const setupBounds = await setup.boundingBox();
+        assert.ok(setupBounds && setupBounds.height >= 44 && setupBounds.width >= 44 &&
+          setupBounds.x >= 0 && setupBounds.x + setupBounds.width <= width + 1,
+          "setup action must fit the viewport and meet the 44px target");
+        await checkLayout(page, name + " settings");
         return settingsTabs;
       }
       let settingsTabs = await verifySettings();

@@ -12,6 +12,11 @@ P1 = next, P2 = soon, P3 = polish.
 
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
+## Recent visual handover (2026-12-24)
+
+- **PR #29**: original-palette Create workspace and Machines Settings polish, scoped to layout, hierarchy, spacing, keyboard focus and responsive cards. No alternate appearance, control changes or infrastructure. TypeScript, 391 unit tests, build and screenshots at 390×844 / 844×390 / 1440×900 passed on initial head `111730f` (CI run [51494176034](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51494176034)); all six screenshots reviewed. Final code/test head `805282c` passed [run 51494619934](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51494619934), including scroll reachability and 44px setup action sizing; all nine final screenshots manually reviewed (artifact `17730622056`). Cloudflare deploy and live custom-domain check are separate release gates. Physical machines not switched during UI verification.
+- **[dev/Claude] Forge reply safety follow-up:** `forgeReplyText` currently reaches “Off: memory freed, ready for gaming” after a successful response with no `still_running`/kept model when `released` is omitted (only explicit false is rejected). Review whether the API contract should require `released: true` for that message; preserve existing retained OG SIGNAL ENGINE model and still-running messages and add behavioral tests. UI PR #29 does not modify this helper, behavior, or its tests.
+
 ## 🛠 Infrastructure directive (owner, 2026-12-24): phases B–J, one PR each
 
 Read `docs/INFRASTRUCTURE_AUDIT.md` first (baseline, the 10 confirmed audit findings with today's line numbers, and the plan).

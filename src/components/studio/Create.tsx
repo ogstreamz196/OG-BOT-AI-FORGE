@@ -190,7 +190,7 @@ export function Create() {
     <div
       className={cn(
         "og-hairline rounded-2xl bg-panel/80 p-3 backdrop-blur",
-        !routed && "p-4 shadow-2xl shadow-black/40",
+        !routed && "border border-primary/20 p-4 shadow-2xl shadow-black/40 sm:p-6",
       )}
     >
       <textarea
@@ -207,11 +207,11 @@ export function Create() {
         placeholder="Describe an image, a song, a music video, or a website…"
         className={cn(
           inputCls,
-          "resize-none border-0 bg-transparent font-sans text-base leading-relaxed focus:ring-0",
+          "min-w-0 resize-none border border-border/70 bg-background/30 px-4 py-3 font-sans text-base leading-relaxed focus:border-primary focus:ring-2 focus:ring-primary/25",
         )}
       />
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="What to make">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap gap-1.5" role="radiogroup" aria-label="What to make">
           {MODES.map((m) => {
             const Icon = m.icon;
             return (
@@ -221,7 +221,7 @@ export function Create() {
                 aria-checked={mode === m.id}
                 onClick={() => setMode(m.id)}
                 className={cn(
-                  "flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs transition",
+                  "flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                   mode === m.id
                     ? "og-gradient border-transparent text-primary-foreground"
                     : "border-border bg-card text-muted-foreground hover:border-primary",
@@ -241,7 +241,7 @@ export function Create() {
               ? "Let OG BOT rewrite your idea in more detail"
               : "Needs the AI engine on your drive"
           }
-          className="flex items-center gap-1 rounded-full border border-border px-3 py-1.5 text-xs text-primary transition hover:border-primary disabled:opacity-40"
+          className="flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-primary transition hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40"
         >
           {enhancing ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -254,7 +254,7 @@ export function Create() {
           onClick={() => void create()}
           disabled={routing || !prompt.trim()}
           title={prompt.trim() ? "Make it" : "Type an idea first"}
-          className="og-gradient ml-auto"
+          className="og-gradient ml-auto min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {routing ? (
             <Loader2 className="mr-1 inline h-4 w-4 animate-spin" />
@@ -264,17 +264,17 @@ export function Create() {
           Create
         </Btn>
       </div>
-      <p className="mt-2 text-[11px] text-muted-foreground">{MODE_HINT[mode]}</p>
-      {note && <div className="mt-1 text-[11px] text-destructive">{note}</div>}
+      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MODE_HINT[mode]}</p>
+      {note && <div role="status" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">{note}</div>}
       {llmCount === 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs">
-          <span className="min-w-60 flex-1 text-foreground/90">
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed">
+          <span className="min-w-0 basis-full break-words text-foreground/90 sm:basis-60 sm:flex-1">
             <b>Turn on a machine to create.</b> Enhance and making things need OG BOT&apos;s AI on
             the Intel PC, the Pocket 4 or the RTX 5080 dock. New computer or old kit? Run the
             1-click setup.
           </span>
-          <DriveSetupButton />
-          <Btn variant="ghost" onClick={() => openTool("setup")}>
+          <DriveSetupButton className="min-h-11 max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" />
+          <Btn variant="ghost" className="min-h-11" onClick={() => openTool("setup")}>
             Setup Guide
           </Btn>
         </div>
@@ -323,27 +323,27 @@ export function Create() {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-5 px-1 pb-8 pt-4 sm:pt-10">
-        <div className="text-center">
+      <div className="mx-auto flex max-w-5xl flex-col gap-5 px-1 pb-8 pt-5 sm:gap-6 sm:px-5 sm:pt-10">
+        <div className="border-l-2 border-primary/60 pl-4 sm:pl-6">
           <p className="og-eyebrow mb-2">OFFLINE FORGE · Create</p>
-          <h1 className="font-brand text-2xl font-semibold text-foreground sm:text-3xl">
+          <h1 className="font-brand text-3xl font-semibold leading-tight tracking-tight text-foreground sm:text-4xl">
             What will you create?
           </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
             One prompt. OG BOT picks the right studio, or you choose.
           </p>
         </div>
         {composer}
-        <div className="flex flex-wrap justify-center gap-2 text-[11px]">
+        <div role="status" className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
           <span
             className={cn(
-              "flex items-center gap-1.5 rounded-full border px-3 py-1",
+              "flex min-w-0 items-center gap-2 rounded-xl border bg-card/40 px-3 py-3 leading-relaxed",
               llmCount ? "border-success/50 text-success" : "border-border text-muted-foreground",
             )}
           >
             <span
               className={cn(
-                "h-1.5 w-1.5 rounded-full",
+                "h-2 w-2 shrink-0 rounded-full",
                 llmCount ? "bg-success" : "bg-muted-foreground",
               )}
               aria-hidden
@@ -352,13 +352,13 @@ export function Create() {
           </span>
           <span
             className={cn(
-              "flex items-center gap-1.5 rounded-full border px-3 py-1",
+              "flex min-w-0 items-center gap-2 rounded-xl border bg-card/40 px-3 py-3 leading-relaxed",
               comfyOk ? "border-success/50 text-success" : "border-border text-muted-foreground",
             )}
           >
             <span
               className={cn(
-                "h-1.5 w-1.5 rounded-full",
+                "h-2 w-2 shrink-0 rounded-full",
                 comfyOk ? "bg-success" : "bg-muted-foreground",
               )}
               aria-hidden
@@ -369,7 +369,7 @@ export function Create() {
 
         <button
           onClick={() => openTool("print3d")}
-          className="og-hairline flex items-center gap-3 rounded-xl bg-card/50 p-3 text-left transition hover:bg-primary/10"
+          className="og-hairline flex min-h-16 items-center gap-4 rounded-xl bg-card/60 p-4 text-left transition hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
             <Box className="h-4 w-4" aria-hidden />
@@ -394,13 +394,13 @@ export function Create() {
                     setPrompt(ex.text);
                     setMode("auto");
                   }}
-                  className="og-hairline group flex items-start gap-3 rounded-xl bg-card/50 p-3 text-left transition hover:bg-primary/10"
+                  className="og-hairline group flex min-h-20 min-w-0 items-start gap-3 rounded-xl bg-card/60 p-4 text-left transition hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary transition group-hover:scale-105">
                     <Icon className="h-4 w-4" />
                   </span>
                   <span className="min-w-0">
-                    <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                    <span className="flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
                       {KIND_LABEL[ex.kind]}
                       {comfyOk === false && (ex.kind === "image" || ex.kind === "video") && (
                         <span className="rounded border border-warning/50 px-1 text-[9px] text-warning">
@@ -408,7 +408,7 @@ export function Create() {
                         </span>
                       )}
                     </span>
-                    <span className="text-sm text-foreground/90">{ex.text}</span>
+                    <span className="break-words text-sm leading-relaxed text-foreground/90">{ex.text}</span>
                   </span>
                 </button>
               );

@@ -1,3 +1,4 @@
+import { Cpu, Laptop, Monitor } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { Btn } from "./ui";
@@ -106,9 +107,9 @@ export function MachineList() {
   const moveLine = moveNote(d.machines?.find((m) => m.id === "pocket")?.move);
   const beastLine = beastNote(d.machines?.find((m) => m.id === "pocket")?.beast);
   return (
-    <ul className="space-y-1.5" aria-label="Your machines">
+    <ul className="grid min-w-0 gap-3 md:grid-cols-3" aria-label="Your machines">
       {d.mode === "direct" && (
-        <li className="rounded border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground/90">
+        <li className="rounded-xl border border-warning/50 bg-warning/10 p-3 text-xs leading-relaxed text-foreground/90 md:col-span-3">
           This computer has Ollama running but not the OG-BOT kit, so it can&apos;t tell which
           machine it is. Run the 1-click setup on it (D docked, T on its own).
         </li>
@@ -116,18 +117,21 @@ export function MachineList() {
       {machineRows(d.machines).map((r) => (
         <li
           key={r.key}
-          className="flex items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2 text-xs"
+          className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card/75 p-4 text-sm"
         >
-          <span className="flex items-center gap-2 text-foreground">
-            <span className={cn("h-2 w-2 rounded-full", dot(r.on))} aria-hidden />
+          <span className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-foreground">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary" aria-hidden>
+              {r.key === "intel" ? <Cpu className="h-5 w-5" /> : r.key === "pocket" ? <Laptop className="h-5 w-5" /> : <Monitor className="h-5 w-5" />}
+            </span>
             {r.label}
+            <span className={cn("ml-auto h-2.5 w-2.5 shrink-0 rounded-full", dot(r.on))} aria-hidden />
             {r.here && (
               <span className="rounded bg-primary/20 px-1.5 text-[10px] text-primary">
                 this one
               </span>
             )}
           </span>
-          <span className="text-muted-foreground">
+          <span className="min-w-0 break-words border-t border-border/70 pt-3 text-xs leading-relaxed text-muted-foreground">
             {r.on === null
               ? "checking…"
               : r.on && r.forgeOff
@@ -158,12 +162,12 @@ export function MachineList() {
         </li>
       ))}
       {moveLine && (
-        <li className="rounded border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-foreground/90">
+        <li className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs leading-relaxed text-foreground/90 md:col-span-3">
           <span className="font-medium">Pocket 4:</span> {moveLine}
         </li>
       )}
       {beastLine && (
-        <li className="rounded border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-foreground/90">
+        <li className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs leading-relaxed text-foreground/90 md:col-span-3">
           <span className="font-medium">Pocket 4:</span> {beastLine}
         </li>
       )}
@@ -296,7 +300,7 @@ export function engineLine(live: EngineLive, now = Date.now()): string {
 }
 
 function EngineLine({ live }: { live: EngineLive }) {
-  return <p className="w-full text-[11px] text-muted-foreground">{engineLine(live)}</p>;
+  return <p className="w-full min-w-0 break-words border-t border-border/70 pt-2 text-xs leading-relaxed text-muted-foreground">{engineLine(live)}</p>;
 }
 
 /** What POST /og/forge answered (kit 1.9.25+; kept_for_signal_engine since 1.9.28). */
@@ -347,8 +351,8 @@ export function ForgeSwitches() {
     }
   };
   return (
-    <div className="space-y-1.5">
-      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Forge on / off</p>
+    <div className="space-y-2 rounded-xl border border-border/70 bg-background/20 p-3">
+      <p className="text-xs font-semibold uppercase tracking-wider text-foreground/90">Forge on / off</p>
       <ul className="space-y-1.5" aria-label="Forge switches">
         {peers.map((p) => {
           const off = Boolean(p.status.forge_off);
@@ -358,9 +362,9 @@ export function ForgeSwitches() {
                 <span className={cn("h-2 w-2 rounded-full", off ? "bg-red-500" : "bg-emerald-400")} />
                 {MACHINE_LABEL[p.id]} · Forge {off ? "OFF (game mode)" : "ON"}
               </span>
-              <span className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                {msg[p.id]}
-                <Btn variant="ghost" onClick={() => void flip(p, off)}>
+              <span className="flex min-w-0 flex-wrap items-center gap-2 text-muted-foreground">
+                <span role="status" className="min-w-0 break-words leading-relaxed">{msg[p.id]}</span>
+                <Btn variant="ghost" className="min-h-11 min-w-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" onClick={() => void flip(p, off)}>
                   {off ? "Forge ON" : "Forge OFF"}
                 </Btn>
               </span>
@@ -429,7 +433,7 @@ export function OgBotAppsPanel() {
   if (!rows.length) return null;
   return (
     <div className="space-y-1.5">
-      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">OG BOT on your PCs</p>
+      <p className="text-xs font-semibold uppercase tracking-wider text-foreground/90">OG BOT on your PCs</p>
       <ul className="space-y-1.5" aria-label="OG BOT apps">
         {rows.map(({ p, app, s }) => {
           const k = `${p.id}:${app}`;
