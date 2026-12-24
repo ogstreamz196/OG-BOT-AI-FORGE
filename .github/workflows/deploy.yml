@@ -1,12 +1,17 @@
 name: Deploy to Cloudflare Workers
 
-# Lovable publishes the live site (offline.ogbot.co.uk) now, so this only runs when started by hand.
+# The owner is moving off Lovable (2026-12-24): every merge into main is checked and deployed to Cloudflare.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: deploy-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false  # never stop a deploy halfway
 
 jobs:
   deploy:
@@ -25,6 +30,7 @@ jobs:
         run: |
           bunx tsc --noEmit -p .
           bun run test
+          python3 -m unittest discover -s scripts -p 'test_*.py'
 
       # VITE_SUPABASE_* are public (publishable key) and committed in .env,
       # so the build needs no secrets. Only deployment needs the CF token.
@@ -37,5 +43,5 @@ jobs:
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          accountId: e7548b9cfc59c9791ad6bfbbc676961c  # the Cloudflare account's id (not a secret)
           command: deploy
