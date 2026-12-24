@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- [design] Build chat visual and accessibility polish — `src/components/studio/Chat.tsx`, `tests/browser/verify-appearance.mjs` only (plus this TODO handover). Preserve all project/chat/model/engine/edit/Undo/file and prompt behavior; synthetic tests only. Branch `feature/build-chat-presentation`.
+
 
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
