@@ -95,6 +95,82 @@ try {
       assert.match(originalBackground, /^oklch\((?:0?\.12|12%)\s+0?\.035\s+266\)/,
         "original indigo studio background must remain active");
       assert.equal(await page.getByRole("group", { name: "Studio appearance" }).count(), 0);
+      // Inspect the exact install assets (local GET only) rather than trusting declared sizes.
+      // The maskable artwork's non-background pixels must fit the central safe circle.
+      const install = await page.evaluate(async () => {
+        const link = document.querySelector('link[rel="manifest"]');
+        const response = await fetch(link.href);
+        if (!response.ok) throw new Error("Manifest fetch failed: " + response.status);
+        const manifest = await response.json();
+        const inspect = async (src, maskable=false) => {
+          const img = new Image(); img.src = src; await img.decode();
+          const n=img.naturalWidth, h=img.naturalHeight, canvas=document.createElement("canvas");
+          canvas.width=n;canvas.height=h;
+          const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,0,0);
+          const pixels=ctx.getImageData(0,0,n,h).data;
+          let transparent=0,unsafe=0,artwork=0;
+          for(let y=0;y<h;y++)for(let x=0;x<n;x++){
+            const i=(y*n+x)*4, isBackground=pixels[i]===10&&pixels[i+1]===14&&pixels[i+2]===23;
+            if(pixels[i+3]!==255) transparent++;
+            if(!isBackground) artwork++;
+            if(maskable&&Math.hypot(x+.5-n/2,y+.5-h/2)>n*.4&&!isBackground)unsafe++;
+          }
+          return {src,w:n,h,transparent,unsafe,artwork};
+        };
+        const icons=await Promise.all(manifest.icons.map(i=>inspect(i.src,i.purpose==="maskable")));
+        const apple=document.querySelector('link[rel="apple-touch-icon"]');
+        const favicon=document.querySelector('link[rel="icon"][type="image/png"]');
+        const appleInfo=await inspect(apple.href);
+        const faviconInfo=await inspect(favicon.href);
+        const { icons: entries, ...identity }=manifest;
+        return {entries,identity,icons,apple:{href:apple.getAttribute("href"),sizes:apple.getAttribute("sizes"),...appleInfo},
+          favicon:{href:favicon.getAttribute("href"),sizes:favicon.getAttribute("sizes"),...faviconInfo}};
+      });
+      assert.deepEqual(install.identity,{
+        name:"OGSTREAMZ presentz OFFLINE FORGE",short_name:"Offline Forge",
+        description:"Offline, all-in-one AI studio powered by OG BOT: build apps, code, music and video on your own GPU.",
+        start_url:"/",scope:"/",display:"standalone",orientation:"portrait",background_color:"#0a0e17",theme_color:"#0a0e17",
+      },"installed app identity and behavior remain unchanged");
+      assert.deepEqual(install.entries.map(i=>[i.src,i.sizes,i.type,i.purpose]),[
+        ["/icon-192.png","192x192","image/png","any"],["/icon-512.png","512x512","image/png","any"],
+        ["/icon-maskable-192.png","192x192","image/png","maskable"],["/icon-maskable-512.png","512x512","image/png","maskable"],
+      ]);
+      for(let index=0;index<install.icons.length;index++){
+        const icon=install.icons[index],n=Number(install.entries[index].sizes.split("x")[0]);
+        assert.equal(icon.w,n,"real PNG width matches declared size");
+        assert.equal(icon.h,n,"real PNG height matches declared size");
+        assert.equal(icon.transparent,0,"launcher icon has opaque background");
+        assert.equal(icon.unsafe,0,"maskable art fits the safe circle");
+        assert.ok(icon.artwork>n*n*.1,"launcher artwork is not blank");
+      }
+      assert.equal(install.apple.href,"/apple-touch-icon.png");
+      assert.equal(install.apple.sizes,"180x180");
+      assert.deepEqual([install.apple.w,install.apple.h,install.apple.transparent],[180,180,0]);
+      assert.equal(install.favicon.href,"/favicon.png");
+      assert.equal(install.favicon.sizes,"64x64");
+      assert.deepEqual([install.favicon.w,install.favicon.h],[64,64]);
+      // A test-only contact sheet lets the reviewer inspect actual decoded icons at launcher
+      // and small favicon sizes. Remove it before every existing appearance assertion.
+      await page.evaluate(async () => {
+        const panel=document.createElement("div"); panel.id="forge-install-icon-preview";
+        panel.style.cssText="position:fixed;left:12px;top:12px;z-index:99999;width:min(800px,calc(100vw - 24px));box-sizing:border-box;padding:12px;border-radius:12px;background:#20252c;color:white;display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px;font:12px system-ui;text-align:center";
+        for(const [src,label,maskable] of [
+          ["/icon-192.png","192 px",false],["/icon-512.png","512 px",false],["/icon-maskable-192.png","Maskable 192",true],
+          ["/icon-maskable-512.png","Maskable 512",true],["/apple-touch-icon.png","Apple 180",false],["/favicon.png","Favicon 64",false],
+        ]){
+          const cell=document.createElement("div");cell.style.cssText="display:grid;gap:6px;justify-items:center;padding:7px;background:#151b24;border-radius:8px";
+          const caption=document.createElement("span");caption.textContent=label;cell.append(caption);
+          for(const n of [64,32]){
+            const img=new Image();img.src=src;img.alt=label+" at "+n+" px";img.style.cssText="display:block;width:"+n+"px;height:"+n+"px;"+(maskable?"border-radius:50%;":"");
+            await img.decode();cell.append(img);
+          }
+          panel.append(cell);
+        }
+        document.body.append(panel);
+      });
+      await page.locator("#forge-install-icon-preview").screenshot({path:file("install-icons"),animations:"disabled"});
+      await page.locator("#forge-install-icon-preview").evaluate(el=>el.remove());
+
       // All six ordinary customer controls have separate 44px hit areas; any visible
       // desktop-only extra controls (e.g. Jobs) meet the same minimum.
       const topbar = page.locator(".forge-studio-header");
