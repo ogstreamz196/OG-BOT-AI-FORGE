@@ -10,7 +10,7 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-_Nothing right now._ (Infrastructure directive: Phase A done in the PR that added `docs/INFRASTRUCTURE_AUDIT.md`; phases B–J below are not started. Any Claude may take the next one: put your line here first.)
+(Infrastructure directive: Phases A and B done; C–J below are not started. Any Claude may take the next one: put your line here first.)
 
 ## 🛠 Infrastructure directive (owner, 2026-12-24): phases B–J, one PR each
 
@@ -18,7 +18,9 @@ Read `docs/INFRASTRUCTURE_AUDIT.md` first (baseline, the 10 confirmed audit find
 ChatGPT owns the visual redesign: don't restyle screens; give new controls a typed API instead.
 
 - [ ] **[dev] A2: PR checks workflow**: frozen `bun install`, tsc, vitest, pytest, build on every PR; `permissions: contents: read`.
-- [ ] **[dev] B: FORGE ON/OFF state machine**: OFF survives restarts (today a reboot clears it), states OFF/STARTING/READY/BUSY/STOPPING/DEGRADED/ERROR, stop jobs + self-repair + downloads, check memory is really freed, restore the power plan Forge replaced.
+- [x] **B: FORGE ON/OFF state machine (kit 1.9.25)**: OFF survives restarts, 7 states in `/og/forge` + `/og/status.forge_state`, release check, power plan put back. Left: cancel a running Print 3D download, restore the power-mode slider (`docs/FORGE_LIFECYCLE.md`).
+- [ ] **[you] Check FORGE OFF on the Pocket**: press FORGE OFF, restart, open Settings → Machines: still game mode; Task Manager shows no ollama / ComfyUI python.
+- [ ] **[ChatGPT/UI] Show `forge_state`** (STARTING, DEGRADED…) in Settings → Machines; the API is ready.
 - [ ] **[dev] C: security**: OF-001 (Host + Origin check + local session token), OF-005, OF-009, LAN body signing + nonce, OF-004 (pinned versions + checksums + staged install), OF-003.
 - [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.
 - [ ] **[dev] E: one model-fit check for every route** (`src/lib/orchestrator.ts`), resource-aware queue.
@@ -44,7 +46,7 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
   sure the Wi-Fi is set to **Private** in Windows. Then open the studio once while online so the two swap keys; Settings →
   Machines shows "on · over home Wi-Fi".
 - **FORGE ON / FORGE OFF (kit 1.9.8)**: on the Pocket 4's desktop. FORGE OFF stops the AI and frees the memory (and
-  the RTX 5080) for gaming; the Intel PC keeps doing the AI over the home Wi-Fi. FORGE ON (or a restart) brings it back.
+  the RTX 5080) for gaming; the Intel PC keeps doing the AI over the home Wi-Fi. FORGE ON brings it back (since kit 1.9.25 a restart keeps it off).
   Same buttons in Settings → Machines, also from your phone. The old "OG BOT AI MODE/AI OFF" icons and the old copy of
   OG BOT on the Pocket are removed by themselves.
 - **[you, optional] Check the drive's health** (CrystalDiskInfo): it read one model at 0.4 MB/s. Once E: works without it,
