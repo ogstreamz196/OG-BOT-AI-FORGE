@@ -226,113 +226,163 @@ try {
       await page.waitForFunction(() => document.querySelector('button[aria-label="Build"][aria-current="page"]'));
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await page.waitForFunction(() => document.querySelector('button[aria-label="Create"][aria-current="page"]'));
-      // Exercise the actual Dev Workbench entry point with the local UI-only convenience
-      // unlock in this isolated browser. No signed-in account, remote calls, device or jobs.
-      await page.evaluate(() => localStorage.setItem("og-dev-unlock", "1"));
-      await page.reload({ waitUntil: "domcontentloaded" });
-      const devEntry = page.getByRole("button", { name: "Dev workbench", exact: true });
-      await devEntry.waitFor({ timeout: 30_000 });
-      await devEntry.click();
-      const showCode = page.getByRole("tab", { name: "Show Code & Preview", exact: true });
-      await showCode.waitFor({ timeout: 30_000 });
-      await showCode.click();
-      const workbench = page.getByRole("region", { name: "Code & Preview", exact: true });
-      const editorView = workbench.getByRole("group", { name: "Editor view" });
-      const newFile = workbench.getByRole("button", { name: "New file", exact: true });
-      const openFiles = workbench.getByRole("group", { name: "Open files" });
-      const codeButton = editorView.getByRole("button", { name: "Code", exact: true });
-      const previewButton = editorView.getByRole("button", { name: "Preview", exact: true });
-      await newFile.waitFor();
-      await codeButton.click();
-      await workbench.getByRole("heading", { name: "Start building" }).waitFor();
-      async function targetBox(control, label) {
-        await control.scrollIntoViewIfNeeded();
-        const b = await control.boundingBox();
-        assert.ok(b && b.width >= 44 && b.height >= 44 && b.x >= -1 &&
-          b.x + b.width <= width + 1 && b.y >= -1 && b.y + b.height <= height + 1,
-          label + " must be a reachable 44px control");
-        return b;
-      }
-      for (const control of [codeButton, previewButton, newFile]) {
-        await targetBox(control, await control.getAttribute("aria-label") ?? await control.innerText());
-      }
-      await checkLayout(page, name + " dev empty");
-      await shot("dev-workbench-empty");
+      // Keep the existing appearance context and its serviceWorkers:"block" safeguard
+      // unchanged. Playwright's injected service-worker blocker and our legacy preference
+      // setup cannot read navigator.serviceWorker/localStorage inside the opaque sandboxed
+      // preview iframe. A fresh Dev-only context enforces the same no-worker rule at the
+      // top frame, blocks the worker script and every external or mutation request, and
+      // checks registrations. We retain all uncaught-exception assertions.
+      {
+        const context = await browser.newContext({
+          viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: "reduce",
+        });
+        await context.route("**/*", (route) => {
+          const request = route.request();
+          const url = new URL(request.url());
+          if (url.origin !== origin || !["GET","HEAD"].includes(request.method()) ||
+              /^\/(api|rpc)(\/|$)/.test(url.pathname) || url.pathname === "/sw.js") {
+            return route.abort("blockedbyclient");
+          }
+          return route.continue();
+        });
+        await context.addInitScript(() => {
+          if (window !== window.top) return;
+          localStorage.setItem("og-dev-unlock", "1");
+          if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.register = async () => {
+              throw new Error("Service worker registration blocked in isolated visual verification");
+            };
+          }
+        });
+        const page = await context.newPage();
+        const exceptions = [];
+        const assets = [];
+        page.on("pageerror", (error) => exceptions.push(error.message));
+        page.on("response", (response) => {
+          const type = response.request().resourceType();
+          if (new URL(response.url()).origin === origin && response.status() >= 400 &&
+              ["script","stylesheet","image","font"].includes(type)) {
+            assets.push(response.status() + " " + new URL(response.url()).pathname);
+          }
+        });
+        const shot = (suffix) => page.screenshot({ path: file(suffix), animations: "disabled" });
+        try {
+          // Exercise the actual Dev Workbench entry point with the local UI-only convenience
+          // unlock in this isolated browser. No signed-in account, remote calls, device or jobs.
+          await page.goto(base, { waitUntil: "domcontentloaded" });
+          const devEntry = page.getByRole("button", { name: "Dev workbench", exact: true });
+          await devEntry.waitFor({ timeout: 30_000 });
+          await devEntry.click();
+          const showCode = page.getByRole("tab", { name: "Show Code & Preview", exact: true });
+          await showCode.waitFor({ timeout: 30_000 });
+          await showCode.click();
+          const workbench = page.getByRole("region", { name: "Code & Preview", exact: true });
+          const editorView = workbench.getByRole("group", { name: "Editor view" });
+          const newFile = workbench.getByRole("button", { name: "New file", exact: true });
+          const openFiles = workbench.getByRole("group", { name: "Open files" });
+          const codeButton = editorView.getByRole("button", { name: "Code", exact: true });
+          const previewButton = editorView.getByRole("button", { name: "Preview", exact: true });
+          await newFile.waitFor();
+          await codeButton.click();
+          await workbench.getByRole("heading", { name: "Start building" }).waitFor();
+          async function targetBox(control, label) {
+            await control.scrollIntoViewIfNeeded();
+            const b = await control.boundingBox();
+            assert.ok(b && b.width >= 44 && b.height >= 44 && b.x >= -1 &&
+              b.x + b.width <= width + 1 && b.y >= -1 && b.y + b.height <= height + 1,
+              label + " must be a reachable 44px control");
+            return b;
+          }
+          for (const control of [codeButton, previewButton, newFile]) {
+            await targetBox(control, await control.getAttribute("aria-label") ?? await control.innerText());
+          }
+          await checkLayout(page, name + " dev empty");
+          await shot("dev-workbench-empty");
 
-      const makeFile = async (fileName) => {
-        page.once("dialog", (dialog) => dialog.accept(fileName));
-        await newFile.click();
-        const group = openFiles.getByRole("group", { name: "File " + fileName, exact: true });
-        await group.waitFor();
-        return group;
-      };
-      const indexFile = await makeFile("index.html");
-      const indexTab = indexFile.getByRole("button", { name: "index.html", exact: true });
-      await indexTab.click();
-      const editor = workbench.locator(".cm-content[contenteditable=true]");
-      await editor.waitFor();
-      await editor.click();
-      await page.keyboard.insertText("<h1>Isolated Forge preview</h1>");
-      await previewButton.click();
-      await workbench.frameLocator("iframe[title='Live preview']").getByText("Isolated Forge preview").waitFor();
-      assert.equal(await previewButton.getAttribute("aria-pressed"), "true");
-      await checkLayout(page, name + " dev preview");
-      await shot("dev-workbench-preview");
+          const makeFile = async (fileName) => {
+            page.once("dialog", (dialog) => dialog.accept(fileName));
+            await newFile.click();
+            const group = openFiles.getByRole("group", { name: "File " + fileName, exact: true });
+            await group.waitFor();
+            return group;
+          };
+          const indexFile = await makeFile("index.html");
+          const indexTab = indexFile.getByRole("button", { name: "index.html", exact: true });
+          await indexTab.click();
+          const editor = workbench.locator(".cm-content[contenteditable=true]");
+          await editor.waitFor();
+          await editor.click();
+          await page.keyboard.insertText("<h1>Isolated Forge preview</h1>");
+          await previewButton.click();
+          await workbench.frameLocator("iframe[title='Live preview']").getByText("Isolated Forge preview").waitFor();
+          assert.equal(await previewButton.getAttribute("aria-pressed"), "true");
+          await checkLayout(page, name + " dev preview");
+          await shot("dev-workbench-preview");
 
-      const longName = "very-long-synthetic-project-notes-filename-for-responsive-file-tabs.md";
-      await codeButton.click();
-      const longFile = await makeFile(longName);
-      const longTab = longFile.getByRole("button", { name: longName, exact: true });
-      const closeLong = longFile.getByRole("button", { name: "Close file", exact: true });
-      assert.equal(await longTab.getAttribute("aria-pressed"), "true", "new file still becomes active");
-      await targetBox(closeLong, "close file");
-      const closeDescription = await closeLong.getAttribute("aria-describedby");
-      assert.ok(closeDescription);
-      assert.equal(await longTab.locator("[id]").textContent(), longName, "full filename remains available");
-      assert.equal(await openFiles.locator("button button").count(), 0, "file control buttons must be siblings");
-      await indexTab.click();
-      assert.equal(await indexTab.getAttribute("aria-pressed"), "true");
-      await targetBox(closeLong, "close long file");
-      await closeLong.focus();
-      assert.equal(await closeLong.evaluate(el => document.activeElement === el), true,
-        "file close is keyboard reachable");
-      await page.keyboard.press("Enter");
-      await longFile.waitFor({ state: "detached" });
-      assert.equal(await indexTab.getAttribute("aria-pressed"), "true",
-        "closing another file must not activate it or remove the active file");
-      await workbench.getByRole("button", { name: "Download file", exact: true }).waitFor();
-      assert.equal(await workbench.getByRole("button", { name: "Download file", exact: true }).isEnabled(), true);
-      await targetBox(workbench.getByRole("button", { name: "Download file", exact: true }), "download file");
-      await checkLayout(page, name + " dev file tabs");
-      await shot("dev-workbench-files");
+          const longName = "very-long-synthetic-project-notes-filename-for-responsive-file-tabs.md";
+          await codeButton.click();
+          const longFile = await makeFile(longName);
+          const longTab = longFile.getByRole("button", { name: longName, exact: true });
+          const closeLong = longFile.getByRole("button", { name: "Close file", exact: true });
+          assert.equal(await longTab.getAttribute("aria-pressed"), "true", "new file still becomes active");
+          await targetBox(closeLong, "close file");
+          const closeDescription = await closeLong.getAttribute("aria-describedby");
+          assert.ok(closeDescription);
+          assert.equal(await longTab.locator("[id]").textContent(), longName, "full filename remains available");
+          assert.equal(await openFiles.locator("button button").count(), 0, "file control buttons must be siblings");
+          await indexTab.click();
+          assert.equal(await indexTab.getAttribute("aria-pressed"), "true");
+          await targetBox(closeLong, "close long file");
+          await closeLong.focus();
+          assert.equal(await closeLong.evaluate(el => document.activeElement === el), true,
+            "file close is keyboard reachable");
+          await page.keyboard.press("Enter");
+          await longFile.waitFor({ state: "detached" });
+          assert.equal(await indexTab.getAttribute("aria-pressed"), "true",
+            "closing another file must not activate it or remove the active file");
+          await workbench.getByRole("button", { name: "Download file", exact: true }).waitFor();
+          assert.equal(await workbench.getByRole("button", { name: "Download file", exact: true }).isEnabled(), true);
+          await targetBox(workbench.getByRole("button", { name: "Download file", exact: true }), "download file");
+          await checkLayout(page, name + " dev file tabs");
+          await shot("dev-workbench-files");
 
-      await page.getByRole("tab", { name: "Show Chat", exact: true }).click();
-      const devChat = page.getByRole("region", { name: "Chat", exact: true });
-      const modes = devChat.getByRole("group", { name: "Work mode", exact: true }).getByRole("button");
-      assert.equal(await modes.count(), 3, "all work modes remain");
-      for (const mode of await modes.all()) await targetBox(mode, await mode.innerText());
-      await modes.first().focus();
-      assert.equal(await modes.first().evaluate(el => document.activeElement === el), true);
-      await page.keyboard.press("Enter");
-      assert.equal(await modes.first().getAttribute("aria-pressed"), "true");
-      const prompt = devChat.getByRole("textbox", { name: "Prompt", exact: true });
-      await prompt.scrollIntoViewIfNeeded();
-      await prompt.focus();
-      assert.equal(await prompt.evaluate(el => document.activeElement === el), true,
-        "chat composer remains reachable on short screens");
-      const send = devChat.getByRole("button", { name: "Send prompt", exact: true });
-      assert.equal(await send.isEnabled(), false, "empty prompt still cannot send");
-      await targetBox(devChat.getByRole("button", { name: "Clear turns", exact: true }), "clear turns");
-      await checkLayout(page, name + " dev chat");
-      await shot("dev-workbench-chat");
-      const showSplit = page.getByRole("tab", { name: "Show Split", exact: true });
-      if (await showSplit.count()) {
-        await showSplit.click();
-        await targetBox(codeButton, "split editor code");
-        await targetBox(newFile, "split editor new file");
-        await targetBox(modes.first(), "split work mode");
-        await checkLayout(page, name + " dev split");
-        await shot("dev-workbench-split");
+          await page.getByRole("tab", { name: "Show Chat", exact: true }).click();
+          const devChat = page.getByRole("region", { name: "Chat", exact: true });
+          const modes = devChat.getByRole("group", { name: "Work mode", exact: true }).getByRole("button");
+          assert.equal(await modes.count(), 3, "all work modes remain");
+          for (const mode of await modes.all()) await targetBox(mode, await mode.innerText());
+          await modes.first().focus();
+          assert.equal(await modes.first().evaluate(el => document.activeElement === el), true);
+          await page.keyboard.press("Enter");
+          assert.equal(await modes.first().getAttribute("aria-pressed"), "true");
+          const prompt = devChat.getByRole("textbox", { name: "Prompt", exact: true });
+          await prompt.scrollIntoViewIfNeeded();
+          await prompt.focus();
+          assert.equal(await prompt.evaluate(el => document.activeElement === el), true,
+            "chat composer remains reachable on short screens");
+          const send = devChat.getByRole("button", { name: "Send prompt", exact: true });
+          assert.equal(await send.isEnabled(), false, "empty prompt still cannot send");
+          await targetBox(devChat.getByRole("button", { name: "Clear turns", exact: true }), "clear turns");
+          await checkLayout(page, name + " dev chat");
+          await shot("dev-workbench-chat");
+          const showSplit = page.getByRole("tab", { name: "Show Split", exact: true });
+          if (await showSplit.count()) {
+            await showSplit.click();
+            await targetBox(codeButton, "split editor code");
+            await targetBox(newFile, "split editor new file");
+            await targetBox(modes.first(), "split work mode");
+            await checkLayout(page, name + " dev split");
+            await shot("dev-workbench-split");
+          }
+
+          assert.equal(await page.evaluate(async () =>
+            "serviceWorker" in navigator ? (await navigator.serviceWorker.getRegistrations()).length : 0), 0,
+            "isolated Dev context must never register a service worker");
+          assert.deepEqual(exceptions, [], "uncaught Dev browser exceptions");
+          assert.deepEqual(assets, [], "broken local Dev assets");
+        } finally {
+          await context.close();
+        }
       }
 
       assert.deepEqual(exceptions, [], "uncaught browser exceptions");
