@@ -47,6 +47,7 @@ import {
   RTX5080_PICKS,
   fetchCheckpoints,
   fetchFluxComponents,
+  isFlux2,
   fetchInventory,
   modelReadiness,
   enhanceInstruction,
@@ -741,7 +742,7 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
             </label>
           )}
 
-          {arch === "flux" && fluxDisco?.suggested && flux && (
+          {arch === "flux" && fluxDisco?.suggested && flux && !isFlux2(flux.unet) && (
             <div className="grid grid-cols-2 gap-2">
               {(
                 [

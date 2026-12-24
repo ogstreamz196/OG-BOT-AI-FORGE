@@ -38,6 +38,27 @@ describe("engine plan", () => {
   it("nothing installed: empty plan", () => {
     expect(planEngines({ checkpoints: [], unets: [], clips: [], vaes: [] }, { beast: true, vramGb: 16 })).toEqual([]);
   });
+  it("FLUX.2 Klein (Print 3D's photo editor) is never taken for FLUX.1", () => {
+    // The Pocket's files on 24 Dec: "mat1 and mat2 shapes cannot be multiplied (512x4096 and 7680x3072)".
+    const pocket: Inventory = {
+      checkpoints: ["sd_xl_base_1.0.safetensors"],
+      unets: ["flux-2-klein-4b.safetensors", "pixal3d_int8_convrot.safetensors", "z_image_turbo_bf16.safetensors"],
+      clips: ["clip_l.safetensors", "qwen_3_4b.safetensors", "t5xxl_fp8_e4m3fn.safetensors"],
+      vaes: ["ae.safetensors", "flux2-vae.safetensors", "trellis_2_shape_vae_bf16.safetensors"],
+    };
+    const p = planEngines(pocket, { beast: true, vramGb: 16 });
+    expect(p.map((c) => c.id)).toEqual(["zimage", "flux2", "ckpt:sd_xl_base_1.0.safetensors"]);
+    const k = p[1]!;
+    expect(k.flux).toEqual({ unet: "flux-2-klein-4b.safetensors", clipT5: "qwen_3_4b.safetensors", clipL: "", vae: "flux2-vae.safetensors" });
+    const base = { prompt: "a car", styleId: "cinematic", width: 1344, height: 768, seed: 1, batch: 1, arch: "flux" as const };
+    const good = txt2imgWorkflow({ ...base, steps: k.steps, cfg: k.cfg, sampler: k.sampler, scheduler: k.scheduler, flux: k.flux!, weightDtype: "default" });
+    // A chat or picture saved with the wrong parts renders the same way.
+    const old = txt2imgWorkflow({ ...base, steps: 20, cfg: 3.5, sampler: "euler", scheduler: "simple", weightDtype: "fp8_e4m3fn",
+      flux: { unet: "flux-2-klein-4b.safetensors", clipT5: "t5xxl_fp8_e4m3fn.safetensors", clipL: "clip_l.safetensors", vae: "ae.safetensors" } });
+    expect(old).toEqual(good);
+    expect(JSON.stringify(good)).not.toMatch(/t5xxl|clip_l|"ae\./);
+    expect(planEngines({ ...pocket, vaes: ["ae.safetensors"] }, { beast: true, vramGb: 16 }).some((c) => c.arch === "flux")).toBe(false);
+  });
   it("recommends picks for the RTX 5080", () => {
     expect(RTX5080_PICKS[0]!.name).toMatch(/Z-Image/);
   });

@@ -144,7 +144,15 @@ export const SCHEDULERS = ["karras", "normal", "exponential", "sgm_uniform", "si
 
 export type Arch = "sdxl" | "flux" | "zimage";
 
+/** For FLUX.2 Klein, `clipT5` holds its Qwen-3 text encoder and `clipL` is unused. */
 export type FluxComponents = { unet: string; clipT5: string; clipL: string; vae: string };
+
+/**
+ * FLUX.2 (Klein, installed by Print 3D as its photo editor) shares only the name with FLUX.1: it needs its own text
+ * encoder, VAE and workflow. Mixed up, ComfyUI stops with "mat1 and mat2 shapes cannot be multiplied".
+ */
+export const isFlux2 = (f: string) => /flux[._-]?2|klein/i.test(f);
+const isFlux1 = (f: string) => /flux/i.test(f) && !isFlux2(f);
 
 export type GenOpts = {
   prompt: string;
@@ -275,6 +283,33 @@ function fluxWorkflow(opts: GenOpts): Record<string, unknown> {
 }
 
 /**
+ * FLUX.2 Klein 4B graph, as in ComfyUI's official template: Qwen-3 4B text encoder (flux2), its own VAE and scheduler,
+ * 4 steps, CFG 1. Settings saved when Klein was taken for FLUX.1 (T5, ae, 20 steps) are put right here.
+ */
+function flux2Workflow(opts: GenOpts, f: FluxComponents): Record<string, unknown> {
+  const { positive } = buildPrompt(opts.prompt, opts.styleId, opts.negative);
+  const own = /qwen/i.test(f.clipT5);
+  return {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: f.unet, weight_dtype: own ? (opts.weightDtype ?? "default") : "default" } },
+    "2": { class_type: "CLIPLoader", inputs: { clip_name: own ? f.clipT5 : "qwen_3_4b.safetensors", type: "flux2", device: "default" } },
+    "3": { class_type: "VAELoader", inputs: { vae_name: isFlux2(f.vae) ? f.vae : "flux2-vae.safetensors" } },
+    "4": { class_type: "CLIPTextEncode", inputs: { text: positive, clip: ["2", 0] } },
+    "5": { class_type: "ConditioningZeroOut", inputs: { conditioning: ["4", 0] } },
+    "6": { class_type: "EmptyFlux2LatentImage", inputs: { width: opts.width, height: opts.height, batch_size: clampBatch(opts.batch) } },
+    "7": { class_type: "Flux2Scheduler", inputs: { steps: own ? opts.steps : 4, width: opts.width, height: opts.height } },
+    "8": { class_type: "RandomNoise", inputs: { noise_seed: opts.seed } },
+    "9": { class_type: "KSamplerSelect", inputs: { sampler_name: "euler" } },
+    "10": { class_type: "CFGGuider", inputs: { model: ["1", 0], positive: ["4", 0], negative: ["5", 0], cfg: 1 } },
+    "11": {
+      class_type: "SamplerCustomAdvanced",
+      inputs: { noise: ["8", 0], guider: ["10", 0], sampler: ["9", 0], sigmas: ["7", 0], latent_image: ["6", 0] },
+    },
+    "12": { class_type: "VAEDecode", inputs: { samples: ["11", 0], vae: ["3", 0] } },
+    "13": { class_type: "SaveImage", inputs: { filename_prefix: "ogbot", images: ["12", 0] } },
+  };
+}
+
+/**
  * Z-Image Turbo graph, as in ComfyUI's official template: Qwen-3 4B text encoder (lumina2),
  * ModelSamplingAuraFlow shift 3, 8 steps, CFG 1, res_multistep + simple, zeroed negative.
  */
@@ -311,6 +346,7 @@ function zimageWorkflow(opts: GenOpts): Record<string, unknown> {
 
 /** Build a complete ComfyUI txt2img API graph for the chosen architecture. */
 export function txt2imgWorkflow(opts: GenOpts): Record<string, unknown> {
+  if (opts.arch === "flux" && opts.flux && isFlux2(opts.flux.unet)) return flux2Workflow(opts, opts.flux);
   return opts.arch === "flux" ? fluxWorkflow(opts) : opts.arch === "zimage" ? zimageWorkflow(opts) : sdxlWorkflow(opts);
 }
 
@@ -448,13 +484,14 @@ export async function fetchFluxComponents(baseUrl: string): Promise<FluxDiscover
     const unets = parseNodeOptions(u, "UNETLoader", "unet_name");
     const clips = parseNodeOptions(c, "DualCLIPLoader", "clip_name1");
     const vaes = parseNodeOptions(v, "VAELoader", "vae_name");
+    const flux1 = unets.filter(isFlux1);
     const suggested =
-      unets.length && clips.length && vaes.length
+      flux1.length && clips.length && vaes.length
         ? {
-            unet: preferOption(unets, ["flux1-dev", "flux1", "flux"]),
+            unet: preferOption(flux1, ["flux1-dev", "flux1", "flux"]),
             clipT5: preferOption(clips, ["t5xxl", "t5"]),
             clipL: preferOption(clips, ["clip_l", "clip-l", "clip"]),
-            vae: preferOption(vaes, ["ae.", "flux", "vae"]),
+            vae: preferOption(vaes.filter((x) => !isFlux2(x)), ["ae.", "flux", "vae"]),
           }
         : null;
     return { unets, clips, vaes, suggested };
@@ -524,14 +561,24 @@ export type FamilyCheck = {
 
 const has = (list: string[], re: RegExp) => list.some((f) => re.test(f));
 
+/** FLUX.2 Klein's three files, when they're all installed. */
+function kleinFiles(inv: Inventory): FluxComponents | null {
+  const unet = inv.unets.find((f) => /klein/i.test(f) && /4b/i.test(f)); // the 9B one has another text encoder
+  const text = inv.clips.find((f) => /qwen[_-]?3[_-]?4b/i.test(f));
+  const vae = inv.vaes.find(isFlux2);
+  return unet && text && vae ? { unet, clipT5: text, clipL: "", vae } : null;
+}
+
 /** Which image model families are fully installed, and exactly what's missing for the rest. */
 export function modelReadiness(inv: Inventory): FamilyCheck[] {
   const sdxl: FamilyCheck["missing"] = has(inv.checkpoints, /./) ? [] : [{ file: "sd_xl_base_1.0.safetensors (or any SDXL checkpoint)", folder: "checkpoints" }];
-  const flux: FamilyCheck["missing"] = [
-    ...(has(inv.unets, /flux/i) ? [] : [{ file: "flux1-dev.safetensors (or flux1-schnell)", folder: "diffusion_models" }]),
+  // Either Flux will do: a complete FLUX.2 Klein renders without FLUX.1's files.
+  const klein = !!kleinFiles(inv);
+  const flux: FamilyCheck["missing"] = klein ? [] : [
+    ...(inv.unets.some(isFlux1) ? [] : [{ file: "flux1-dev.safetensors (or flux1-schnell)", folder: "diffusion_models" }]),
     ...(has(inv.clips, /t5/i) ? [] : [{ file: "t5xxl_fp8_e4m3fn.safetensors", folder: "text_encoders" }]),
     ...(has(inv.clips, /clip_l/i) ? [] : [{ file: "clip_l.safetensors", folder: "text_encoders" }]),
-    ...(has(inv.vaes, /^ae\.|flux/i) ? [] : [{ file: "ae.safetensors", folder: "vae" }]),
+    ...(inv.vaes.some((f) => /^ae\.|flux/i.test(f) && !isFlux2(f)) ? [] : [{ file: "ae.safetensors", folder: "vae" }]),
   ];
   const z: FamilyCheck["missing"] = [
     ...(has(inv.unets, /z[_-]?image/i) ? [] : [{ file: "z_image_turbo_bf16.safetensors", folder: "diffusion_models" }]),
@@ -595,7 +642,7 @@ export function planEngines(inv: Inventory, hw: HardwareState): EngineChoice[] {
   // Z-Image Turbo
   const zUnet = find(inv.unets, /z[_-]?image/i);
   const zClip = find(inv.clips, /qwen[_-]?3[_-]?4b/i);
-  const zVae = find(inv.vaes, /^ae\./i, /flux|ae/i);
+  const zVae = find(inv.vaes.filter((f) => !isFlux2(f)), /^ae\./i, /flux|ae/i);
   if (zUnet && zClip && zVae)
     out.push({
       id: "zimage",
@@ -611,12 +658,29 @@ export function planEngines(inv: Inventory, hw: HardwareState): EngineChoice[] {
       weightDtype: big ? "default" : "fp8_e4m3fn",
     });
 
-  // Flux (separate UNET + T5 + CLIP-L + VAE). Prefer 8-bit files; load full ones in 8-bit.
-  const fluxUnets = inv.unets.filter((f) => /flux/i.test(f));
+  // FLUX.2 Klein 4B: there whenever Print 3D's photo editor is.
+  const klein = kleinFiles(inv);
+  if (klein)
+    out.push({
+      id: "flux2",
+      arch: "flux",
+      label: "Flux.2 Klein",
+      note: big ? "Newest Flux: sharp pictures in 4 steps." : "Newest Flux, but slow without the GPU.",
+      speed: big ? "fast" : "slow",
+      steps: 4,
+      cfg: 1,
+      sampler: "euler",
+      scheduler: "simple",
+      flux: klein,
+      weightDtype: big ? "default" : "fp8_e4m3fn",
+    });
+
+  // FLUX.1 (separate UNET + T5 + CLIP-L + VAE). Prefer 8-bit files; load full ones in 8-bit.
+  const fluxUnets = inv.unets.filter(isFlux1);
   const fUnet = find(fluxUnets.filter(isFp8), /dev/i, /./) ?? find(fluxUnets, /dev/i, /schnell/i, /./);
   const t5 = find(inv.clips.filter(isFp8), /t5/i) ?? find(inv.clips, /t5/i);
   const clipL = find(inv.clips, /clip[_-]?l/i);
-  const fVae = find(inv.vaes, /^ae\./i, /flux/i);
+  const fVae = find(inv.vaes.filter((f) => !isFlux2(f)), /^ae\./i, /flux/i);
   if (fUnet && t5 && clipL && fVae) {
     const schnell = /schnell/i.test(fUnet);
     const needs8bit = big ? !isFp8(fUnet) : true;
