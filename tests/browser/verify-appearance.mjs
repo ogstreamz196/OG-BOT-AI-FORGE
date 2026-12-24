@@ -606,6 +606,90 @@ try {
         }
       }
 
+      // Lifecycle cards use only mocked drive status in an isolated browser.
+      // All non-GET requests and all other external origins remain blocked; no switch is pressed.
+      {
+        const mock = await browser.newContext({
+          viewport: { width, height }, deviceScaleFactor: 1,
+          reducedMotion: "reduce", serviceWorkers: "block",
+        });
+        const fixtures = [
+          [{ code: "OFF", off: true, label: "Game mode" }, { code: "STARTING", off: false, label: "Starting AI" }],
+          [{ code: "READY", off: false, label: "AI ready" }, { code: "BUSY", off: false, label: "AI working" }],
+          [{ code: "STOPPING", off: true, label: "Stopping AI" }, { code: "DEGRADED", off: false, label: "AI partly unavailable" }],
+          [{ code: "ERROR", off: false, label: "Switch failed" }, { code: undefined, off: false, label: "Forge on" }],
+          [{ code: undefined, off: true, label: "Game mode" }, { code: "FUTURE_UNKNOWN", off: false, label: "Forge on" }],
+        ];
+        let pair = fixtures[0], switchRequests = 0;
+        const status = (id, fixture) => ({
+          ok: true, version: "1.9.25", hardware: { machine: id, gpu: null, vram_gb: 0, rtx5080: false, tier: "handheld" },
+          tier: "handheld", services: { ollama: !fixture.off, comfyui: false },
+          online: true, public_url: null, registered: false, forge_off: fixture.off,
+          forge_state: fixture.code,
+        });
+        await mock.route("**/*", async route => {
+          const request = route.request(), url = new URL(request.url());
+          if (url.origin === "http://127.0.0.1:11500") {
+            if (url.pathname.endsWith("/og/forge")) switchRequests++;
+            if (request.method() !== "GET") return route.abort("blockedbyclient");
+            let payload;
+            if (url.pathname === "/og/status") payload = status("intel", pair[0]);
+            else if (url.pathname === "/og/lan") payload = { peers: [{ id: "pocket", trusted: true }] };
+            else if (url.pathname === "/lan/pocket/og/status") payload = status("pocket", pair[1]);
+            else if (url.pathname.endsWith("/ollama/api/tags")) payload = { models: [] };
+            else return route.abort("blockedbyclient");
+            return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, json: payload });
+          }
+          if (url.origin !== origin || !["GET","HEAD"].includes(request.method()) ||
+              /^\/(api|rpc)(\/|$)/.test(url.pathname)) return route.abort("blockedbyclient");
+          return route.continue();
+        });
+        const p = await mock.newPage(), mockExceptions = [], mockAssets = [];
+        p.on("pageerror", error => mockExceptions.push(error.message));
+        p.on("response", response => {
+          if (new URL(response.url()).origin === origin && response.status() >= 400 &&
+              ["script","stylesheet","image","font"].includes(response.request().resourceType()))
+            mockAssets.push(response.status() + " " + new URL(response.url()).pathname);
+        });
+        try {
+          for (let index = 0; index < fixtures.length; index++) {
+            pair = fixtures[index];
+            await p.goto(base, { waitUntil: "domcontentloaded" });
+            await p.getByRole("button", { name: "Settings", exact: true }).click();
+            const cards = p.getByRole("list", { name: "Forge switches" });
+            await cards.waitFor({ timeout: 30_000 });
+            for (const [i, machine] of ["Intel PC", "Pocket 4"].entries()) {
+              const card = cards.getByRole("listitem", { name: machine, exact: true });
+              await card.getByText(pair[i].label, { exact: true }).waitFor();
+              if (!pair[i].code || pair[i].code === "FUTURE_UNKNOWN")
+                await card.getByText("Detailed AI status is not available from this kit.", { exact: true }).waitFor();
+              if (pair[i].code === "OFF") assert.equal(await card.getByText(/ready for gaming|memory freed/i).count(), 0);
+              const action = card.getByRole("button", { name: pair[i].off ? "Forge ON" : "Forge OFF", exact: true });
+              await action.scrollIntoViewIfNeeded();
+              const bounds = await action.boundingBox();
+              assert.ok(bounds && bounds.height >= 44 && bounds.width >= 44 &&
+                bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y >= 0 && bounds.y + bounds.height <= height + 1,
+                "lifecycle action must be visible and reachable");
+              await action.focus();
+              assert.equal(await action.evaluate(el => document.activeElement === el), true);
+              assert.equal(await card.evaluate(el => el.scrollWidth > el.clientWidth + 1), false,
+                "status card cannot clip horizontally");
+            }
+            await checkLayout(p, name + " lifecycle pair " + index);
+            await cards.first().scrollIntoViewIfNeeded();
+            await p.screenshot({ path: file("machines-lifecycle-" + index), animations: "disabled" });
+          }
+          assert.equal(switchRequests, 0, "never contact or switch real hardware");
+          assert.deepEqual(mockExceptions, [], "uncaught mocked lifecycle browser exceptions");
+          assert.deepEqual(mockAssets, [], "broken mocked lifecycle assets");
+        } catch (error) {
+          await p.screenshot({ path: file("machines-lifecycle-failure"), animations: "disabled" }).catch(() => {});
+          throw error;
+        } finally {
+          await mock.close();
+        }
+      }
+
       assert.deepEqual(exceptions, [], "uncaught browser exceptions");
       assert.deepEqual(assets, [], "broken local assets");
       result.push({ name, width, height, passed: true, exceptions, assets });

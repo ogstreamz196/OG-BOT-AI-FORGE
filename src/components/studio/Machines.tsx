@@ -326,6 +326,23 @@ export function forgeReplyText(on: boolean, httpOk: boolean, r: ForgeReply | nul
   return "Off: memory freed, ready for gaming";
 }
 
+/** Plain-language readout from the drive's existing lifecycle status (kit 1.9.25+).
+ * Older kits report only forge_off; never infer readiness or memory release.
+ */
+function forgeStatePresentation(status: Peer["status"]) {
+  const state = (status as Peer["status"] & { forge_state?: unknown }).forge_state;
+  switch (state) {
+    case "OFF": return { label: "Game mode", detail: "Forge is off on this computer.", tone: "bg-muted-foreground" };
+    case "STOPPING": return { label: "Stopping AI", detail: "Forge is stopping its engines and checking what is still running.", tone: "bg-warning" };
+    case "STARTING": return { label: "Starting AI", detail: "Engines are starting and warming up.", tone: "bg-warning" };
+    case "READY": return { label: "AI ready", detail: "The required AI engines are responding.", tone: "bg-success" };
+    case "BUSY": return { label: "AI working", detail: "Forge is ready and currently working.", tone: "bg-success" };
+    case "DEGRADED": return { label: "AI partly unavailable", detail: "An expected engine is not responding.", tone: "bg-warning" };
+    case "ERROR": return { label: "Switch failed", detail: "The last Forge switch did not complete.", tone: "bg-destructive" };
+    default: return { label: status.forge_off ? "Game mode" : "Forge on", detail: "Detailed AI status is not available from this kit.", tone: "bg-muted-foreground" };
+  }
+}
+
 /**
  * Forge ON / OFF per machine (kit 1.9.8): Forge OFF frees the computer for gaming; the other machine does the
  * AI over the home Wi-Fi. The same switches are on the Pocket 4's desktop.
@@ -356,18 +373,21 @@ export function ForgeSwitches() {
       <ul className="space-y-1.5" aria-label="Forge switches">
         {peers.map((p) => {
           const off = Boolean(p.status.forge_off);
+          const status = forgeStatePresentation(p.status);
           return (
-            <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2 text-xs">
-              <span className="flex items-center gap-2 text-foreground">
-                <span className={cn("h-2 w-2 rounded-full", off ? "bg-red-500" : "bg-emerald-400")} />
-                {MACHINE_LABEL[p.id]} · Forge {off ? "OFF (game mode)" : "ON"}
-              </span>
-              <span className="flex min-w-0 flex-wrap items-center gap-2 text-muted-foreground">
-                <span role="status" className="min-w-0 break-words leading-relaxed">{msg[p.id]}</span>
-                <Btn variant="ghost" className="min-h-11 min-w-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" onClick={() => void flip(p, off)}>
-                  {off ? "Forge ON" : "Forge OFF"}
-                </Btn>
-              </span>
+            <li key={p.id} aria-label={MACHINE_LABEL[p.id]} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card p-3 text-xs">
+              <div className="min-w-0 space-y-1">
+                <p className="font-semibold text-foreground">{MACHINE_LABEL[p.id]}</p>
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-foreground">
+                  <span aria-hidden="true" className={cn("h-2.5 w-2.5 shrink-0 rounded-full", status.tone)} />
+                  {status.label}
+                </p>
+                <p className="break-words leading-relaxed text-muted-foreground">{status.detail}</p>
+              </div>
+              <Btn variant="ghost" className="min-h-11 min-w-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" onClick={() => void flip(p, off)}>
+                {off ? "Forge ON" : "Forge OFF"}
+              </Btn>
+              <p role="status" className="col-span-full min-w-0 break-words leading-relaxed text-muted-foreground empty:hidden">{msg[p.id]}</p>
             </li>
           );
         })}
