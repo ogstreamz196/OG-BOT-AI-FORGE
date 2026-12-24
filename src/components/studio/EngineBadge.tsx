@@ -31,21 +31,23 @@ export function EngineBadge() {
       onClick={() => (s.online === false ? openTool(fixTool) : void engineStatus.refresh())}
       aria-label={`${state}${online ? "" : " · no internet"}. Model ${s.model}`}
       title={`${state} · ${drive.message}${online ? "" : " · no internet: everything on the drive still works"} · ${s.model}${facts ? ` · ${facts}` : ""}${s.facts.loaded ? " · loaded in memory" : ""}`}
-      className={cn(
-        "ml-1 flex min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-full border bg-card/60 px-2 py-1 text-[10px] font-semibold text-muted-foreground transition hover:border-primary",
-        s.online === false ? "border-destructive/50" : "border-border",
-      )}
+      className="group flex h-11 min-w-11 shrink items-center justify-center rounded-lg text-[10px] font-semibold text-muted-foreground transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
     >
-      {!online && <WifiOff className="h-3 w-3 shrink-0 text-warning" aria-hidden />}
-      <MachineDots />
-      {s.online !== true && <span className="hidden whitespace-nowrap sm:inline">{state}</span>}
-      {s.online && (
-        <span className="hidden min-w-0 items-center gap-1 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono font-normal text-foreground xl:flex">
-          <Cpu className="h-3 w-3 text-primary" />
-          {s.model}
-          {facts && <span className="text-muted-foreground">· {facts}</span>}
-        </span>
-      )}
+      <span className={cn(
+        "flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-full border bg-card/60 px-2 py-1 group-hover:border-primary",
+        s.online === false ? "border-destructive/50" : "border-border",
+      )}>
+        {!online && <WifiOff className="h-3 w-3 shrink-0 text-warning" aria-hidden />}
+        <MachineDots />
+        {s.online !== true && <span className="hidden whitespace-nowrap sm:inline">{state}</span>}
+        {s.online && (
+          <span className="hidden min-w-0 items-center gap-1 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono font-normal text-foreground xl:flex">
+            <Cpu className="h-3 w-3 text-primary" />
+            {s.model}
+            {facts && <span className="text-muted-foreground">· {facts}</span>}
+          </span>
+        )}
+      </span>
     </button>
   );
 }
