@@ -509,6 +509,90 @@ try {
             await shot("dev-workbench-split");
           }
 
+          // Inspect settings presentation using synthetic local model marks only.
+          // Do not click any model install/remove/default, refresh or workspace reset action.
+          // Engine calls remain blocked by this isolated browser context.
+          await page.evaluate(() => localStorage.setItem("og-models-v1", JSON.stringify({
+            installed: { "qwen2.5-coder-14b": "installed", "qwen2.5-coder-7b": "installed" },
+            active: "qwen2.5-coder-14b",
+          })));
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await page.getByRole("button", { name: "Dev workbench", exact: true }).waitFor({ timeout: 30_000 });
+          await page.getByRole("button", { name: "Settings", exact: true }).click();
+          const modelSettingsTabs = page.getByRole("tablist", { name: "Settings sections", exact: true });
+          await modelSettingsTabs.getByRole("tab", { name: "AI models", exact: true }).click();
+          await page.getByRole("heading", { name: "AI models on your drive", exact: true }).waitFor();
+          const refresh = page.getByRole("button", { name: "Refresh installed models", exact: true });
+          await page.getByText("engine offline", { exact: true }).waitFor();
+          await targetBox(refresh, "refresh models");
+          await checkLayout(page, name + " model overview");
+          await shot("settings-models-overview");
+          const coding = page.getByRole("region", { name: "Coding models", exact: true });
+          const modelRoles = ["Coding", "Reasoning", "Writing & chat", "Strict JSON", "Vision", "Embeddings", "Image", "Music"];
+          const modelGroups = modelRoles.map(role => page.getByRole("region", { name: role + " models", exact: true }));
+          for (const group of modelGroups) {
+            await group.waitFor();
+            const problems = await group.getByRole("list").evaluate(list => {
+              const cards = [...list.children];
+              const clips = cards.filter(card => card.scrollWidth > card.clientWidth + 1).length;
+              const overlaps = cards.some((card,i) => cards.slice(i+1).some(other => {
+                const a = card.getBoundingClientRect(), b = other.getBoundingClientRect();
+                return Math.min(a.right,b.right) - Math.max(a.left,b.left) > 1 &&
+                  Math.min(a.bottom,b.bottom) - Math.max(a.top,b.top) > 1;
+              }));
+              return { grid: getComputedStyle(list).display, clips, overlaps };
+            });
+            assert.deepEqual(problems, { grid: "grid", clips: 0, overlaps: false },
+              "model cards must wrap and not overlap");
+            for (const control of await group.getByRole("button").all()) {
+              await targetBox(control, (await control.getAttribute("aria-label")) ?? await control.innerText());
+            }
+          }
+          await checkLayout(page, name + " model catalogue end");
+          await shot("settings-models-end");
+
+          const defaultModel = coding.getByText("default", { exact: true });
+          assert.equal(await defaultModel.count(), 1, "the synthetic default model is still shown");
+          const makeDefault = coding.getByRole("button", { name: "Make default", exact: true });
+          const marked = coding.getByRole("button", { name: /Unmark Qwen 2\.5 Coder 7B/ });
+          await targetBox(makeDefault, "make default");
+          await targetBox(marked, "unmark model");
+          await makeDefault.focus();
+          assert.equal(await makeDefault.evaluate(el => document.activeElement === el), true);
+          await page.keyboard.press("Tab");
+          assert.equal(await marked.evaluate(el => document.activeElement === el), true,
+            "existing model actions remain keyboard reachable as separate controls");
+          await checkLayout(page, name + " model catalogue");
+          await shot("settings-models-coding");
+
+          await modelSettingsTabs.getByRole("tab", { name: "Account & device", exact: true }).click();
+          await page.getByText("Cloud sign-in & sync", { exact: true }).waitFor();
+          const device = page.locator('dl[aria-label="Device summary"]');
+          await device.waitFor();
+          assert.equal(await device.locator("dt").count(), 3, "tier, grace and device count retained");
+          const deviceCards = await device.evaluate(list => ({
+            clipping: [...list.children].some(el => el.scrollWidth > el.clientWidth + 1),
+            columns: getComputedStyle(list).gridTemplateColumns,
+          }));
+          assert.equal(deviceCards.clipping, false, "device info must fit");
+          await checkLayout(page, name + " device details");
+          await shot("settings-device");
+
+          await modelSettingsTabs.getByRole("tab", { name: "Workspace & data", exact: true }).click();
+          const workspaceActions = [
+            page.getByRole("button", { name: "Reset current project to its template (undo brings it back)", exact: true }),
+            page.getByRole("button", { name: /^Reset activity counts/ }),
+            page.getByRole("button", { name: "Go back to the automatic default model", exact: true }),
+          ];
+          for (const control of workspaceActions) {
+            await targetBox(control, await control.innerText());
+            await control.focus();
+            assert.equal(await control.evaluate(el => document.activeElement === el), true,
+              "workspace action is keyboard reachable without invoking it");
+          }
+          await checkLayout(page, name + " workspace controls");
+          await shot("settings-workspace");
+
           assert.equal(await page.evaluate(async () =>
             "serviceWorker" in navigator ? (await navigator.serviceWorker.getRegistrations()).length : 0), 0,
             "isolated Dev context must never register a service worker");
