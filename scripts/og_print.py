@@ -778,6 +778,23 @@ def out_of_memory(error: str) -> bool:
     return bool(re.search(r"out of memory", error or "", re.I))
 
 
+DEFAULT_PRINTER, DEFAULT_HEIGHT_MM = "h3c", 100.0
+
+
+def print_settings(b: dict) -> tuple:
+    """(printer, height mm) to make the file for. The owner, 24 Dec: "Do the minimum criteria by default so it never
+    fails": an unknown or missing printer means the Bambu Lab H3C (0.4 mm nozzle), a missing height 100 mm, and a height
+    outside 5-1000 mm is brought inside. Pure + tested."""
+    printer = b.get("printer") if b.get("printer") in MIN_WALL_MM else DEFAULT_PRINTER
+    try:
+        height = float(b.get("height_mm") or DEFAULT_HEIGHT_MM)
+    except (TypeError, ValueError):
+        height = DEFAULT_HEIGHT_MM
+    if height != height:  # NaN
+        height = DEFAULT_HEIGHT_MM
+    return printer, min(1000.0, max(5.0, height))
+
+
 class PrintDesk:
     """Print Studio on this computer: one-time setup (downloads) and one print check at a time."""
 
@@ -940,17 +957,11 @@ class PrintDesk:
         if isinstance(b.get("shapes"), list) and isinstance(b.get("cutout"), dict):
             # A make plan sent without its "make" wrapper (the Intel's job inbox before kit 1.9.35).
             return self.start_make(b, stopped)
-        if not b.get("printer") and not b.get("height_mm"):
+        if not b.get("url") and not isinstance(b.get("comfy"), dict):
             # Owner, 24 Dec: "printer must be..." showed for a request that arrived with nothing in it.
             return 400, {"error": "The request reached this computer empty, so there was nothing to make. "
                                   "Reload the page (Ctrl+F5) and press it again."}
-        printer = b.get("printer")
-        try:
-            height = float(b.get("height_mm") or 0)
-        except (TypeError, ValueError):
-            height = 0
-        if printer not in MIN_WALL_MM or not 5 <= height <= 1000:
-            return 400, {"error": "printer must be h3c, h3c_fine, fdm, sla or full_color; height 5 to 1000 mm"}
+        printer, height = print_settings(b)
         if not os.path.exists(self.python):
             return 503, {"error": "Print Studio needs the computer with ComfyUI (beast mode)."}
         url, src = str(b.get("url") or ""), None
@@ -973,15 +984,10 @@ class PrintDesk:
     def start_make(self, m: dict, stopped=lambda: False) -> tuple[int, dict]:
         """The whole model on this computer: cut-out, shape tries, check. `m`: photos [{id, file, cut, label}],
         cutout (graph), shapes ([[full, medium], ...] one pair per try), height_mm, printer."""
-        printer = m.get("printer")
-        try:
-            height = float(m.get("height_mm") or 0)
-        except (TypeError, ValueError):
-            height = 0
+        printer, height = print_settings(m)
+        m = {**m, "printer": printer, "height_mm": height}
         photos = m.get("photos") if isinstance(m.get("photos"), list) else []
         shapes = m.get("shapes") if isinstance(m.get("shapes"), list) else []
-        if printer not in MIN_WALL_MM or not 5 <= height <= 1000:
-            return 400, {"error": "printer must be h3c, h3c_fine, fdm, sla or full_color; height 5 to 1000 mm"}
         if not 1 <= len(photos) <= 5 or not 1 <= len(shapes) <= 5 or not isinstance(m.get("cutout"), dict):
             return 400, {"error": "send 1 to 5 photos, the cut-out and 1 to 5 tries"}
         for p in photos:

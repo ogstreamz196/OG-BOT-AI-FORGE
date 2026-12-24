@@ -38,11 +38,22 @@ class StartRouting(unittest.TestCase):
         self.assertIn("empty", body["error"])
         self.assertNotIn("printer must be", body["error"])
 
-    def test_a_wrong_printer_still_names_the_printers(self):
-        d, _ = desk()
-        code, body = d.start({"printer": "bambu", "height_mm": 100, "url": "https://x"})
-        self.assertEqual(code, 400)
-        self.assertIn("printer must be", body["error"])
+    def test_odd_settings_fall_back_to_safe_defaults(self):
+        # The owner, 24 Dec: "Do the minimum criteria by default so it never fails".
+        ps = og_print.print_settings
+        self.assertEqual(ps({}), ("h3c", 100.0))
+        self.assertEqual(ps({"printer": "bambu", "height_mm": "abc"}), ("h3c", 100.0))
+        self.assertEqual(ps({"printer": "sla", "height_mm": 2}), ("sla", 5.0))
+        self.assertEqual(ps({"printer": "h3c_fine", "height_mm": 5000}), ("h3c_fine", 1000.0))
+        self.assertEqual(ps({"height_mm": float("nan")}), ("h3c", 100.0))
+
+    def test_a_make_with_no_printer_is_made_for_the_h3c(self):
+        # The real maker: settings pass, then it stops only because this test computer has no ComfyUI (503).
+        d = og_print.PrintDesk(tempfile.mkdtemp(), tempfile.mkdtemp(), lambda *_: None)
+        plan = {k: v for k, v in PLAN.items() if k not in ("printer", "height_mm")}
+        plan["photos"] = [{"id": "front", "file": "og-print-abc1-front.png", "cut": "og-print-abc1-front-cut.png", "label": "Front"}]
+        code, body = d.start({"make": plan})
+        self.assertEqual(code, 503, body)
 
 
 if __name__ == "__main__":

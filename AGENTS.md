@@ -346,6 +346,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   make plan sent without its `make` wrapper. The Intel's job inbox (`inbox_send`) sends `{"make": plan, session}`; before, it sent
   the plan's fields flat, which the Pocket couldn't make. A refused `/og/print` is logged with its length and keys. Tests:
   `scripts/test_og_print_start.py`, `test_chunked_bodies_are_read`.
+  Kit 1.9.36 (the owner: "It doesnt need to look for h2c printer, it needs to make a file optimised for it", "Do the minimum
+  criteria by default so it never fails"): the printer setting only says which printer the file is made for. `print_settings`
+  never refuses: an unknown or missing printer means the H3C (0.4 mm), a missing height 100 mm, and a height outside 5-1000 mm
+  is brought inside. Only a request with nothing to make is refused.
 - **OG BOT does tasks from GitHub (kit 1.9.34; the owner, 2026-12-24: "Only give it task u know it can handle and also
   verify the outcome so we know the reliability for next time").** Owner-opened issues labelled `ogbot-task` (`File: src/...`
   lines name the files) become self-repair ideas (`pull_tasks`, `task_from_issue`); the result goes to branch
