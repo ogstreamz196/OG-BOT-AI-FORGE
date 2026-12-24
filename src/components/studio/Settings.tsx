@@ -162,27 +162,35 @@ export function Settings() {
           right={
             <button
               onClick={() => void check()}
-              className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-primary"
+              type="button"
+              aria-label="Refresh installed models"
+              aria-describedby="forge-model-engine-status"
+              title="Refresh installed models"
+              className="flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-xl border border-border/70 bg-background/40 px-3 py-2 text-left font-mono text-xs text-muted-foreground transition hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
-              <RefreshCw className={cn("h-3 w-3", engineOk === null && "animate-spin")} />
-              {engineOk === null
-                ? "checking…"
-                : engineOk
-                  ? `${m.live.length} installed`
-                  : "engine offline"}
+              <RefreshCw aria-hidden className={cn("h-4 w-4 shrink-0", engineOk === null && "animate-spin motion-reduce:animate-none")} />
+              <span id="forge-model-engine-status" className="min-w-0 [overflow-wrap:anywhere]">
+                {engineOk === null
+                  ? "checking…"
+                  : engineOk
+                    ? `${m.live.length} installed`
+                    : "engine offline"}
+              </span>
             </button>
           }
         >
           <p
             className={cn(
-              "mb-3 rounded-lg border px-3 py-2 text-xs",
+              "mb-5 flex min-w-0 items-start gap-3 rounded-xl border p-3 text-sm leading-relaxed [overflow-wrap:anywhere]",
               engineOk ? "border-primary/40 bg-primary/5" : "border-warning/50 bg-warning/10",
             )}
           >
-            <HardDrive className="mr-1 inline h-3.5 w-3.5" />
+            <HardDrive className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+            <span className="min-w-0">
             {engineOk
               ? "Connected to the AI engine on your drive. Install and remove models right here; downloads go straight onto the drive (14B models at most)."
               : "The AI engine isn't answering. Plug in the drive (or turn on the laptop with it in) to install or remove models. Until then this list shows what you marked by hand."}
+            </span>
           </p>
 
           {ROLES.map((role) => {
@@ -190,18 +198,19 @@ export function Settings() {
             if (!list.length) return null;
             const files = FILE_ROLES.has(role);
             return (
-              <div key={role} className="mb-4">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                    {ROLE_LABEL[role]}
-                  </span>
+              <section key={role} aria-label={`${ROLE_LABEL[role]} models`} className="mb-5 min-w-0">
+                <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/60 pb-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <h4 className="font-display text-sm uppercase tracking-wide text-foreground">{ROLE_LABEL[role]}</h4>
+                    <span className="shrink-0 rounded-full border border-border bg-background/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">{list.length}</span>
+                  </div>
                   {files && (
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="min-w-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                       ComfyUI files · set up in Image Studio
                     </span>
                   )}
                 </div>
-                <ul className="space-y-1.5">
+                <ul className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,23rem),1fr))] gap-3">
                   {list.map((mod) => {
                     const job = jobs[mod.pull];
                     const installed = files
@@ -215,31 +224,33 @@ export function Settings() {
                       <li
                         key={mod.id}
                         className={cn(
-                          "rounded-lg border bg-card px-3 py-2",
+                          "flex min-w-0 flex-col rounded-xl border bg-card/80 p-3",
                           installed ? "border-primary/40" : "border-border",
                         )}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-sm text-foreground">
+                        <div className="flex min-w-0 flex-1 flex-col gap-3">
+                          <div className="min-w-0">
+                            <div className="flex min-w-0 flex-wrap items-start gap-1.5 text-sm font-semibold leading-relaxed text-foreground">
                               {installed && (
                                 <Check
-                                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                                  className="mt-1 h-4 w-4 shrink-0 text-primary"
                                   aria-label="installed"
                                 />
                               )}
-                              <span className="min-w-0 break-words">{mod.name}</span>
+                              <span className="min-w-0 flex-1 basis-[12rem] [overflow-wrap:anywhere]">{mod.name}</span>
                               {isDefault && (
-                                <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                <span className="shrink-0 rounded-full border border-primary/30 bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary">
                                   default
                                 </span>
                               )}
                             </div>
-                            <div className="font-mono text-[11px] text-muted-foreground">
-                              {mod.size} GB on the drive · needs ~{mod.vram} GB VRAM · {mod.pull}
+                            <div className="mt-2 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed text-muted-foreground">
+                              <span>{mod.size} GB on the drive</span>
+                              <span>needs ~{mod.vram} GB VRAM</span>
                             </div>
+                            <code className="mt-1 block min-w-0 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{mod.pull}</code>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="mt-auto flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 pt-2.5 [&_button]:min-h-11 [&_button]:max-w-full [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-primary">
                             {canDefault && !isDefault && (
                               <Btn
                                 variant="ghost"
@@ -249,8 +260,8 @@ export function Settings() {
                               </Btn>
                             )}
                             {job && job.status !== "failed" ? (
-                              <span className="flex items-center gap-1 font-mono text-[11px] text-primary">
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span role="status" className="flex min-w-0 items-center gap-2 font-mono text-xs text-primary [overflow-wrap:anywhere]">
+                                <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
                                 {job.status === "removing"
                                   ? "removing…"
                                   : job.pct != null
@@ -261,11 +272,11 @@ export function Settings() {
                               installed ? (
                                 <button
                                   onClick={() => models.uninstall(mod.id)}
-                                  className="rounded p-1.5 text-muted-foreground hover:text-destructive"
+                                  className="flex min-h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-xs font-semibold text-muted-foreground transition hover:border-destructive hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
                                   aria-label={`Unmark ${mod.name}`}
                                   title="Unmark"
                                 >
-                                  <Trash2 className="h-4 w-4" />
+                                  <Trash2 className="h-4 w-4 shrink-0" aria-hidden /> Unmark
                                 </button>
                               ) : (
                                 <Btn variant="ghost" onClick={() => models.install(mod.id)}>
@@ -282,11 +293,11 @@ export function Settings() {
                                   )
                                     void removeModel(mod.pull);
                                 }}
-                                className="rounded p-1.5 text-muted-foreground hover:text-destructive"
+                                className="flex min-h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-xs font-semibold text-muted-foreground transition hover:border-destructive hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
                                 aria-label={`Remove ${mod.name}`}
                                 title="Remove from the drive"
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 className="h-4 w-4 shrink-0" aria-hidden /> Remove
                               </button>
                             ) : (
                               <Btn
@@ -301,7 +312,7 @@ export function Settings() {
                           </div>
                         </div>
                         {job?.pct != null && job.status !== "failed" && (
-                          <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
+                          <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
                             <div
                               className="og-gradient h-full transition-all"
                               style={{ width: `${job.pct}%` }}
@@ -309,9 +320,9 @@ export function Settings() {
                           </div>
                         )}
                         {job?.status === "failed" && (
-                          <p className="mt-1 text-[11px] text-destructive">
+                          <p role="alert" className="mt-2 min-w-0 text-xs leading-relaxed text-destructive [overflow-wrap:anywhere]">
                             Couldn't finish: {job.error}.{" "}
-                            <button className="underline" onClick={() => modelJobs.clear(mod.pull)}>
+                            <button className="min-h-11 rounded px-2 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive" onClick={() => modelJobs.clear(mod.pull)}>
                               Dismiss
                             </button>
                           </p>
@@ -320,7 +331,7 @@ export function Settings() {
                     );
                   })}
                 </ul>
-              </div>
+              </section>
             );
           })}
 
@@ -329,21 +340,21 @@ export function Settings() {
               <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                 Also on your drive
               </div>
-              <ul className="flex flex-wrap gap-1.5">
+              <ul className="flex min-w-0 flex-wrap gap-2">
                 {extra.map((tag) => (
                   <li
                     key={tag}
-                    className="flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px]"
+                    className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-card pl-3 font-mono text-xs"
                   >
-                    {tag}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{tag}</span>
                     <button
                       onClick={() => {
                         if (window.confirm(`Remove ${tag} from the drive?`)) void removeModel(tag);
                       }}
-                      className="text-muted-foreground hover:text-destructive"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-r-xl border-l border-border/70 text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
                       aria-label={`Remove ${tag}`}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-4 w-4" aria-hidden />
                     </button>
                   </li>
                 ))}
@@ -355,44 +366,60 @@ export function Settings() {
 
       {section === "workspace" && (
         <Panel title="Workspace & data">
-          <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">
+          <div className="min-w-0 space-y-3">
+            <p className="rounded-xl border border-border/70 bg-background/35 p-3 text-sm leading-relaxed text-muted-foreground">
               Your projects, chat and settings are kept in this browser. These reset only what they
               say.
             </p>
-            <Btn variant="ghost" className="w-full" onClick={() => workspace.reset()}>
-              Reset current project to its template (undo brings it back)
-            </Btn>
-            <Btn variant="ghost" className="w-full" onClick={() => usage.reset()}>
-              Reset activity counts ({u.prompts + u.edits + u.images + u.music + u.builds})
-            </Btn>
-            <Btn variant="ghost" className="w-full" onClick={() => models.setActive(null)}>
-              Go back to the automatic default model
-            </Btn>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
+              <Btn variant="ghost" className="flex min-h-11 w-full min-w-0 items-center gap-2 p-3 text-left text-sm font-medium normal-case leading-relaxed focus-visible:ring-2 focus-visible:ring-primary [overflow-wrap:anywhere]" onClick={() => workspace.reset()}>
+                <RefreshCw className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0">Reset current project to its template (undo brings it back)</span>
+              </Btn>
+              <Btn variant="ghost" className="flex min-h-11 w-full min-w-0 items-center gap-2 p-3 text-left text-sm font-medium normal-case leading-relaxed focus-visible:ring-2 focus-visible:ring-primary [overflow-wrap:anywhere]" onClick={() => usage.reset()}>
+                <RefreshCw className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0">Reset activity counts ({u.prompts + u.edits + u.images + u.music + u.builds})</span>
+              </Btn>
+              <Btn variant="ghost" className="flex min-h-11 w-full min-w-0 items-center gap-2 p-3 text-left text-sm font-medium normal-case leading-relaxed focus-visible:ring-2 focus-visible:ring-primary [overflow-wrap:anywhere]" onClick={() => models.setActive(null)}>
+                <RefreshCw className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+                <span className="min-w-0">Go back to the automatic default model</span>
+              </Btn>
+            </div>
           </div>
         </Panel>
       )}
 
       {section === "device" && (
         <Panel title="Account & device">
-          <div className="space-y-2 text-sm">
-            <div className="flex items-center justify-between rounded border border-border bg-card px-3 py-2">
-              <span className="flex items-center gap-2 text-foreground">
-                <Database className="h-4 w-4 text-muted-foreground" /> Cloud sign-in & sync
+          <div className="min-w-0 space-y-3 text-sm">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 p-3">
+              <span className="flex min-w-0 items-center gap-2 text-foreground">
+                <Database className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 font-medium">Cloud sign-in & sync</span>
               </span>
               <span
                 className={cn(
-                  "font-mono text-xs",
+                  "rounded-full border border-border/70 bg-background/45 px-3 py-1.5 font-mono text-xs",
                   hasSupabase ? "text-primary" : "text-muted-foreground",
                 )}
               >
                 {hasSupabase ? "connected" : "offline"}
               </span>
             </div>
-            <div className="rounded border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground">
-              Tier <span className="text-foreground">{lic.tier}</span> · offline grace{" "}
-              {lic.graceDaysLeft} days · {usage.total()} actions on this device
-            </div>
+            <dl aria-label="Device summary" className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
+              <div className="min-w-0 rounded-xl border border-border bg-card/80 p-3">
+                <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Tier</dt>
+                <dd className="mt-1 font-display text-lg text-foreground [overflow-wrap:anywhere]">{lic.tier}</dd>
+              </div>
+              <div className="min-w-0 rounded-xl border border-border bg-card/80 p-3">
+                <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Offline grace</dt>
+                <dd className="mt-1 font-display text-lg text-foreground tabular-nums">{lic.graceDaysLeft} days</dd>
+              </div>
+              <div className="min-w-0 rounded-xl border border-border bg-card/80 p-3">
+                <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Actions on this device</dt>
+                <dd className="mt-1 font-display text-lg text-foreground tabular-nums">{usage.total()}</dd>
+              </div>
+            </dl>
           </div>
         </Panel>
       )}
