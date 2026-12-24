@@ -696,6 +696,11 @@ try {
               if (!pair[i].code || pair[i].code === "FUTURE_UNKNOWN")
                 await card.getByText("Detailed AI status is not available from this kit.", { exact: true }).waitFor();
               if (pair[i].code === "OFF") assert.equal(await card.getByText(/ready for gaming|memory freed/i).count(), 0);
+              if (pair[i].off) {
+                const hardware = p.getByRole("list", { name: "Your machines" }).getByRole("listitem").filter({ has: p.getByText(machine, { exact: true }) });
+                assert.equal(await hardware.getByText(/memory free|ready for gaming/i).count(), 0,
+                  "hardware summary must not infer memory release from the off flag");
+              }
               const action = card.getByRole("button", { name: pair[i].off ? "Forge ON" : "Forge OFF", exact: true });
               await action.scrollIntoViewIfNeeded();
               const bounds = await action.boundingBox();

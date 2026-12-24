@@ -135,7 +135,10 @@ export function MachineList() {
             {r.on === null
               ? "checking…"
               : r.on && r.forgeOff
-                ? "Forge off · game mode (AI stopped, memory free)"
+                ? (() => {
+                    const peer = d.peers?.find((p) => p.id === r.key);
+                    return peer ? forgeStatePresentation(peer.status).label : "Forge off · game mode";
+                  })()
                 : r.on
                 ? r.key === "gpu"
                   ? "docked · BEAST MODE (High performance, 32k context, images & video on)"
