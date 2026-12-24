@@ -644,6 +644,33 @@ try {
               /^\/(api|rpc)(\/|$)/.test(url.pathname)) return route.abort("blockedbyclient");
           return route.continue();
         });
+        // Intercept the drive GETs before the app captures window.fetch. Chromium's
+        // localhost private-network checks can reject a routed response before app code sees it.
+        await mock.addInitScript(({ fixtures }) => {
+          const original = window.fetch.bind(window);
+          const pair = fixtures[Number(new URL(location.href).searchParams.get("forgeFixture") || "0")];
+          const status = (id, fixture) => ({
+            ok: true, version: "1.9.25", hardware: { machine: id, gpu: null, vram_gb: 0, rtx5080: false, tier: "handheld" },
+            tier: "handheld", services: { ollama: !fixture.off, comfyui: false },
+            online: true, public_url: null, registered: false, forge_off: fixture.off, forge_state: fixture.code,
+          });
+          window.__forgeFixtureStatusReads = 0;
+          window.__forgeFixtureSwitchRequests = 0;
+          window.fetch = (input, init) => {
+            const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+            if (url.origin !== "http://127.0.0.1:11500") return original(input, init);
+            const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+            if (url.pathname.endsWith("/og/forge")) window.__forgeFixtureSwitchRequests++;
+            if (method !== "GET") return Promise.reject(new Error("Mock blocks every mutation"));
+            let payload;
+            if (url.pathname === "/og/status") { payload = status("intel", pair[0]); window.__forgeFixtureStatusReads++; }
+            else if (url.pathname === "/og/lan") payload = { peers: [{ id: "pocket", trusted: true }] };
+            else if (url.pathname === "/lan/pocket/og/status") { payload = status("pocket", pair[1]); window.__forgeFixtureStatusReads++; }
+            else if (url.pathname.endsWith("/ollama/api/tags")) payload = { models: [] };
+            else return Promise.reject(new Error("Mock blocks unsupported drive requests"));
+            return Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } }));
+          };
+        }, { fixtures });
         const p = await mock.newPage(), mockExceptions = [], mockAssets = [];
         p.on("pageerror", error => mockExceptions.push(error.message));
         p.on("response", response => {
@@ -654,7 +681,7 @@ try {
         try {
           for (let index = 0; index < fixtures.length; index++) {
             pair = fixtures[index];
-            await p.goto(base, { waitUntil: "domcontentloaded" });
+            await p.goto(base + "/?forgeFixture=" + index, { waitUntil: "domcontentloaded" });
             await p.getByRole("button", { name: "Settings", exact: true }).click();
             const cards = p.getByRole("list", { name: "Forge switches" });
             await cards.waitFor({ timeout: 30_000 });
@@ -675,6 +702,8 @@ try {
               assert.equal(await card.evaluate(el => el.scrollWidth > el.clientWidth + 1), false,
                 "status card cannot clip horizontally");
             }
+            assert.ok(await p.evaluate(() => window.__forgeFixtureStatusReads >= 2), "both statuses came from the synthetic drive");
+            assert.equal(await p.evaluate(() => window.__forgeFixtureSwitchRequests), 0, "no synthetic switch requests");
             await checkLayout(p, name + " lifecycle pair " + index);
             await cards.first().scrollIntoViewIfNeeded();
             await p.screenshot({ path: file("machines-lifecycle-" + index), animations: "disabled" });
