@@ -60,8 +60,8 @@ describe("Print 3D without the RTX 5080", () => {
     expect(screen.getByDisplayValue("Remove everything around the object")).toBeTruthy();
     expect(screen.getByDisplayValue("80")).toBeTruthy();
     expect(screen.getByText("Your saved work is all here to look at")).toBeTruthy();
-    expect((screen.getByText("Make it printable").closest("button") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByText("Use Meshy instead").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText("Make it on my GPU (testing)").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText("Make it with Meshy").closest("button") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText("One-time setup")).toBeNull();
   });
 

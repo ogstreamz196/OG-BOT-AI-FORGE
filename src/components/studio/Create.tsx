@@ -92,6 +92,7 @@ export function Create() {
   const peers = link.peers ?? [];
   /** Claude plans the idea when the owner's online and a PC has Claude set up (kit 1.9.32). */
   const planPeer = plannerPeer(link.peers);
+  const usage = peers.map((p) => p.status.claude_usage).find((u) => u) ?? null;
   const [usePlans, setUsePlans] = useState(plansOn);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [liveModels, setLiveModels] = useState<string[]>([]);
@@ -311,6 +312,12 @@ export function Create() {
       </div>
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MODE_HINT[mode]}</p>
       {note && <div role="status" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">{note}</div>}
+      {usage?.warn && (
+        <div role="alert" className="mt-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
+          <b>Only {usage.left}% of your Claude {usage.window} limit is left.</b> Claude's planning and the CoDUB auto-builds share it.
+          {usage.resets_at && ` It resets ${new Date(usage.resets_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}.`}
+        </div>
+      )}
       {planPeer && mode === "auto" && (
         <label className="mt-3 flex min-h-11 items-center gap-2 text-xs text-foreground">
           <input

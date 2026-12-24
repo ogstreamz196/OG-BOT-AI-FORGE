@@ -332,3 +332,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   own router. Claude only plans: the local models do all the work. Never log or send the token anywhere but Claude Code's env.
   Also 1.9.32: Create re-checks the AI every 15 s and, when machines are on but the AI isn't answering, says that (game mode
   or still starting) instead of "Turn on a machine".
+- **Claude usage warning (kit 1.9.33; the owner, 2026-12-24: "warning when usage is reaching limits @30%", 30% left).**
+  `Planner.usage` (og_plan.py) reads the Claude plan's usage with the same sign-in every 10 minutes in the background
+  (`usage_now`, `read_usage`: the window with the least left); `/og/status` → `claude_usage {left, window, resets_at, warn}`;
+  Create shows a warning at 30% left or less. The reading uses Claude's own usage address and may stay empty if that sign-in
+  can't read it. Telegram warnings would go through CoDUB's Intel worker (pc_poll), which lives in the OG BOT repo.
+- **Meshy makes customer samples for now (the owner, 2026-12-24: "We use meshi until my version is build properly n
+  tested").** Print 3D's main button is "Make it with Meshy" (still asks before spending credits); the Pixal3D route is
+  "Make it on my GPU (testing)". Swap them back once the owner says the GPU version is ready.
