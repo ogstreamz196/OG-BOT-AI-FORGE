@@ -101,7 +101,8 @@ def search_terms(error: dict) -> list[str]:
 
 def pick_files(repo: str, error: dict, limit: int = 4) -> list[str]:
     """Files to show the model: the screen the error happened on, then files containing its words."""
-    picks: list[str] = []
+    picks: list[str] = [f for f in error.get("detail", {}).get("files", []) if isinstance(f, str) and allowed_path(f)
+                        and os.path.exists(os.path.join(repo, f))][:limit]
     ctx = error.get("detail", {}).get("context", {})
     words = re.findall(r"[a-z]+", str(error.get("message", "")).lower()) if error.get("kind") == "idea" else []
     named = [w for w in words if w in VIEW_FILES] + (["dash"] if "dashboard" in words else []) + (["build"] if "builder" in words else [])
@@ -131,6 +132,55 @@ def pick_files(repo: str, error: dict, limit: int = 4) -> list[str]:
     if not picks and error.get("kind") == "idea" and os.path.exists(os.path.join(repo, "src/routes/index.tsx")):
         picks.append("src/routes/index.tsx")  # an idea with no screen named starts from the studio shell
     return picks[:limit]
+
+
+# ── Tasks from GitHub (kit 1.9.34; the owner, 2026-12-24: "Lets get my offline forge doing some task too ... Only give it
+# task u know it can handle and also verify the outcome so we know the reliability for next time"). Open issues labelled
+# `ogbot-task` that the repo owner opened become ideas; the result goes to a branch (never main) and back on the issue,
+# so a reviewer checks it before merging. Others' issues are ignored.
+TASK_LABEL = "ogbot-task"
+TASK_EVERY_S = 600
+TASK_FILE_LINE = re.compile(r"^\s*(?:File|Files):\s*(.+)$", re.M)
+
+
+def task_from_issue(issue: dict, owner: str) -> dict | None:
+    """The idea for one GitHub issue, or None when it isn't the owner's open task. Pure + tested."""
+    if not isinstance(issue, dict) or "pull_request" in issue or issue.get("state") != "open":
+        return None
+    if str((issue.get("user") or {}).get("login") or "").lower() != owner.lower():
+        return None
+    if TASK_LABEL not in [str(l.get("name")) for l in issue.get("labels") or [] if isinstance(l, dict)]:
+        return None
+    body = str(issue.get("body") or "")
+    files = []
+    for m in TASK_FILE_LINE.finditer(body):
+        for f in re.split(r"[,\s]+", m.group(1)):
+            f = f.strip("`'\" ")
+            if f and allowed_path(f) and f not in files:
+                files.append(f)
+    text = f"{issue.get('title', '')}\n\n{body}".strip()[:2000]
+    return {"fingerprint": f"gh-{int(issue['number'])}", "kind": "idea", "message": text,
+            "detail": {"source": "github", "issue": int(issue["number"]), "files": files[:4]}, "count": 1, "status": "new",
+            "first_seen": int(time.time()), "last_seen": int(time.time())}
+
+
+def task_comment(rec: dict) -> str:
+    """What OG BOT says back on the issue. Pure + tested."""
+    status = rec.get("status")
+    head = {"fixed": "DONE", "pushed_branch": "DONE"}.get(str(status), "BLOCKED" if status in ("needs_owner", "blocked") else "FAILED")
+    lines = [f"{head}: OG BOT ({CODER}) finished this task: {status}."]
+    if rec.get("branch"):
+        lines.append(f"Branch: `{rec['branch']}` (commit {rec.get('commit', '?')}). Checks (tsc + tests) passed on the drive; review before merging.")
+    if rec.get("summary"):
+        lines.append(f"Summary: {str(rec['summary'])[:300]}")
+    if rec.get("reason"):
+        lines.append(f"Reason: {str(rec['reason'])[:300]}")
+    steps = [str(x)[:160] for x in rec.get("steps", [])][-8:]
+    if steps:
+        lines.append("Steps:\n" + "\n".join(f"- {x}" for x in steps))
+    if rec.get("started") is not None and rec.get("finished") is not None:
+        lines.append(f"Took {max(1, round((rec['finished'] - rec['started']) / 60))} min.")
+    return "\n\n".join(lines)
 
 
 def untrusted(text: str) -> str:
@@ -389,13 +439,58 @@ class SelfRepair:
         branch = f"ogbot/autofix-{err['fingerprint'][:8]}"
         _run([g, "push", "-f", "origin", f"HEAD:refs/heads/{branch}"], self.repo)
         rec.update(commit=sha, branch=branch, summary=summary)
-        if self.settings.get("push_main"):
+        if self.settings.get("push_main") and err.get("detail", {}).get("source") != "github":
             code, out = _run([g, "push", "origin", "HEAD:main"], self.repo)
             rec.update(status="fixed" if code == 0 else "pushed_branch", reason=None if code == 0 else f"main moved on: {out[-200:]}")
             step("pushed to main: Lovable syncs it, then press Publish (or it's live on the next publish)" if code == 0 else "pushed to branch only")
         else:
             rec.update(status="pushed_branch")
         return rec
+
+    # GitHub tasks
+    def _api(self, method: str, path: str, body: dict | None = None):
+        token = str(self.cfg.get("github_token") or "")
+        if not token:
+            return None
+        req = urllib.request.Request(f"https://api.github.com/repos/{self.cfg.get('repo', 'ogstreamz196/OG-BOT-AI-FORGE')}{path}",
+                                     data=json.dumps(body).encode() if body is not None else None, method=method,
+                                     headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                              "User-Agent": "og-forge-kit", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read() or b"null")
+
+    def pull_tasks(self, fetch=None) -> int:
+        """New owner tasks from GitHub (every 10 minutes). Returns how many were added."""
+        now = time.time()
+        if now - self.settings.get("tasks_checked", 0) < TASK_EVERY_S:
+            return 0
+        self.settings["tasks_checked"] = now
+        owner = str(self.cfg.get("repo", "ogstreamz196/OG-BOT-AI-FORGE")).split("/")[0]
+        try:
+            issues = fetch() if fetch else self._api("GET", f"/issues?labels={TASK_LABEL}&state=open&per_page=20")
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Self-repair: GitHub tasks unreadable ({type(e).__name__})")
+            return 0
+        added = 0
+        for issue in issues or []:
+            t = task_from_issue(issue, owner)
+            if t and t["fingerprint"] not in self.errors:
+                self.errors[t["fingerprint"]] = t
+                added += 1
+        if added:
+            self.settings["auto"] = True
+            self.save()
+            self.log(f"Self-repair: {added} new task(s) from GitHub")
+        return added
+
+    def report_task(self, err: dict, rec: dict, post=None) -> None:
+        n = err.get("detail", {}).get("issue")
+        if err.get("detail", {}).get("source") != "github" or not n:
+            return
+        try:
+            (post or (lambda path, body: self._api("POST", path, body)))(f"/issues/{int(n)}/comments", {"body": task_comment(rec)})
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Self-repair: couldn't comment on task #{n} ({type(e).__name__})")
 
     def waiting(self) -> bool:
         return bool(not self.busy and self.settings.get("auto") and any(e.get("status") == "new" for e in list(self.errors.values())))
@@ -424,6 +519,7 @@ class SelfRepair:
             self.settings["auto"] = False  # don't spin; turned back on from the Dashboard
         err["last_repair"] = rec
         self.repairs.append(rec)
+        self.report_task(err, rec)
         self.busy = False
         self.save()
 

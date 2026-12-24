@@ -340,3 +340,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
 - **Meshy makes customer samples for now (the owner, 2026-12-24: "We use meshi until my version is build properly n
   tested").** Print 3D's main button is "Make it with Meshy" (still asks before spending credits); the Pixal3D route is
   "Make it on my GPU (testing)". Swap them back once the owner says the GPU version is ready.
+- **OG BOT does tasks from GitHub (kit 1.9.34; the owner, 2026-12-24: "Only give it task u know it can handle and also
+  verify the outcome so we know the reliability for next time").** Owner-opened issues labelled `ogbot-task` (`File: src/...`
+  lines name the files) become self-repair ideas (`pull_tasks`, `task_from_issue`); the result goes to branch
+  `ogbot/autofix-gh-<n>`, never main, and back on the issue (`task_comment`). Review it, add a test of the outcome, merge or
+  reject, and log it in `docs/OGBOT_RELIABILITY.md`. Give it small single-file tasks with an exact expected result.

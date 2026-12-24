@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.33"
+VERSION = "1.9.34"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -3964,6 +3964,11 @@ def repair_ready() -> bool:
 def repair_loop() -> None:
     while True:
         time.sleep(60)
+        if repair and not forge_is_off():
+            try:
+                repair.pull_tasks()  # kit 1.9.34: the owner's `ogbot-task` issues on GitHub
+            except Exception as e:  # noqa: BLE001
+                log(f"Self-repair tasks: {e}")
         if repair and repair.waiting() and repair_ready():
             try:
                 repair.tick()
