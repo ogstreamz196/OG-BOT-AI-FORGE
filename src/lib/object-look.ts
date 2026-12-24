@@ -24,7 +24,10 @@ export type ObjectLook = {
   height_mm: number;
   colours: { part: string; hex: string }[];
   details: string;
+  /** Each answer the AI gave for the real size, [width, length, height]: the kit weighs them against the photos. Gone once the owner types a size. */
+  sizes?: Size[] | undefined;
 };
+export type Size = [number, number, number];
 
 const num = { type: "number" };
 const text = (maxLength: number) => ({ type: "string", maxLength });
@@ -91,15 +94,60 @@ export function parseLook(answer: string, photos: number): ObjectLook | null {
 }
 
 /** [width, length, height] in mm for the maker, or null when the size isn't known. Pure + tested. */
-export function realSize(l: Pick<ObjectLook, "width_mm" | "length_mm" | "height_mm"> | null): [number, number, number] | null {
+export function realSize(l: Pick<ObjectLook, "width_mm" | "length_mm" | "height_mm"> | null): Size | null {
   if (!l) return null;
-  const s: [number, number, number] = [l.width_mm, l.length_mm, l.height_mm];
+  const s: Size = [l.width_mm, l.length_mm, l.height_mm];
   return s.every((x) => x > 0) && Math.max(...s) / Math.min(...s) <= 40 ? s : null;
+}
+
+/** What the maker is told: the size the owner typed, or every answer the AI gave. Pure + tested. */
+export function sizesFor(l: ObjectLook | null): Size | Size[] | null {
+  return l?.sizes && l.sizes.length > 1 ? l.sizes : realSize(l);
+}
+
+/** Both answers together, for the screen: halfway between them. Pure + tested. */
+export function withSizes(l: ObjectLook, recalled: Size[]): ObjectLook {
+  const mid = (i: number) => recalled.map((r) => r[i]!).sort((a, b) => a - b)[recalled.length >> 1]!;
+  const looked = realSize(l);
+  if (!recalled.length) return l;
+  const spec: Size = [mid(0), mid(1), mid(2)];
+  if (!looked) return { ...l, width_mm: spec[0], length_mm: spec[1], height_mm: spec[2] };
+  const [w, d, h] = looked.map((x, i) => Math.round(Math.sqrt(x * spec[i]!))) as Size;
+  return { ...l, width_mm: w, length_mm: d, height_mm: h, sizes: [looked, spec] };
+}
+
+/** Ask for the size again by name alone, three times: the picture misleads it for some things, its memory for others. */
+async function recall(chat: string, l: ObjectLook, signal: AbortSignal | null, fetchFn: typeof fetch): Promise<Size[]> {
+  const out: Size[] = [];
+  for (const seed of [1, 2, 3]) {
+    try {
+      const r = await fetchFn(chat, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model: VISION_MODEL,
+          stream: false,
+          format: { type: "object", properties: { length_mm: num, width_mm: num, height_mm: num }, required: ["length_mm", "width_mm", "height_mm"] },
+          options: { temperature: 0.4, seed, num_predict: 80 },
+          messages: [{ role: "user", content: `Real size of a ${l.name} (${l.kind}), from its published specifications, in millimetres: length (front to back), width (left to right, without mirrors), height. JSON only.` }],
+        }),
+      });
+      const d = JSON.parse(((await r.json()) as { message?: { content?: string } }).message?.content ?? "") as ObjectLook;
+      const s = realSize({ width_mm: size(d.width_mm), length_mm: size(d.length_mm), height_mm: size(d.height_mm) });
+      if (s) out.push(s);
+    } catch (e) {
+      if (signal?.aborted) throw e; // one missing answer is fine
+    }
+  }
+  return out;
 }
 
 /** Ask the vision model on the graphics card. `images`: base64 JPEGs. */
 export async function lookAt(o: { ollamaUrl: string; images: string[]; sides: string[]; hint: string; signal?: AbortSignal; fetchFn?: typeof fetch }): Promise<ObjectLook> {
-  const r = await (o.fetchFn ?? fetch)(`${o.ollamaUrl.replace(/\/$/, "")}/api/chat`, {
+  const fetchFn = o.fetchFn ?? fetch;
+  const chat = `${o.ollamaUrl.replace(/\/$/, "")}/api/chat`;
+  const r = await fetchFn(chat, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: o.signal ?? null,
@@ -119,7 +167,7 @@ export async function lookAt(o: { ollamaUrl: string; images: string[]; sides: st
   if (!r.ok) throw new Error(d.error || `The AI engine answered with error ${r.status}.`);
   const l = parseLook(d.message?.content ?? "", o.images.length);
   if (!l) throw new Error("The AI couldn't make out the object. Say what it is, then try again.");
-  return l;
+  return withSizes(l, await recall(chat, l, o.signal ?? null, fetchFn));
 }
 
 const SIDE_WORDS: Record<ViewId, string> = {
@@ -131,7 +179,8 @@ const SIDE_WORDS: Record<ViewId, string> = {
 
 /** What the photo editor is told to draw. Pure + tested. */
 export function sidePrompt(l: ObjectLook, side: ViewId): string {
-  const s = realSize(l);
+  // Only a size the owner typed is worth saying: the drawing is a vote against the AI's own guesses (settle_size in og_print.py).
+  const s = l.sizes ? null : realSize(l);
   const wide = s ? (side === "front" || side === "back" ? s[0] : s[1]) / s[2] : 0;
   return [
     `Show this exact ${l.kind}, a ${l.name}, as a straight-on ${SIDE_WORDS[side]}.`,

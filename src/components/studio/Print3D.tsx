@@ -45,7 +45,7 @@ import {
   type PrintSetup,
   type ViewId,
 } from "@/lib/print3d";
-import { drawFrom, drawSteps, lookAt, planSides, realSize, type ObjectLook } from "@/lib/object-look";
+import { drawFrom, drawSteps, lookAt, planSides, sizesFor, type ObjectLook } from "@/lib/object-look";
 import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type Shape } from "@/lib/print-style";
 import { beastVerified } from "./BeastMode";
 import { ChatFrame } from "./ChatFrame";
@@ -308,7 +308,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           return { id: v.id, label: v.label, png: url.slice(url.indexOf(",") + 1) };
         }),
       );
-      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter, real: realSize(known) }));
+      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known) }));
       setQueued((q) => [job, ...q.filter((x) => x.id !== job.id)]);
     } catch (e) {
       setError((e as Error).message);
@@ -422,7 +422,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   const check = async (m: Model, views: PhotoView[], label: string, signal: AbortSignal, seen: ObjectLook | null = known): Promise<Result> => {
     const say = (t: string) => setStep(label + t);
     say("Checking and repairing");
-    const r = await checkModel(base!, m, mm, kitPrinter, say, signal, lead.current?.id, realSize(seen));
+    const r = await checkModel(base!, m, mm, kitPrinter, say, signal, lead.current?.id, sizesFor(seen));
     const out: Result = { ...r, shape: null, views, front: 0, match: null, printer, session: lead.current?.id };
     if (!r.report.ok) return out;
     try {
@@ -541,7 +541,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
         }
         // Known object: every side the photos don't show straight on is drawn first, so its depth isn't a guess.
-        const real = setup?.real ? realSize(seen) : null;
+        const real = setup?.real ? sizesFor(seen) : null;
         const plan = real && seen && seen.sure !== "low" && setup?.edit ? planSides(used.map((v) => v.id), seen) : null;
         const fileOf = Object.fromEntries(used.map((v, i) => [v.id, files[i]!])) as Record<ViewId, string>;
         const label = (id: ViewId) => VIEWS.find((v) => v.id === id)!.label;
@@ -805,7 +805,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
                   {(["length_mm", "width_mm", "height_mm"] as const).map((k) => (
                     <label key={k} className="text-xs text-muted-foreground">
                       Real {k.replace("_mm", "")}, mm
-                      <input className={cn(inputCls, "mt-1")} type="number" inputMode="decimal" min={0} value={known[k] || ""} disabled={busy} onChange={(e) => setObject({ ...known, [k]: Math.max(0, Number(e.target.value)) || 0 })} />
+                      <input className={cn(inputCls, "mt-1")} type="number" inputMode="decimal" min={0} value={known[k] || ""} disabled={busy} onChange={(e) => setObject({ ...known, sizes: undefined, [k]: Math.max(0, Number(e.target.value)) || 0 })} />
                     </label>
                   ))}
                 </div>

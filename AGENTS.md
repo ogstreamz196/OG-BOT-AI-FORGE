@@ -392,3 +392,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   try that looks most like the photos wins; stops early only at 0.9), and `view-<side>.png` files that the studio paints the model from
   (`madeViews`). Without the vision model it still builds, and says so. Meshy models get the same proportions fix. Tests:
   `scripts/test_og_print_real.py`, `src/test/object-look.test.ts`.
+  Kit 1.9.43: never trust one size from the AI. Measured on a Smart ForTwo: looking gave a car 15% too narrow, recalling by name one 10-30%
+  too long, while the drawn sides were within 4% (the side view had been told the real proportions; not yet measured without). `lookAt` asks both ways (`sizes`), and `settle_size` takes the middle vote of those two
+  and what the sides (or, with none, the shape itself) show. A size the owner types is one `real` size and is believed. Don't put the
+  AI's guessed proportions in `sidePrompt`: the drawing must stay an independent vote.

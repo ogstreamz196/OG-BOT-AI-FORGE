@@ -256,7 +256,7 @@ def too_big(size, printer: str):
 # One photo can't show how deep a thing is, so the shape model guesses it. The studio's vision model names the object and its
 # real size; the finished shape is then held to those proportions, and every try is held against the photos.
 FIT_LIMIT = (0.55, 1.8)      # a side further out than this isn't squashed, it's the wrong shape
-FIT_SLACK = {"width": 0.12, "length": 0.05}  # mirrors and arms make the width less certain than the length
+FIT_SLACK = {"width": 0.15, "length": 0.08}  # mirrors and arms make the width less certain than the length
 SIDES = ("front", "left", "back", "right")   # a quarter turn apart, like VIEWS in src/lib/print3d.ts
 
 
@@ -271,19 +271,42 @@ def read_real(b) -> list | None:
     return [w, d, h]
 
 
-def fit_real(size, real: list, posed: bool) -> tuple:
+def read_sizes(b) -> list:
+    """One size [w, l, h] (typed by the owner: believed) or several (the AI's answers: weighed). Unusable ones are dropped. Pure."""
+    if not isinstance(b, (list, tuple)):
+        return []
+    many = b if b and isinstance(b[0], (list, tuple)) else [b]
+    return [r for r in map(read_real, many[:4]) if r]
+
+
+def settle_size(sizes: list, seen: tuple) -> list:
+    """The proportions to build to, [width, length, 1]. One size is taken as it is. The AI's own answers can be a quarter out
+    for an unusual object (measured on a Smart ForTwo), so with several the middle vote wins, and what was `seen`
+    (width / height, length / height; None when unknown) is one of the votes. Pure + tested."""
+    from statistics import median
+    out = []
+    for i in (0, 1):
+        votes = [r[i] / r[2] for r in sizes]
+        if len(sizes) > 1 and seen[i]:
+            votes.append(float(seen[i]))
+        out.append(float(median(votes)))
+    return [*out, 1.0]
+
+
+def fit_real(size, sizes: list, posed: bool) -> tuple:
     """((x, y) stretch, wrong) that gives a shape of `size` (x, y, z) its real proportions, height kept.
     `posed`: the front is known to face -y; otherwise the quarter turn that needs less stretching is taken. Pure + tested."""
     import math
     x, y, z = (max(float(v), 1e-9) for v in size)
 
-    def need(w: float, d: float) -> tuple:
-        return w / real[2] * z / x, d / real[2] * z / y
+    def need(turned: bool) -> tuple:
+        w, d, _ = settle_size(sizes, (y / z, x / z) if turned else (x / z, y / z))
+        return (d if turned else w) * z / x, (w if turned else d) * z / y
 
-    a, b = need(real[0], real[1]), need(real[1], real[0])
+    a, b = need(False), need(True)
     cost = lambda f: abs(math.log(f[0])) + abs(math.log(f[1]))  # noqa: E731
     turned = not posed and cost(b) < cost(a) - 0.1
-    fx, fy = (float(f) for f in (b if turned else a))
+    fx, fy = b if turned else a
     slack = (FIT_SLACK["length"], FIT_SLACK["width"]) if turned else (FIT_SLACK["width"], FIT_SLACK["length"])
     wrong = not all(FIT_LIMIT[0] <= f <= FIT_LIMIT[1] for f in (fx, fy))
     keep = [1.0 if abs(f - 1) <= s else min(FIT_LIMIT[1], max(FIT_LIMIT[0], f)) for f, s in zip((fx, fy), slack)]
@@ -421,7 +444,8 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
         return block("The surface couldn't be closed into a solid. Try a clearer photo of the whole object.")
 
     # The real object's proportions, when the studio knows what it is.
-    if real:
+    sizes = read_sizes(real)
+    if sizes:
         import math
         if not posed:
             turn = square_up(mesh.vertices)
@@ -429,7 +453,7 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
                 solid = solid.rotate((0, 0, math.degrees(turn)))
                 rep["notes"].append("Turned it to face straight on.")
         b = solid.bounding_box()
-        (fx, fy), wrong = fit_real([b[3] - b[0], b[4] - b[1], b[5] - b[2]], real, posed)
+        (fx, fy), wrong = fit_real([b[3] - b[0], b[4] - b[1], b[5] - b[2]], sizes, posed)
         if (fx, fy) != (1.0, 1.0):
             solid = solid.scale((fx, fy, 1.0))
             rep["fitted"] = [round(fx, 3), round(fy, 3)]
@@ -851,7 +875,7 @@ def cut_photos(items: list[dict]) -> dict:
     Returns {ok, notes} or {ok: False, error}. Needs PIL + numpy (ComfyUI's own Python)."""
     import numpy as np
     from PIL import Image, ImageOps
-    photos, masks, boxes, notes = [], [], [], []
+    photos, masks, boxes, notes, real = [], [], [], [], None
     for it in items:
         photo = Image.open(it["photo"]).convert("RGB")
         mask = Image.open(it["mask"]).convert("L").resize(photo.size, Image.BILINEAR)
@@ -864,8 +888,23 @@ def cut_photos(items: list[dict]) -> dict:
             return {"ok": False, "error": f"The object doesn't stand out in the {side} photo. Use a plain background and fill the frame with it."}
         if touches_edge(box, w, h):
             notes.append(f"The object reaches the edge of the {side} photo, so that part may come out cut off.")
-        if it.get("aspect"):  # a side the AI drew: give it the real object's width for its height
-            want = float(it["aspect"]) / (box["w"] / box["h"])
+        photos.append(photo)
+        masks.append(mask)
+        boxes.append(box)
+        if not it.get("drawn") and max(box["w"], box["h"]) < 900:
+            notes.append(f"The object is only {max(box['w'], box['h'])} pixels big in the {side} photo, so fine detail is lost. "
+                         "Take it closer, or send the original file instead of a chat copy.")
+    sizes = read_sizes(items[0].get("sizes"))
+    if sizes:  # the sides themselves say how wide and long it is for its height
+        def seen(sides: tuple) -> float | None:
+            r = [b["w"] / b["h"] for it, b in zip(items, boxes) if it.get("side") in sides]
+            return sum(r) / len(r) if r else None
+        real = settle_size(sizes, (seen(("front", "back")), seen(("left", "right"))))
+    for i, it in enumerate(items):
+        photo, mask, box, side = photos[i], masks[i], boxes[i], str(it.get("label") or "").lower()
+        w, h = photo.size
+        if it.get("drawn") and real:  # a side the AI drew: give it the real object's width for its height
+            want = real[0 if it.get("side") in ("front", "back") else 1] / (box["w"] / box["h"])
             if not FIT_LIMIT[0] <= want <= FIT_LIMIT[1] and not it.get("last"):
                 return {"ok": False, "redraw": True, "error": f"The drawn {side} view didn't look like the object."}
             want = min(FIT_LIMIT[1], max(FIT_LIMIT[0], want))
@@ -874,12 +913,7 @@ def cut_photos(items: list[dict]) -> dict:
                 photo, mask = photo.resize(size, Image.LANCZOS), mask.resize(size, Image.BILINEAR)
                 w = size[0]
                 box = mask_box(np.asarray(mask) > 127, w, h)
-        elif max(box["w"], box["h"]) < 900:
-            notes.append(f"The object is only {max(box['w'], box['h'])} pixels big in the {side} photo, so fine detail is lost. "
-                         "Take it closer, or send the original file instead of a chat copy.")
-        photos.append(photo)
-        masks.append(mask)
-        boxes.append(box)
+        photos[i], masks[i], boxes[i] = photo, mask, box
     for it, photo, mask, b in zip(items, photos, masks, boxes):
         if it.get("view"):  # the object alone, for the colours and the outline check
             rgba = photo.copy()
@@ -895,7 +929,7 @@ def cut_photos(items: list[dict]) -> dict:
         out = Image.new("RGB", (1024, 1024), (0, 0, 0))
         out.paste(scaled, (round(f["dx"]), round(f["dy"])), scaled)
         out.save(it["out"])
-    return {"ok": True, "notes": notes}
+    return {"ok": True, "notes": notes, "real": real}
 
 
 def comfy_json(path: str, body: dict | None = None, timeout: float = 30):
@@ -930,6 +964,10 @@ def out_of_memory(error: str) -> bool:
 
 
 MATCH_GOOD = 0.9  # this close to the photos: stop trying
+
+
+def real_arg(sizes) -> list:
+    return ["--real", ";".join(",".join(str(x) for x in r) for r in sizes)] if sizes else []
 
 
 def try_score(rep: dict) -> float:
@@ -1138,7 +1176,7 @@ class PrintDesk:
                 return 409, {"error": "Another model is being checked. Try again in a minute."}
             jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
             self.jobs[jid] = {"state": "running", "step": "Starting"}
-        threading.Thread(target=self._check, args=(jid, url, src, height, printer, read_real(b.get("real"))), daemon=True).start()
+        threading.Thread(target=self._check, args=(jid, url, src, height, printer, read_sizes(b.get("real"))), daemon=True).start()
         return 200, {"id": jid, "state": "running"}
 
     def start_make(self, m: dict, stopped=lambda: False) -> tuple[int, dict]:
@@ -1208,7 +1246,7 @@ class PrintDesk:
             raise RuntimeError("A drawn side didn't come back from ComfyUI. Try again.")
         shutil.copy2(path, os.path.join(self.comfy, "input", str(d["file"])))
 
-    def _cut(self, jid: str, m: dict, photos: list, real: list | None, out: str, last: bool, stopped) -> dict:
+    def _cut(self, jid: str, m: dict, photos: list, sizes: list, out: str, last: bool, stopped) -> dict:
         """Cut the object out of every photo and drawn side, framed for the shape model."""
         cut = self._comfy_run(jid, m["cutout"], "Finding the object in your photos", stopped)
         if cut["error"]:
@@ -1225,10 +1263,7 @@ class PrintDesk:
                   "out": os.path.join(self.comfy, "input", str(p["cut"]))}
             if side in SIDES:
                 it["view"] = os.path.join(out, f"view-{side}.png")
-            if p.get("drawn"):
-                it["mirror"] = bool(p.get("mirror"))
-                if real:
-                    it["aspect"] = real[0 if side in ("front", "back") else 1] / real[2]
+            it.update(side=side, drawn=bool(p.get("drawn")), mirror=bool(p.get("mirror")), sizes=sizes)
             items.append(it)
         self.jobs[jid]["step"] = "Cutting out the object"
         spec = os.path.join(out, "cut.json")
@@ -1244,17 +1279,19 @@ class PrintDesk:
         notes: list[str] = []
         try:
             os.makedirs(out, exist_ok=True)
-            real = read_real(m.get("real"))
+            sizes = read_sizes(m.get("real"))
             draw = m.get("draw") if isinstance(m.get("draw"), list) else []
             posed = bool(draw) or len(photos) > 1
             for go in range(2 if draw else 1):
                 for i, d in enumerate(draw, 1):
                     self._draw(jid, d, go, f"Drawing the {str(d.get('label') or 'other').lower()} view ({i} of {len(draw)})", stopped)
-                got = self._cut(jid, m, photos, real, out, go == 1, stopped)
+                got = self._cut(jid, m, photos, sizes if posed else [], out, go == 1, stopped)
                 if not got.get("redraw"):
                     break
             if not got.get("ok"):
                 raise RuntimeError(got.get("error") or "The cut-out step stopped.")
+            if got.get("real"):
+                sizes = [got["real"]]  # settled from the sides and the AI's answers together
             if draw:
                 notes.append("The sides you didn't photograph were drawn by AI from your photo, so small details there are a guess.")
             notes += got.get("notes") or []
@@ -1278,7 +1315,7 @@ class PrintDesk:
                 tdir = os.path.join(out, f"try{n}")
                 os.makedirs(tdir, exist_ok=True)
                 self._run(["--src", glb, "--out", tdir, "--height-mm", str(height), "--printer", printer, "--views", out,
-                           *(["--real", ",".join(str(x) for x in real)] if real else []), *(["--posed"] if posed else [])], JOB_TIMEOUT_S)
+                           *real_arg(sizes), *(["--posed"] if posed else [])], JOB_TIMEOUT_S)
                 with open(os.path.join(tdir, "report.json"), encoding="utf-8") as fh:
                     rep = json.load(fh)
                 score = try_score(rep)
@@ -1302,7 +1339,7 @@ class PrintDesk:
             self.jobs[jid] = {"state": "done", "report": {"ok": False, "status": "stopped" if stop else "blocked",
                                                           "reasons": [str(e)[:300]], "notes": notes}}
 
-    def _check(self, jid: str, url: str, src: str | None, height: float, printer: str, real: list | None = None) -> None:
+    def _check(self, jid: str, url: str, src: str | None, height: float, printer: str, sizes: list = ()) -> None:
         job, out = self.jobs[jid], os.path.join(self.out, jid)
         tmp = None
         try:
@@ -1319,7 +1356,7 @@ class PrintDesk:
                     shutil.copyfileobj(r, f, 1 << 20)
             job["step"] = "Checking and repairing"
             self._run(["--src", src or "", "--out", out, "--height-mm", str(height), "--printer", printer,
-                       *(["--real", ",".join(str(x) for x in real)] if real else [])], JOB_TIMEOUT_S)
+                       *real_arg(sizes)], JOB_TIMEOUT_S)
             with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
                 self.jobs[jid] = {"state": "done", "report": json.load(f)}
         except Exception as e:  # noqa: BLE001
@@ -1361,7 +1398,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--printer", default="fdm", choices=sorted(MIN_WALL_MM))
     ap.add_argument("--up", default="y", choices=["y", "z"])
     ap.add_argument("--max-faces", type=int, default=900_000)
-    ap.add_argument("--real", default="", help="the real object's width,length,height in mm")
+    ap.add_argument("--real", default="", help="the real object's width,length,height; several answers split by ;")
     ap.add_argument("--posed", action="store_true", help="its front is known to face -y")
     ap.add_argument("--views", default="", help="folder with view-<side>.png cut-outs to compare with")
     a = ap.parse_args(argv)
@@ -1385,7 +1422,7 @@ def main(argv: list[str] | None = None) -> int:
                 rep = apply_style(a.src, json.load(fh), a.out, a.printer)
         else:
             rep = prepare(a.src, a.out, a.height_mm, a.printer, a.up, a.max_faces,
-                          read_real(a.real.split(",")) if a.real else None, a.posed, a.views)
+                          [x.split(",") for x in a.real.split(";")] if a.real else None, a.posed, a.views)
     except Exception as e:  # noqa: BLE001
         rep = {"ok": False, "status": "blocked", "reasons": [f"The print check stopped: {e}"], "notes": []}
     os.makedirs(a.out, exist_ok=True)

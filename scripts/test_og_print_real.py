@@ -27,13 +27,24 @@ class Rules(unittest.TestCase):
             self.assertIsNone(o.read_real(bad), bad)
 
     def test_a_squashed_length_is_put_back(self):
-        (x, y), wrong = o.fit_real([1663, 1700, 1555], REAL, True)
+        (x, y), wrong = o.fit_real([1663, 1700, 1555], [REAL], True)
         self.assertEqual(x, 1.0)
         self.assertAlmostEqual(y, 2695 / 1700, 3)
         self.assertFalse(wrong)
-        self.assertEqual(o.fit_real([1700, 2700, 1555], REAL, True), ((1.0, 1.0), False))  # close enough: left alone
-        self.assertEqual(o.fit_real([2695, 1663, 1555], REAL, False), ((1.0, 1.0), False))  # standing sideways
-        self.assertTrue(o.fit_real([1663, 700, 1555], REAL, True)[1])  # flat as a board: the wrong shape
+        self.assertEqual(o.fit_real([1700, 2700, 1555], [REAL], True), ((1.0, 1.0), False))  # close enough: left alone
+        self.assertEqual(o.fit_real([2695, 1663, 1555], [REAL], False), ((1.0, 1.0), False))  # standing sideways
+        self.assertTrue(o.fit_real([1663, 700, 1555], [REAL], True)[1])  # flat as a board: the wrong shape
+
+    def test_the_middle_answer_wins(self):
+        looked, recalled = [1360, 2480, 1570], [1730, 2980, 1480]  # what the vision model really said about a Smart (1.07, 1.73)
+        w, l, _ = o.settle_size([looked, recalled], (1.11, 1.79))
+        self.assertAlmostEqual(w, 1.11, 2)
+        self.assertAlmostEqual(l, 1.79, 2)
+        self.assertEqual(o.settle_size([REAL], (9, 9))[0], 1663 / 1555)  # typed by the owner: believed
+        self.assertEqual(o.read_sizes([looked, [0, 1, 1]]), [[float(x) for x in looked]])
+        self.assertEqual((o.read_sizes(None), len(o.read_sizes(REAL))), ([], 1))
+        self.assertEqual(o.fit_real([1.1, 1.8, 1], [looked, recalled], False)[0], (1.0, 1.0))  # a good shape stays as it is
+        self.assertGreater(o.fit_real([1.1, 1.1, 1], [looked, recalled], False)[0][1], 1.4)  # a squashed one doesn't
 
     def test_the_try_that_looks_like_the_photos_wins(self):
         good, squashed = {"ok": True, "match": 0.88}, {"ok": True, "match": 0.6}
@@ -70,12 +81,12 @@ class Rules(unittest.TestCase):
             m = {"photos": photos, "real": REAL, "cutout": {"cut": 1}, "draw": [{"id": "left", "label": "Side", "file": "og-print-abcdai-left.png", "graphs": [{"a": 1}, {"a": 2}]}]}
             for go in (0, 1):
                 desk._draw("j", m["draw"][0], go, "Drawing", lambda: False)
-                got = desk._cut("j", m, photos, o.read_real(REAL), d, go == 1, lambda: False)
+                got = desk._cut("j", m, photos, o.read_sizes(REAL), d, go == 1, lambda: False)
             self.assertTrue(got["ok"])
             self.assertEqual([g for g, _ in ran], [{"a": 1}, {"cut": 1}, {"a": 2}, {"cut": 1}])
             front, left = specs[1]
-            self.assertNotIn("aspect", front)  # a real photo is never stretched
-            self.assertAlmostEqual(left["aspect"], 2695 / 1555, 3)
+            self.assertFalse(front["drawn"])  # a real photo is never stretched
+            self.assertEqual((left["drawn"], left["side"], left["sizes"]), (True, "left", [[1663.0, 2695.0, 1555.0]]))
             self.assertTrue(left["mirror"] and left["last"])
             self.assertTrue(left["view"].endswith("view-left.png"))
 
@@ -119,14 +130,14 @@ class Shapes(unittest.TestCase):
             im, mask = Image.new("RGB", (400, 400), "white"), Image.new("L", (400, 400))
             mask.paste(255, (50, 100, 350, 300))
             im.save(at("p.png")), mask.save(at("m.png"))
-            one = {"photo": at("p.png"), "mask": at("m.png"), "label": "Side", "out": at("c.png"), "view": at("v.png")}
-            self.assertTrue(o.cut_photos([{**one, "aspect": 1.8}])["ok"])
+            one = {"photo": at("p.png"), "mask": at("m.png"), "label": "Side", "out": at("c.png"), "view": at("v.png"), "side": "left", "drawn": True}
+            self.assertTrue(o.cut_photos([{**one, "sizes": [1000, 1800, 1000]}])["ok"])
             with Image.open(at("v.png")) as v:
                 self.assertAlmostEqual(v.width / v.height, 1.8, 1)
                 self.assertEqual(v.mode, "RGBA")
-            r = o.cut_photos([{**one, "aspect": 4}])
+            r = o.cut_photos([{**one, "sizes": [1000, 4000, 1000]}])
             self.assertTrue(r.get("redraw"))
-            self.assertTrue(o.cut_photos([{**one, "aspect": 4, "last": True}])["ok"])
+            self.assertTrue(o.cut_photos([{**one, "sizes": [1000, 4000, 1000], "last": True}])["ok"])
 
 
 if __name__ == "__main__":

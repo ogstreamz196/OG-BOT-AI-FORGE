@@ -267,7 +267,7 @@ export async function checkModel(
   onStep: (s: string) => void,
   signal?: AbortSignal,
   session?: string,
-  real?: [number, number, number] | null,
+  real?: RealSize | null,
 ): Promise<{ id: string; report: PrintReport }> {
   return printJob(base, { ...model, height_mm: heightMm, printer, session, ...(real ? { real } : {}) }, onStep, signal);
 }
@@ -276,12 +276,13 @@ export async function checkModel(
  * Kit 1.9.28: the Pocket 4 makes the whole model itself (cut-out, shape tries, check), so the phone or laptop that
  * asked can sleep or close; Job history and the chat open the finished model on any device.
  */
+export type RealSize = [number, number, number] | [number, number, number][];
 export type MakeBody = {
   photos: { id: ViewId; file: string; cut: string; label: string; drawn?: boolean; mirror?: boolean }[];
   /** Sides to draw first (kit 1.9.42). */
   draw?: { id: ViewId; label: string; file: string; graphs: Graph[] }[];
-  /** The real object's width, length and height in mm. */
-  real?: [number, number, number] | null;
+  /** The real object's width, length and height in mm: one typed size, or the AI's answers to weigh. */
+  real?: RealSize | null;
   cutout: Graph;
   shapes: Graph[][];
   height_mm: number;
@@ -472,7 +473,7 @@ export function queueBody(o: {
   tries: number;
   height_mm: number;
   printer: string;
-  real?: [number, number, number] | null;
+  real?: RealSize | null;
   seed?: () => number;
 }) {
   const seed = o.seed ?? (() => Math.floor(Math.random() * 2 ** 31));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drawFrom, drawSteps, lookAt, parseLook, planSides, realSize, sidePrompt, type ObjectLook } from "@/lib/object-look";
+import { drawFrom, drawSteps, lookAt, parseLook, planSides, realSize, sidePrompt, sizesFor, withSizes, type ObjectLook } from "@/lib/object-look";
 import { shapeWorkflow } from "@/lib/print3d";
 
 const smart = (over: Partial<ObjectLook> = {}): ObjectLook => ({
@@ -39,6 +39,15 @@ describe("Print 3D works out what the object is first", () => {
     const fov = (drawn: boolean) => Object.values(shapeWorkflow(v, 1, 1536, drawn)).find((n) => n.class_type === "Pixal3DMultiViewConditioning")!.inputs["fov"];
     expect(fov(true)).toBe(20);
     expect(fov(false)).toEqual(["fov", 0]);
+  });
+
+  it("weighs two answers for the size, unless the owner typed one", () => {
+    const l = withSizes(smart({ width_mm: 1360, length_mm: 2480, height_mm: 1570 }), [[1630, 2780, 1480], [1740, 2980, 1480], [1730, 2980, 1450]]);
+    expect(sizesFor(l)).toEqual([[1360, 2480, 1570], [1730, 2980, 1480]]);
+    expect([l.width_mm, l.length_mm, l.height_mm]).toEqual([1534, 2719, 1524]);
+    expect(sidePrompt(l, "left")).not.toContain("times as wide");
+    expect(sizesFor(smart())).toEqual([1663, 2695, 1555]);
+    expect(withSizes(smart(), [])).toEqual(smart());
   });
 
   it("says plainly when the model isn't there yet", async () => {
