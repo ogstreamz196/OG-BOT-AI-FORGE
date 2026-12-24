@@ -163,6 +163,12 @@ try {
       await page.getByRole("button", { name: /Setup Guide Drive kit and pairing/ }).waitFor();
       assert.equal(await page.getByRole("button", { name: "Setup Guide", exact: true }).count(), 0,
         "covered workspace must not remain accessible behind the overlay");
+      assert.equal(await page.locator('[inert][aria-hidden="true"]').count(), 1);
+      assert.equal(await page.locator('[inert][aria-hidden="true"]').evaluate((workspace) => {
+        const button = workspace.querySelector("button");
+        button?.focus();
+        return document.activeElement === button;
+      }), false, "covered controls must not accept keyboard focus");
       await page.keyboard.press("Escape");
       await find.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Build", exact: true }).click();
