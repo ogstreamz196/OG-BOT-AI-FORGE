@@ -1,7 +1,7 @@
 # OGSTREAMZ presentz OFFLINE FORGE · to-do list
 
 _Powered by OG BOT._ Live at **https://offline.ogbot.co.uk**. Everything runs from the drive
-(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-23.
+(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-24.
 
 Legend: **[you]** = needs you (hardware, accounts, settings) · **[dev]** = code work Claude can do ·
 P1 = next, P2 = soon, P3 = polish.
@@ -179,6 +179,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 ---
 
 ## Done
+
+- 2026-12-24 · PR #19 appearance preview verified at `fb332de`: Original (default) and Signature in Settings, local persistence, machine accent preservation, responsive Settings tabs with 44px controls, and covered work area removed from keyboard and assistive navigation. TypeScript, 389 Vitest tests, production build, and isolated Chromium checks at 390×844, 844×390 and 1440×900 passed; 12 screenshots reviewed. See `docs/SIGNATURE_DESIGN.md` for release evidence. Merge and live production verification are separate.
 
 - 2026-12-23 · Beast coder (kit 1.9.24; the owner: "optimise what u said and do the changes ... download new model when it connects"): `gpt-oss:20b`
   (4-bit mixture-of-experts, ~13 GB, fits the 16 GB card like a 14B) downloads by itself the first time beast mode is on, becomes the warm model there
