@@ -12,6 +12,10 @@ P1 = next, P2 = soon, P3 = polish.
 
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
+- **Claude (2026-12-24, branch `claude/forge-off-safety`)**: FORGE OFF safety: stop and unload only the Forge's own Ollama, keep the
+  signal engine's model when it shares it, and make the desktop switch and the website report what really happened. Files:
+  `scripts/og-drive-server.py`, `src/components/studio/Machines.tsx`, their tests.
+
 ## 🛠 Infrastructure directive (owner, 2026-12-24): phases B–J, one PR each
 
 Read `docs/INFRASTRUCTURE_AUDIT.md` first (baseline, the 10 confirmed audit findings with today's line numbers, and the plan).
