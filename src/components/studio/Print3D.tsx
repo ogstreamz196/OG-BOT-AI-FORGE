@@ -662,7 +662,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           </div>
           {changed && !busy && (
             <p className="mt-2 text-sm text-foreground">
-              These are your changed photos. Happy? Make it printable. If not, reword it and change them again.{" "}
+              These are your changed photos. Happy? Make it with Meshy. If not, reword it and change them again.{" "}
               <button className="font-semibold text-primary underline" onClick={undoChange}>
                 Use my own photos
               </button>
@@ -733,11 +733,12 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
                   {changed ? "Change them again" : "Change my photos first"}
                 </Btn>
               )}
-              <Btn variant={ask.trim() && ask.trim() !== applied && setup?.edit ? "ghost" : "primary"} disabled={!photos.front || !sizeOk || !ready} onClick={() => void makeOnGpu()}>
-                Make it printable
+              {/* The owner, 2026-12-24: "We use meshi until my version is build properly n tested": Meshy makes customer samples. */}
+              <Btn variant={ask.trim() && ask.trim() !== applied && setup?.edit ? "ghost" : "primary"} disabled={!photos.front || !sizeOk || !setup?.comfy} onClick={() => setAskMeshy(true)}>
+                Make it with Meshy
               </Btn>
-              <Btn variant="ghost" disabled={!photos.front || !sizeOk || !setup?.comfy} onClick={() => setAskMeshy(true)}>
-                Use Meshy instead
+              <Btn variant="ghost" disabled={!photos.front || !sizeOk || !ready} onClick={() => void makeOnGpu()}>
+                Make it on my GPU (testing)
               </Btn>
               {!beast && intel && (
                 <Btn disabled={!photos.front || !sizeOk || queueBusy} onClick={() => void queueIt()}>

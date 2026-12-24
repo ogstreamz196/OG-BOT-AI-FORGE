@@ -52,6 +52,8 @@ export type DriveStatus = {
   forge_off?: boolean;
   /** Kit 1.9.32: Claude can plan Create ideas on this computer (og_plan.py). */
   planner?: boolean;
+  /** Kit 1.9.33: how much of the Claude plan is left (warn at 30% left). */
+  claude_usage?: { left: number; window: string; resets_at: string; warn: boolean } | null;
   /** Kit 1.7.0: why other machines can't see this one ("not_paired", "key_rejected", ...). */
   remote_note?: string;
   /** Kit 1.8.0+: it updates itself from the app's repo (latest = newest it found). */

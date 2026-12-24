@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.32"
+VERSION = "1.9.33"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2043,6 +2043,7 @@ def status_body() -> dict:
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
             "beast": state["tier"] == "ultra",
             "planner": planner_ready(),  # kit 1.9.32: Claude can plan Create ideas here (og_plan.py)
+            "claude_usage": claude_usage(),  # kit 1.9.33: warn at 30% of the Claude plan left
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
             "home_link": {"port": LAN_PORT, "peers": [p["id"] for p in lan_live()]},
@@ -2817,6 +2818,15 @@ def planner(fetch=fetch_bytes):
                 _planner["retry"] = time.time() + 300
                 log(f"The planner isn't available: {e}")
         return _planner["it"]
+
+
+def claude_usage() -> dict | None:
+    """Kit 1.9.33: how much of the Claude plan is left ({left, window, resets_at, warn}), or None."""
+    try:
+        p = planner()
+        return p.usage_now() if p and p.ready() else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def planner_ready() -> bool:

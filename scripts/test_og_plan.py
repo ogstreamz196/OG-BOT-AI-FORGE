@@ -66,6 +66,19 @@ class PlanTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 1, "I can't", "")
         self.assertEqual(ogp.Planner(log=lambda *_: None, setup_file=self.setup_file(), run=junk).plan({"idea": "x"})[0], 502)
 
+    def test_usage_warns_at_30_percent_left(self):
+        u = ogp.read_usage({"five_hour": {"utilization": 40.0, "resets_at": "2026-12-24T17:00:00Z"},
+                            "seven_day": {"utilization": 72.4}, "extra": None})
+        self.assertEqual((u["left"], u["window"], u["warn"]), (28, "weekly", True))
+        self.assertFalse(ogp.read_usage({"five_hour": {"utilization": 10}})["warn"])
+        self.assertIsNone(ogp.read_usage({"nothing": 1}))
+        self.assertIsNone(ogp.read_usage(None))
+        pl = ogp.Planner(log=lambda *_: None, setup_file=self.setup_file())
+        seen = []
+        got = pl.usage(fetch=lambda tok: seen.append(tok) or {"five_hour": {"utilization": 75}})
+        self.assertEqual((got["left"], got["warn"], seen), (25, True, ["tok"]))
+        self.assertEqual(pl.usage(fetch=lambda tok: self.fail("asked again within 10 minutes")), got)
+
 
 if __name__ == "__main__":
     unittest.main()

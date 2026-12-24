@@ -15,7 +15,9 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.request
 
 SETUP_FILE = os.path.join(os.environ.get("ProgramData") or os.path.join(os.environ.get("SystemDrive", "") + os.sep, "ProgramData"),
                           "CoDUB", "codub-worker.json")
@@ -96,10 +98,34 @@ def parse_plan(text: str, machines_ids: list, models: list) -> dict | None:
             "steps": steps, "why": str(d.get("why") or "").strip()[:200]}
 
 
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+USAGE_EVERY_S = 600
+WARN_LEFT = 30  # the owner, 2026-12-24: "warning when usage is reaching limits @30%" (30% left)
+WINDOW_LABEL = {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly Opus"}
+
+
+def read_usage(d) -> dict | None:
+    """{left, window, resets_at, warn} from Claude's usage answer: the window with the least left. Pure + tested."""
+    if not isinstance(d, dict):
+        return None
+    worst = None
+    for key, w in d.items():
+        if not isinstance(w, dict) or not isinstance(w.get("utilization"), (int, float)):
+            continue
+        left = max(0, min(100, round(100 - float(w["utilization"]))))
+        if worst is None or left < worst["left"]:
+            worst = {"left": left, "window": WINDOW_LABEL.get(key, key.replace("_", " ")),
+                     "resets_at": str(w.get("resets_at") or "")[:40]}
+    if worst:
+        worst["warn"] = worst["left"] <= WARN_LEFT
+    return worst
+
+
 class Planner:
     def __init__(self, log=print, setup_file: str = SETUP_FILE, run=subprocess.run):
         self.log, self.setup_file, self.run = log, setup_file, run
         self._seen = (0.0, None)
+        self._usage = (0.0, None)
 
     def ready(self) -> bool:
         """Claude Code is set up here (checked at most once a minute)."""
@@ -108,6 +134,44 @@ class Planner:
             ok = find_setup(self.setup_file) is not None
             self._seen = (time.time(), ok)
         return bool(ok)
+
+    def usage(self, fetch=None) -> dict | None:
+        """How much of the Claude plan is left (checked every 10 minutes; None when it can't be read)."""
+        at, last = self._usage
+        if time.time() - at < USAGE_EVERY_S:
+            return last
+        setup = find_setup(self.setup_file)
+        got = None
+        if setup:
+            try:
+                if fetch:
+                    got = read_usage(fetch(setup["token"]))
+                else:
+                    req = urllib.request.Request(USAGE_URL, headers={
+                        "Authorization": f"Bearer {setup['token']}", "anthropic-beta": "oauth-2025-04-20",
+                        "User-Agent": "og-forge-kit"})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        got = read_usage(json.loads(r.read() or b"{}"))
+            except Exception as e:  # noqa: BLE001
+                self.log(f"Planner: Claude usage unreadable ({type(e).__name__})")
+        if got and got["warn"] and not (last and last.get("warn")):
+            self.log(f"Planner: only {got['left']}% of Claude's {got['window']} limit is left")
+        self._usage = (time.time(), got)
+        return got
+
+    def usage_now(self) -> dict | None:
+        """The last reading at once (never waits); a fresh one is fetched in the background when it's due."""
+        at, last = self._usage
+        if time.time() - at >= USAGE_EVERY_S and self.ready() and not getattr(self, "_fetching", False):
+            self._fetching = True
+
+            def go():
+                try:
+                    self.usage()
+                finally:
+                    self._fetching = False
+            threading.Thread(target=go, daemon=True).start()
+        return last
 
     def plan(self, body) -> tuple:
         if not isinstance(body, dict) or not str(body.get("idea") or "").strip():
@@ -138,4 +202,4 @@ class Planner:
         if not plan:
             self.log(f"Planner: no usable plan (exit {r.returncode})")
             return 502, {"error": "Claude's answer couldn't be used. OG BOT will handle it instead."}
-        return 200, {"plan": plan}
+        return 200, {"plan": plan, "usage": self.usage_now()}
