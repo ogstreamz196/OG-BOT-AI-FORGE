@@ -298,6 +298,9 @@ try {
           }
           await checkLayout(page, name + " dev empty");
           await shot("dev-workbench-empty");
+          const lastSample = workbench.getByRole("button", { name: /Refactor: split a long React component/ });
+          await targetBox(lastSample, "last starting-point sample");
+          await shot("dev-workbench-samples");
 
           const makeFile = async (fileName) => {
             page.once("dialog", (dialog) => dialog.accept(fileName));
@@ -329,6 +332,14 @@ try {
           const closeDescription = await closeLong.getAttribute("aria-describedby");
           assert.ok(closeDescription);
           assert.equal(await longTab.locator("[id]").textContent(), longName, "full filename remains available");
+          assert.equal(await longTab.locator("[id]").getAttribute("id"), closeDescription,
+            "the separate close control is described by the correct filename");
+          await targetBox(longTab, "long file tab");
+          const closeBox = await targetBox(closeLong, "close file");
+          const longTabBox = await longTab.boundingBox();
+          assert.ok(longTabBox && longTabBox.x + longTabBox.width <= closeBox.x + 1,
+            "file and close controls must not overlap");
+          await shot("dev-workbench-open-files");
           assert.equal(await openFiles.locator("button button").count(), 0, "file control buttons must be siblings");
           await indexTab.click();
           assert.equal(await indexTab.getAttribute("aria-pressed"), "true");
