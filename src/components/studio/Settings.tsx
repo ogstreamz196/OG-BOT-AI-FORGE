@@ -85,7 +85,7 @@ export function Settings() {
       <nav
         role="tablist"
         aria-label="Settings sections"
-        className="flex gap-1 overflow-x-auto pb-1"
+        className="flex flex-wrap gap-1 pb-1"
       >
         {SECTIONS.map(([id, label]) => (
           <button
@@ -94,7 +94,7 @@ export function Settings() {
             aria-selected={section === id}
             onClick={() => setSection(id)}
             className={cn(
-              "shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
+              "min-h-11 min-w-11 shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
               section === id
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-border text-muted-foreground hover:border-primary",

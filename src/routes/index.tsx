@@ -1,4 +1,3 @@
-import { SignatureDesign, useSignatureDesign } from "@/components/studio/SignatureDesign";
 import { createFileRoute } from "@tanstack/react-router";
 import { Suspense, useEffect, useRef, useState } from "react";
 import {
@@ -261,7 +260,16 @@ const OVERLAY_TITLE: Record<string, string> = {
 };
 
 function Studio() {
-  const design = useSignatureDesign();
+  // Retire the former browser-local preview preference. The original studio and
+  // its existing machine-state colours always apply.
+  useEffect(() => {
+    delete document.documentElement.dataset["forgeDesign"];
+    try {
+      localStorage.removeItem("og-forge-design");
+    } catch {
+      // No preference is read, including when browser storage is unavailable.
+    }
+  }, []);
   const [overlay, setOverlayRaw] = useState<Overlay>(null);
   // Where Close goes back to (the Dashboard or the Tools grid that opened this screen).
   const [back, setBack] = useState<Overlay>(null);
@@ -398,10 +406,7 @@ function Studio() {
   const tool = TOOLS.find((t) => t.id === overlay);
   const OverlayBody =
     overlay === "settings" ? (
-      <>
-        <SignatureDesign {...design} />
-        <Settings />
-      </>
+      <Settings />
     ) : overlay === "dash" ? (
       <Dashboard
         onOpen={(id: string) => TOOLS.some((t) => t.id === id) && setOverlay(id as ToolId)}
@@ -414,9 +419,9 @@ function Studio() {
   const overlayTitle = tool ? tool.label : (OVERLAY_TITLE[overlay ?? ""] ?? "");
 
   return (
-    <div className="forge-signature-shell flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+    <div className="forge-studio-shell flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       {/* Top bar */}
-      <header className="forge-signature-header og-glass relative z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border/60 px-2 py-2 sm:px-3">
+      <header className="forge-studio-header og-glass relative z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border/60 px-2 py-2 sm:px-3">
         <div className="flex min-w-0 items-center gap-2">
           <button
             onClick={() => showChats(!chatsOpen)}

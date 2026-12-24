@@ -180,6 +180,8 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 
 ## Done
 
+- 2026-12-24 · PR #21 owner instruction: keep original studio colours only; removed alternate appearance component, toggle and CSS, retire its browser-local preference on every launch, preserve existing hardware-indicator colours, 44px wrapping Settings tabs and covered-workspace keyboard/assistive accessibility. Verified code `c466227`: 389 Vitest tests, TypeScript, production build and Chromium at 390×844, 844×390 and 1440×900; all six screenshots inspected. Publication and live verification remain separate from merge.
+
 - 2026-12-24 · PR #19 appearance preview verified at `fb332de`: Original (default) and Signature in Settings, local persistence, machine accent preservation, responsive Settings tabs with 44px controls, and covered work area removed from keyboard and assistive navigation. TypeScript, 389 Vitest tests, production build, and isolated Chromium checks at 390×844, 844×390 and 1440×900 passed; 12 screenshots reviewed. See `docs/SIGNATURE_DESIGN.md` for release evidence. Merge and live production verification are separate.
 
 - 2026-12-23 · Beast coder (kit 1.9.24; the owner: "optimise what u said and do the changes ... download new model when it connects"): `gpt-oss:20b`

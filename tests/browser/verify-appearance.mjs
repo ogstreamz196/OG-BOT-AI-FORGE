@@ -25,7 +25,7 @@ async function checkLayout(page, label) {
     if (document.documentElement.scrollWidth > innerWidth + 1) {
       issues.push("document overflows horizontally");
     }
-    const buttons = [...document.querySelectorAll(".forge-signature-header button")].filter(
+    const buttons = [...document.querySelectorAll(".forge-studio-header button")].filter(
       (el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
     );
     const boxes = buttons.map((el) => {
@@ -64,6 +64,8 @@ try {
           /^\/(api|rpc)(\/|$)/.test(url.pathname)) return route.abort("blockedbyclient");
       return route.continue();
     });
+    // Simulate a browser that chose the retired appearance before this release.
+    await context.addInitScript(() => localStorage.setItem("og-forge-design", "signature"));
     const page = await context.newPage();
     const exceptions = [];
     const assets = [];
@@ -81,55 +83,52 @@ try {
     try {
       await page.goto(base, { waitUntil: "domcontentloaded" });
       await settings().waitFor({ timeout: 30_000 });
-      await page.locator(".forge-signature-shell").waitFor();
-      await page.waitForFunction(() => document.documentElement.dataset.aiMode !== undefined);
-      assert.equal(await page.locator("html").getAttribute("data-forge-design"), null);
+      await page.locator(".forge-studio-shell").waitFor();
+      await page.waitForFunction(() => document.documentElement.dataset.aiMode === "off" &&
+        localStorage.getItem("og-forge-design") === null);
+      assert.equal(await page.locator("html").getAttribute("data-forge-design"), null,
+        "legacy theme preference must not override the original");
+      const originalBackground = await page.locator("html").evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--background").trim());
+      assert.match(originalBackground, /^oklch\((?:0?\.12|12%)\s+0?\.035\s+266\)/,
+        "original indigo studio background must remain active");
+      assert.equal(await page.getByRole("group", { name: "Studio appearance" }).count(), 0);
       await shot("original-home");
       await checkLayout(page, name + " original");
 
-      await settings().click();
-      const group = page.getByRole("group", { name: "Studio appearance" });
-      await group.waitFor();
-      const original = group.getByRole("button", { name: /Original$/ });
-      const signature = group.getByRole("button", { name: /Signature$/ });
-      assert.equal(await original.getAttribute("aria-pressed"), "true");
-      assert.equal(await signature.getAttribute("aria-pressed"), "false");
-      for (const control of [original, signature]) {
-        const box = await control.boundingBox();
-        assert.ok(box && box.width >= 44 && box.height >= 44, "appearance touch target smaller than 44px");
+      async function verifySettings() {
+        await settings().click();
+        const settingsTabs = page.getByRole("tablist", { name: "Settings sections" });
+        await settingsTabs.waitFor();
+        assert.equal(await page.getByRole("group", { name: "Studio appearance" }).count(), 0);
+        assert.equal(await page.getByRole("heading", { name: "Studio appearance" }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: /Signature$|Original$/ }).count(), 0,
+          "no alternate theme controls should be shown");
+        const allTabs = await settingsTabs.getByRole("tab").all();
+        assert.equal(allTabs.length, 4, "existing Settings sections must remain");
+        for (const tab of allTabs) {
+          const b = await tab.boundingBox();
+          assert.ok(b && b.height >= 44 && b.width >= 44 && b.x >= 0 && b.x + b.width <= width + 1,
+            "settings tabs must fit the viewport and meet the 44px target");
+        }
+        return settingsTabs;
       }
-      const settingsTabs = page.getByRole("tablist", { name: "Settings sections" });
-      await settingsTabs.waitFor();
-      for (const tab of await settingsTabs.getByRole("tab").all()) {
-        const b = await tab.boundingBox();
-        assert.ok(b && b.height >= 44 && b.x >= 0 && b.x + b.width <= width + 1,
-          "settings tabs must fit the viewport and meet the 44px target");
-      }
+      let settingsTabs = await verifySettings();
       await shot("original-settings");
-      const originalBackground = await page.locator("html").evaluate((el) =>
-        getComputedStyle(el).getPropertyValue("--background").trim());
-      // Native keyboard activation; the button state and root style must both update.
-      await signature.focus();
-      await page.keyboard.press("Enter");
-      await page.waitForFunction(() => document.documentElement.dataset.forgeDesign === "signature");
-      assert.equal(await signature.getAttribute("aria-pressed"), "true");
-      assert.notEqual(await page.locator("html").evaluate((el) =>
-        getComputedStyle(el).getPropertyValue("--background").trim()), originalBackground);
-      await shot("signature-settings");
       await page.keyboard.press("Escape");
-      await group.waitFor({ state: "hidden" });
-      await shot("signature-home");
-      await checkLayout(page, name + " signature");
+      await settingsTabs.waitFor({ state: "hidden" });
 
-      // Reopen after refresh and assert preference is still local to this browser.
+      // A subsequent launch with the same stale preference must still use Original.
       await page.reload({ waitUntil: "domcontentloaded" });
-      await page.waitForFunction(() => document.documentElement.dataset.forgeDesign === "signature");
-      await settings().click();
-      await group.waitFor();
-      assert.equal(await signature.getAttribute("aria-pressed"), "true");
+      await page.waitForFunction(() => document.documentElement.dataset.aiMode === "off" &&
+        localStorage.getItem("og-forge-design") === null);
+      assert.equal(await page.locator("html").getAttribute("data-forge-design"), null);
+      assert.equal(await page.locator("html").evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--background").trim()), originalBackground);
+      settingsTabs = await verifySettings();
 
       if (name === "desktop") {
-        // CSS-only simulated machine attributes (never connect to physical machines).
+        // CSS-only simulated machine attributes; never connect to physical machines.
         const colours = await page.evaluate(() => {
           const el = document.documentElement;
           const prior = [el.dataset.aiMode, el.dataset.beast, el.dataset.forgeDesign];
@@ -137,26 +136,22 @@ try {
           for (const mode of ["intel","laptop","docked"]) {
             el.dataset.aiMode = mode;
             el.dataset.beast = mode === "docked" ? "on" : "off";
-            delete el.dataset.forgeDesign;
             const a = getComputedStyle(el).getPropertyValue("--primary").trim();
             el.dataset.forgeDesign = "signature";
             const b = getComputedStyle(el).getPropertyValue("--primary").trim();
-            values.push({ mode, original: a, signature: b });
+            delete el.dataset.forgeDesign;
+            values.push({ mode, original: a, staleAttribute: b });
           }
           for (const [key, value] of [["aiMode",prior[0]],["beast",prior[1]],["forgeDesign",prior[2]]]) {
             if (value === undefined) delete el.dataset[key]; else el.dataset[key] = value;
           }
           return values;
         });
-        for (const c of colours) assert.equal(c.original, c.signature, c.mode + " accent changed");
+        for (const c of colours) assert.equal(c.original, c.staleAttribute, c.mode + " accent altered");
         assert.equal(new Set(colours.map((c) => c.original)).size, 3, "machine accent modes indistinguishable");
       }
-
-      await original.click();
-      await page.waitForFunction(() => !document.documentElement.dataset.forgeDesign);
-      assert.equal(await original.getAttribute("aria-pressed"), "true");
       await page.keyboard.press("Escape");
-      await group.waitFor({ state: "hidden" });
+      await settingsTabs.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Tools", exact: true }).click();
       const find = page.getByRole("searchbox", { name: "Find a tool" });
       await find.fill("Setup Guide");
