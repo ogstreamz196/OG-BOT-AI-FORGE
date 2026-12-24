@@ -10,7 +10,21 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
-_Nothing right now._
+_Nothing right now._ (Infrastructure directive: Phase A done in the PR that added `docs/INFRASTRUCTURE_AUDIT.md`; phases B–J below are not started. Any Claude may take the next one: put your line here first.)
+
+## 🛠 Infrastructure directive (owner, 2026-12-24): phases B–J, one PR each
+
+Read `docs/INFRASTRUCTURE_AUDIT.md` first (baseline, the 10 confirmed audit findings with today's line numbers, and the plan).
+ChatGPT owns the visual redesign: don't restyle screens; give new controls a typed API instead.
+
+- [ ] **[dev] A2: PR checks workflow**: frozen `bun install`, tsc, vitest, pytest, build on every PR; `permissions: contents: read`.
+- [ ] **[dev] B: FORGE ON/OFF state machine**: OFF survives restarts (today a reboot clears it), states OFF/STARTING/READY/BUSY/STOPPING/DEGRADED/ERROR, stop jobs + self-repair + downloads, check memory is really freed, restore the power plan Forge replaced.
+- [ ] **[dev] C: security**: OF-001 (Host + Origin check + local session token), OF-005, OF-009, LAN body signing + nonce, OF-004 (pinned versions + checksums + staged install), OF-003.
+- [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.
+- [ ] **[dev] E: one model-fit check for every route** (`src/lib/orchestrator.ts`), resource-aware queue.
+- [ ] **[dev] F: local-first**: escalation package + owner approval before any paid AI; usage counters.
+- [ ] **[dev] G: self-repair 2.0**: branch + PR only (`push_main` off by default), checked git exit codes, real states (OF-002, OF-010).
+- [ ] **[dev] H: service worker + network** (OF-008), adaptive polling. **I: split og-drive-server.py gradually.** **J: `docs/INTERFACE_CONTRACT.md` for ChatGPT, simulated hardware tests, owner's Windows checklist.**
 
 ## ☀ GOOD MORNING (2026-12-17): what happened overnight and what to do
 
