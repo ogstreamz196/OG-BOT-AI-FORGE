@@ -248,6 +248,7 @@ try {
         await context.addInitScript(() => {
           if (window !== window.top) return;
           localStorage.setItem("og-dev-unlock", "1");
+          localStorage.setItem("og-connectors-v1", JSON.stringify({ enabled: { ollama: false, comfyui: false, supabase: false }, config: {} }));
           if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register = async () => {
               throw new Error("Service worker registration blocked in isolated visual verification");
@@ -267,9 +268,139 @@ try {
         });
         const shot = (suffix) => page.screenshot({ path: file(suffix), animations: "disabled" });
         try {
+          async function targetBox(control, label) {
+            await control.scrollIntoViewIfNeeded();
+            const b = await control.boundingBox();
+            assert.ok(b && b.width >= 44 && b.height >= 44 && b.x >= -1 &&
+              b.x + b.width <= width + 1 && b.y >= -1 && b.y + b.height <= height + 1,
+              label + " must be a reachable 44px control");
+            return b;
+          }
+          // Build chat uses only the deterministic offline edit rules in this disposable
+          // browser. Create a synthetic local project, inspect the real edit card, and
+          // exercise Undo; never invoke an AI service, production account or device.
+          await page.goto(base, { waitUntil: "domcontentloaded" });
+          // The local-only dev entry appears only after client hydration. Do not click
+          // the server-rendered Build button before its React handler is ready.
+          await page.getByRole("button", { name: "Dev workbench", exact: true }).waitFor({ timeout: 30_000 });
+          {
+            const buildEntry = page.getByRole("button", { name: "Build", exact: true });
+            await buildEntry.waitFor({ timeout: 30_000 });
+            await buildEntry.click();
+            await page.waitForFunction(() => document.querySelector('button[aria-label="Build"][aria-current="page"]'));
+            const showBuildChat = page.getByRole("tab", { name: "Show Chat", exact: true });
+            await showBuildChat.waitFor({ timeout: 30_000 });
+            await showBuildChat.click();
+            const chat = page.getByRole("region", { name: "Chat", exact: true });
+            await chat.getByRole("heading", { name: "What shall we build?" }).waitFor();
+            const project = chat.getByRole("combobox", { name: "Project", exact: true });
+            const attach = chat.getByRole("button", { name: "Attach a screenshot", exact: true });
+            const composer = chat.getByRole("textbox", { name: "Message OG BOT", exact: true });
+            const send = chat.getByRole("button", { name: "Send", exact: true });
+            await targetBox(project, "project picker");
+            const suggestions = chat.getByRole("group", { name: "Quick build ideas" }).getByRole("button");
+            assert.equal(await suggestions.count(), 6, "all original starting ideas remain");
+            for (const suggestion of await suggestions.all()) await targetBox(suggestion, await suggestion.innerText());
+            await shot("build-chat-ideas");
+            await targetBox(attach, "attach screenshot");
+            await targetBox(send, "send message");
+            const composerPanel = chat.getByRole("group", { name: "Message composer", exact: true });
+            const panelBox = await composerPanel.boundingBox();
+            const chatBox = await chat.boundingBox();
+            assert.ok(panelBox && chatBox && panelBox.x >= chatBox.x - 1 &&
+              panelBox.x + panelBox.width <= chatBox.x + chatBox.width + 1,
+              "composer must fit its pane");
+            if (width === 1440) {
+              assert.ok(panelBox.width <= 769 && Math.abs(panelBox.x + panelBox.width / 2 -
+                (chatBox.x + chatBox.width / 2)) <= 2, "desktop composer aligns with centered conversation");
+            }
+            assert.equal(await send.isEnabled(), false, "empty prompt remains disabled");
+            await checkLayout(page, name + " build chat");
+            await shot("build-chat-composer");
+
+            // This is a browser-local synthetic project, not an account or real stored workspace.
+            await project.selectOption("__new");
+            const projectName = chat.getByRole("textbox", { name: "New project name", exact: true });
+            const create = chat.getByRole("button", { name: "Create project", exact: true });
+            const cancel = chat.getByRole("button", { name: "Cancel", exact: true });
+            await projectName.waitFor();
+            await targetBox(create, "create project");
+            await targetBox(cancel, "cancel project");
+            const nameForTest = "forge-qa-long-project-name-for-responsive-checks";
+            await projectName.fill(nameForTest);
+            await create.focus();
+            await page.keyboard.press("Enter");
+            await project.waitFor();
+            await page.waitForFunction(name => (document.querySelector('[aria-label="Project"]') || {}).value === name, nameForTest);
+            await chat.getByRole("heading", { name: "What shall we build?" }).waitFor();
+
+            // Attach an in-memory fixture only, and remove it without sending.
+            await chat.locator('input[type="file"]').setInputFiles({
+              name: "synthetic-screenshot-with-a-long-test-filename.png",
+              mimeType: "image/png",
+              buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=", "base64"),
+            });
+            const remove = chat.getByRole("button", { name: "Remove screenshot", exact: true });
+            await chat.getByRole("img", { name: "Attached screenshot", exact: true }).waitFor();
+            await targetBox(remove, "remove screenshot");
+            await shot("build-chat-attachment");
+            await remove.focus();
+            await page.keyboard.press("Enter");
+            await remove.waitFor({ state: "detached" });
+            await targetBox(composer, "message composer");
+            await composer.focus();
+            assert.equal(await composer.evaluate(el => document.activeElement === el), true);
+            await composer.fill("Add a hero");
+            assert.equal(await send.isEnabled(), true);
+            await composer.press("Enter");
+            const viewChanges = chat.getByRole("button", { name: "View changes", exact: true });
+            await viewChanges.waitFor();
+            const undo = chat.getByRole("button", { name: "Undo this edit", exact: true });
+            await targetBox(viewChanges, "view changes");
+            await targetBox(undo, "undo edit");
+            const projectHtml = () => page.evaluate(name => JSON.parse(localStorage.getItem("og-workspace-v1") ?? "{}").projects?.[name]?.["index.html"] ?? "", nameForTest);
+            assert.match(await projectHtml(), /og:start:hero/, "real offline rule changed only the fixture");
+            await viewChanges.focus();
+            await page.keyboard.press("Enter");
+            const hideChanges = chat.getByRole("button", { name: "Hide changes", exact: true });
+            assert.equal(await hideChanges.getAttribute("aria-expanded"), "true");
+            await chat.getByText(/og:start:hero/).first().waitFor();
+            await targetBox(hideChanges, "hide changes");
+            await checkLayout(page, name + " build diff");
+            await shot("build-chat-edit-diff");
+            await undo.focus();
+            await page.keyboard.press("Enter");
+            await chat.getByText(/Undid an edit to/).waitFor();
+            assert.doesNotMatch(await projectHtml(), /og:start:hero/, "Undo restored the local fixture");
+
+            // Long, unbroken user text must wrap instead of forcing the shell offscreen.
+            const longTitle = "FORGEQA".repeat(18);
+            const longPrompt = "Set the title to " + longTitle;
+            await composer.fill(longPrompt);
+            await composer.press("Enter");
+            const bubble = chat.getByText(longPrompt, { exact: true });
+            await bubble.waitFor();
+            await bubble.scrollIntoViewIfNeeded();
+            assert.ok(await bubble.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+              "long prompt must wrap within its bubble");
+            await checkLayout(page, name + " build long text");
+            await shot("build-chat-long-text");
+            const quick = chat.getByRole("group", { name: "Quick edit ideas" }).getByRole("button");
+            assert.equal(await quick.count(), 9, "all existing quick edit ideas remain");
+            await targetBox(quick.last(), "last quick edit idea");
+            await targetBox(chat.getByRole("button", { name: "New chat", exact: true }), "new Build chat");
+            const split = page.getByRole("tab", { name: "Show Split", exact: true });
+            if (await split.count()) {
+              await split.click();
+              await targetBox(attach, "split attach");
+              await targetBox(send, "split send");
+              await checkLayout(page, name + " build split");
+              await shot("build-chat-split");
+            }
+          }
+
           // Exercise the actual Dev Workbench entry point with the local UI-only convenience
           // unlock in this isolated browser. No signed-in account, remote calls, device or jobs.
-          await page.goto(base, { waitUntil: "domcontentloaded" });
           const devEntry = page.getByRole("button", { name: "Dev workbench", exact: true });
           await devEntry.waitFor({ timeout: 30_000 });
           await devEntry.click();
@@ -285,14 +416,6 @@ try {
           await newFile.waitFor();
           await codeButton.click();
           await workbench.getByRole("heading", { name: "Start building" }).waitFor();
-          async function targetBox(control, label) {
-            await control.scrollIntoViewIfNeeded();
-            const b = await control.boundingBox();
-            assert.ok(b && b.width >= 44 && b.height >= 44 && b.x >= -1 &&
-              b.x + b.width <= width + 1 && b.y >= -1 && b.y + b.height <= height + 1,
-              label + " must be a reachable 44px control");
-            return b;
-          }
           for (const control of [codeButton, previewButton, newFile]) {
             await targetBox(control, await control.getAttribute("aria-label") ?? await control.innerText());
           }
@@ -391,6 +514,9 @@ try {
             "isolated Dev context must never register a service worker");
           assert.deepEqual(exceptions, [], "uncaught Dev browser exceptions");
           assert.deepEqual(assets, [], "broken local Dev assets");
+        } catch (error) {
+          await shot("isolated-build-dev-failure").catch(() => {});
+          throw error;
         } finally {
           await context.close();
         }
