@@ -311,3 +311,14 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   PCs need the same kit). Error reports are redacted (`redact` in `src/lib/error-log.ts`). See `docs/SECURITY_REMEDIATION.md`.
 - **Pinned downloads (kit 1.9.30)**: `PINNED`/`check_download` in og-drive-server.py, node commits via `git_head`,
   model revisions + SHA-256 in `get-comfy-models.bat`. Never add a `releases/latest` or `archive/HEAD` download (a test fails).
+- **Job inbox on the Intel PC (kit 1.9.31; the owner, 2026-12-24: "Intel should receive every job and hold it in a queue to
+  distribute it to gpu when docked"; outsourcing: "Wait for the dock", so nothing goes to a paid service by itself).**
+  `scripts/og_queue.py` (`JobQueue`, loaded by `job_queue` via `kit_module`) keeps jobs in `logs/queue/<id>.json`.
+  `/og/queue` GET / POST `{kind:"print", title, session, photos:[{name, png}], make}` / DELETE `/og/queue/<id>`. `inbox_loop`
+  (every 20 s, only once a job has been queued) asks each trusted home Wi-Fi machine's `/og/status` (`inbox_ready`: tier ultra,
+  Forge on, ComfyUI up; a docked one with ComfyUI down is nudged through `/comfy/queue` so its keeper starts it), then
+  `inbox_send` uploads the photos into its ComfyUI and posts the same `/og/print` plan the studio would: oldest first, one at a
+  time, 3 tries, photos dropped once handed over. Studio: Print 3D shows "Queue it on the Intel PC" when the RTX 5080 is away
+  (`queueBody`, `sendToQueue`, `listQueue`, `queueLine` in print3d.ts) and lists the Intel's jobs (Cancel while waiting, Open
+  once made). Only Print 3D for now: add a kind to `KINDS` and a sender for more. Tests: `scripts/test_og_queue.py`.
+  Print 3D also waits up to 3 minutes for ComfyUI to start (`waitForComfy`) and names the real reason when it can't.

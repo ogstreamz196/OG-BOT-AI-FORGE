@@ -12,6 +12,12 @@ import {
   checkModel,
   comfyCanPrint,
   waitForComfy,
+  queueBody,
+  sendToQueue,
+  listQueue,
+  cancelQueued,
+  queueLine,
+  type QueuedJob,
   cutoutWorkflow,
   editPrompt,
   editWorkflow,
@@ -233,6 +239,41 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   /** A finished model to open from the computer. */
   const [want, setWant] = useChatState<Open | null>(chat, "want", null);
   const [askMeshy, setAskMeshy] = useState(false);
+  /** The always-on Intel PC keeps jobs for the RTX 5080 while it's away (kit 1.9.31). */
+  const intel = peers.find((p) => p.id === "intel" && !p.status.forge_off)?.base ?? null;
+  const [queued, setQueued] = useState<QueuedJob[]>([]);
+  const [queueBusy, setQueueBusy] = useState(false);
+  useEffect(() => {
+    if (!intel) return;
+    let live = true;
+    const look = () => void listQueue(intel).then((j) => live && setQueued(j.filter((x) => x.kind === "print").slice(0, 8)));
+    look();
+    const t = setInterval(look, 15_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [intel]);
+  const queueIt = async () => {
+    if (!intel) return;
+    setQueueBusy(true);
+    setError(null);
+    try {
+      const stamp = Date.now().toString(36);
+      const shots = await Promise.all(
+        used.map(async (v) => {
+          const url = photos[v.id]!.canvas.toDataURL("image/png");
+          return { id: v.id, label: v.label, png: url.slice(url.indexOf(",") + 1) };
+        }),
+      );
+      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter }));
+      setQueued((q) => [job, ...q.filter((x) => x.id !== job.id)]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setQueueBusy(false);
+    }
+  };
   // Leaving this screen or opening another chat doesn't stop the work: it carries on in this chat.
   const abort = chatRef<AbortController | null>(chat, "abort", null);
   const lead = chatRef<LeadJob | null>(chat, "lead", null);
@@ -698,10 +739,39 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
               <Btn variant="ghost" disabled={!photos.front || !sizeOk || !setup?.comfy} onClick={() => setAskMeshy(true)}>
                 Use Meshy instead
               </Btn>
+              {!beast && intel && (
+                <Btn disabled={!photos.front || !sizeOk || queueBusy} onClick={() => void queueIt()}>
+                  {queueBusy ? "Sending to the Intel PC…" : "Queue it on the Intel PC"}
+                </Btn>
+              )}
               {!photos.front && <span className="text-xs text-muted-foreground">Add the front photo to start.</span>}
             </>
           )}
         </div>
+        {!beast && intel && (
+          <p className="mt-2 text-xs text-muted-foreground">The Intel PC keeps it and sends it to the Pocket 4 as soon as the RTX 5080 is docked. You can close this.</p>
+        )}
+        {queued.length > 0 && (
+          <ul aria-label="Jobs on the Intel PC" className="mt-3 flex flex-col gap-2">
+            {queued.map((j) => (
+              <li key={j.id} className="og-hairline flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card/60 p-2 text-sm">
+                <span className="text-foreground">
+                  {j.title}: <span className={j.state === "failed" ? "text-destructive" : "text-muted-foreground"}>{queueLine(j)}</span>
+                </span>
+                {j.state === "waiting" && (
+                  <Btn variant="ghost" onClick={() => intel && void cancelQueued(intel, j.id).then(() => setQueued((q) => q.map((x) => (x.id === j.id ? { ...x, state: "cancelled" } : x)))).catch((e: Error) => setError(e.message))}>
+                    Cancel
+                  </Btn>
+                )}
+                {j.state === "sent" && j.print_id && (
+                  <Btn variant="ghost" onClick={() => setWant({ id: j.print_id! })}>
+                    Open
+                  </Btn>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {askMeshy && !busy && (
           <div className="og-hairline mt-3 rounded-xl bg-card/60 p-3">
             <p className="text-sm text-foreground">

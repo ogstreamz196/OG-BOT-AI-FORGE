@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.30"
+VERSION = "1.9.31"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1705,6 +1705,10 @@ def make_handler(cfg: dict, lan: bool = False):
                 if self.allowed():
                     self.print_route(path)
                 return
+            if path == "/og/queue" or path.startswith("/og/queue/"):
+                if self.allowed():
+                    self.queue_route(path)
+                return
             if path == "/og/jobs" or path.startswith("/og/jobs/"):
                 if self.allowed():
                     self.jobs_route(path)
@@ -1754,6 +1758,21 @@ def make_handler(cfg: dict, lan: bool = False):
             self.reply(404, {"error": "not found"})
 
         do_GET = do_POST = do_DELETE = route
+
+        def queue_route(self, path: str):
+            """Job inbox (kit 1.9.31): GET /og/queue, POST /og/queue {kind, title, session, photos, make},
+            DELETE /og/queue/<id>. GPU jobs wait here for the RTX 5080 (og_queue.py)."""
+            q = job_queue()
+            if q is None:
+                self.reply(503, {"error": "The job inbox isn't on this computer yet"})
+            elif path == "/og/queue" and self.command == "GET":
+                self.reply(200, {"jobs": q.list()})
+            elif path == "/og/queue" and self.command == "POST":
+                self.reply(*q.add(self.body_json()))
+            elif self.command == "DELETE" and path.count("/") == 3:
+                self.reply(*q.cancel(path.rsplit("/", 1)[1]))
+            else:
+                self.reply(404, {"error": "not found"})
 
         def jobs_route(self, path: str):
             """Job history: GET /og/jobs, POST {job, project} {stop} {remove} {copy}, GET /og/jobs/<id>/project."""
@@ -2629,7 +2648,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -2777,6 +2796,95 @@ def job_book(fetch=fetch_bytes):
                 _book["retry"] = time.time() + 300
                 log(f"The job history isn't available: {e}")
         return _book["it"]
+
+
+_inbox: dict = {"it": None, "retry": 0.0}
+_inbox_lock = threading.Lock()
+
+
+def job_queue(fetch=fetch_bytes):
+    """Kit 1.9.31 job inbox (og_queue.py): GPU jobs wait here for the RTX 5080. None when it can't be had."""
+    with _inbox_lock:
+        if _inbox["it"] is None and time.time() >= _inbox["retry"]:
+            try:
+                _inbox["it"] = kit_module("og_queue", fetch).JobQueue(os.path.join(HERE, "logs"), log=log)
+            except Exception as e:  # noqa: BLE001
+                _inbox["retry"] = time.time() + 300
+                log(f"The job inbox isn't available: {e}")
+        return _inbox["it"]
+
+
+def inbox_ready(st: dict) -> str:
+    """'ready', 'start' (docked, ComfyUI not up yet) or '' for another machine's /og/status. Pure + tested."""
+    if not isinstance(st, dict) or st.get("tier") != "ultra" or st.get("forge_off"):
+        return ""
+    return "ready" if (st.get("services") or {}).get("comfyui") else "start"
+
+
+def inbox_gpu() -> str | None:
+    """The machine on the home Wi-Fi that can take a GPU job now (docked, Forge on, ComfyUI up), or None.
+    A docked machine whose ComfyUI is down is asked for it, so its keeper starts it."""
+    trust = lan_load()["trust"]
+    for peer in lan_live():
+        key = trust.get(peer["id"])
+        if not key:
+            continue
+        try:
+            conn, r = lan_request(peer, key, "GET", "/og/status", None, timeout=10)
+            st = json.loads(r.read() or b"{}") if r.status == 200 else {}
+            conn.close()
+        except (OSError, ValueError):
+            continue
+        ready = inbox_ready(st)
+        if ready == "ready":
+            return peer["id"]
+        if ready == "start":
+            try:
+                conn, r = lan_request(peer, key, "GET", "/comfy/queue", None, timeout=10)
+                r.read()
+                conn.close()
+            except OSError:
+                pass
+    return None
+
+
+def inbox_send(job: dict, pid: str) -> str:
+    """Hand one waiting Print 3D job to the docked machine: its photos into ComfyUI, then the job itself."""
+    import base64
+    q = kit_module("og_queue")
+    peer, key = lan_peer(pid), lan_load()["trust"].get(pid)
+    if not peer or not key:
+        raise RuntimeError(f"{pid} left the home Wi-Fi")
+    for p in job.get("photos") or []:
+        body, ctype = q.multipart(p["name"], base64.b64decode(p["png"]))
+        conn, r = lan_request(peer, key, "POST", "/comfy/upload/image", body, timeout=180, ctype=ctype)
+        said = r.read()
+        conn.close()
+        if r.status != 200:
+            raise RuntimeError(f"a photo didn't upload ({r.status})")
+    plan = json.dumps({**job["make"], **({"session": job["session"]} if job.get("session") else {})}).encode()
+    conn, r = lan_request(peer, key, "POST", "/og/print", plan, timeout=120)
+    said = r.read()
+    conn.close()
+    try:
+        answer = json.loads(said or b"{}")
+    except ValueError:
+        answer = {}
+    if r.status != 200 or not answer.get("id"):
+        raise RuntimeError(str(answer.get("error") or f"the job wasn't taken ({r.status})"))
+    return str(answer["id"])
+
+
+def inbox_loop() -> None:
+    """Every 20 s: hand the oldest waiting GPU job to the RTX 5080 once it's ready. Only asks around while jobs wait."""
+    while True:
+        time.sleep(20)
+        try:
+            q = _inbox["it"] or (job_queue() if os.path.isdir(os.path.join(HERE, "logs", "queue")) else None)
+            if q:
+                q.tick(inbox_gpu, inbox_send)
+        except Exception as e:  # noqa: BLE001
+            log(f"Job inbox: {e}")
 
 
 _shelf: dict = {"it": None, "retry": 0.0}
@@ -3520,9 +3628,10 @@ def hello_targets(seen: dict) -> set[str]:
     return out
 
 
-def lan_request(peer: dict, key: str, method: str, path: str, body: bytes | None = None, timeout: float = 8):
+def lan_request(peer: dict, key: str, method: str, path: str, body: bytes | None = None, timeout: float = 8,
+                ctype: str = "application/json"):
     conn = http.client.HTTPConnection(peer["ip"], peer["port"], timeout=timeout)
-    conn.request(method, path, body, {"Content-Type": "application/json", "X-OG-LAN": lan_header(key, method, path, body)})
+    conn.request(method, path, body, {"Content-Type": ctype, "X-OG-LAN": lan_header(key, method, path, body)})
     return conn, conn.getresponse()
 
 
@@ -4784,6 +4893,7 @@ def main() -> None:
     threading.Thread(target=idle_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
+    threading.Thread(target=inbox_loop, daemon=True).start()
     threading.Thread(target=apps_keeper_loop, daemon=True).start()
     threading.Thread(target=home_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=smooth_loop, daemon=True).start()

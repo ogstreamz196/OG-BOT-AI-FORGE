@@ -20,6 +20,7 @@ import driveServer from "../../../scripts/og-drive-server.py?raw";
 import selfRepair from "../../../scripts/og_self_repair.py?raw";
 import printDesk from "../../../scripts/og_print.py?raw";
 import jobBook from "../../../scripts/og_jobs.py?raw";
+import jobInbox from "../../../scripts/og_queue.py?raw";
 import clearUp from "../../../scripts/og_clear.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
@@ -61,6 +62,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_jobs.py",
     content: jobBook,
     what: "Job history and your chats: follows every job to its end and keeps your work with every tool, so you can leave or change device.",
+  },
+  {
+    name: "og_queue.py",
+    content: jobInbox,
+    what: "Job inbox: the Intel PC keeps 3D jobs while the RTX 5080 is away and sends them to the Pocket 4 once it's docked.",
   },
   {
     name: "og_clear.py",
