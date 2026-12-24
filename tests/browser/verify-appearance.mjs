@@ -606,6 +606,129 @@ try {
         }
       }
 
+      // Lifecycle cards use only mocked drive status in an isolated browser.
+      // All non-GET requests and all other external origins remain blocked; no switch is pressed.
+      {
+        const mock = await browser.newContext({
+          viewport: { width, height }, deviceScaleFactor: 1,
+          reducedMotion: "reduce", serviceWorkers: "block",
+        });
+        const fixtures = [
+          [{ code: "OFF", off: true, label: "Game mode" }, { code: "STARTING", off: false, label: "Starting AI" }],
+          [{ code: "READY", off: false, label: "AI ready" }, { code: "BUSY", off: false, label: "AI working" }],
+          [{ code: "STOPPING", off: true, label: "Stopping AI" }, { code: "DEGRADED", off: false, label: "AI partly unavailable" }],
+          [{ code: "ERROR", off: false, label: "Switch failed" }, { code: undefined, off: false, label: "Forge on" }],
+          [{ code: undefined, off: true, label: "Game mode" }, { code: "FUTURE_UNKNOWN", off: false, label: "Forge on" }],
+        ];
+        let pair = fixtures[0], switchRequests = 0;
+        const status = (id, fixture) => ({
+          ok: true, version: "1.9.25", hardware: { machine: id, gpu: null, vram_gb: 0, rtx5080: false, tier: "handheld" },
+          tier: "handheld", services: { ollama: !fixture.off, comfyui: false },
+          online: true, public_url: null, registered: false, forge_off: fixture.off,
+          forge_state: fixture.code,
+        });
+        await mock.route("**/*", async route => {
+          const request = route.request(), url = new URL(request.url());
+          if (url.origin === "http://127.0.0.1:11500") {
+            if (url.pathname.endsWith("/og/forge")) switchRequests++;
+            if (request.method() !== "GET") return route.abort("blockedbyclient");
+            let payload;
+            if (url.pathname === "/og/status") payload = status("intel", pair[0]);
+            else if (url.pathname === "/og/lan") payload = { peers: [{ id: "pocket", trusted: true }] };
+            else if (url.pathname === "/lan/pocket/og/status") payload = status("pocket", pair[1]);
+            else if (url.pathname.endsWith("/ollama/api/tags")) payload = { models: [] };
+            else return route.abort("blockedbyclient");
+            return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, json: payload });
+          }
+          if (url.origin !== origin || !["GET","HEAD"].includes(request.method()) ||
+              /^\/(api|rpc)(\/|$)/.test(url.pathname)) return route.abort("blockedbyclient");
+          return route.continue();
+        });
+        // Intercept the drive GETs before the app captures window.fetch. Chromium's
+        // localhost private-network checks can reject a routed response before app code sees it.
+        await mock.addInitScript(({ fixtures }) => {
+          const original = window.fetch.bind(window);
+          const pair = fixtures[Number(new URL(location.href).searchParams.get("forgeFixture") || "0")];
+          const status = (id, fixture) => ({
+            ok: true, version: "1.9.25", hardware: { machine: id, gpu: null, vram_gb: 0, rtx5080: false, tier: "handheld" },
+            tier: "handheld", services: { ollama: !fixture.off, comfyui: false },
+            online: true, public_url: null, registered: false, forge_off: fixture.off, forge_state: fixture.code,
+          });
+          window.__forgeFixtureStatusReads = 0;
+          window.__forgeFixtureSwitchRequests = 0;
+          window.fetch = (input, init) => {
+            const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+            if (url.origin !== "http://127.0.0.1:11500") return original(input, init);
+            const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+            if (url.pathname.endsWith("/og/forge")) window.__forgeFixtureSwitchRequests++;
+            if (method !== "GET") return Promise.reject(new Error("Mock blocks every mutation"));
+            let payload;
+            if (url.pathname === "/og/status") { payload = status("intel", pair[0]); window.__forgeFixtureStatusReads++; }
+            else if (url.pathname === "/og/lan") payload = { peers: [{ id: "pocket", trusted: true }] };
+            else if (url.pathname === "/lan/pocket/og/status") { payload = status("pocket", pair[1]); window.__forgeFixtureStatusReads++; }
+            else if (url.pathname.endsWith("/ollama/api/tags")) payload = { models: [] };
+            else return Promise.reject(new Error("Mock blocks unsupported drive requests"));
+            return Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } }));
+          };
+        }, { fixtures });
+        const p = await mock.newPage(), mockExceptions = [], mockAssets = [];
+        p.on("pageerror", error => mockExceptions.push(error.message));
+        p.on("response", response => {
+          if (new URL(response.url()).origin === origin && response.status() >= 400 &&
+              ["script","stylesheet","image","font"].includes(response.request().resourceType()))
+            mockAssets.push(response.status() + " " + new URL(response.url()).pathname);
+        });
+        try {
+          for (let index = 0; index < fixtures.length; index++) {
+            pair = fixtures[index];
+            await p.goto(base + "/?forgeFixture=" + index, { waitUntil: "domcontentloaded" });
+            // Wait for the actual React drive resolution; the SSR Settings button can
+            // exist before hydration and silently ignore the first click.
+            await p.waitForFunction(() => window.__forgeFixtureStatusReads >= 2);
+            await p.locator(".forge-studio-shell").waitFor();
+            await p.getByRole("button", { name: "Settings", exact: true }).click();
+            await p.getByRole("tablist", { name: "Settings sections" }).waitFor();
+            const cards = p.getByRole("list", { name: "Forge switches" });
+            await cards.waitFor({ timeout: 30_000 });
+            for (const [i, machine] of ["Intel PC", "Pocket 4"].entries()) {
+              const card = cards.getByRole("listitem", { name: machine, exact: true });
+              await card.getByText(pair[i].label, { exact: true }).waitFor();
+              if (!pair[i].code || pair[i].code === "FUTURE_UNKNOWN")
+                await card.getByText("Detailed AI status is not available from this kit.", { exact: true }).waitFor();
+              if (pair[i].code === "OFF") assert.equal(await card.getByText(/ready for gaming|memory freed/i).count(), 0);
+              if (pair[i].off) {
+                const hardware = p.getByRole("list", { name: "Your machines" }).getByRole("listitem").filter({ has: p.getByText(machine, { exact: true }) });
+                assert.equal(await hardware.getByText(/memory free|ready for gaming/i).count(), 0,
+                  "hardware summary must not infer memory release from the off flag");
+              }
+              const action = card.getByRole("button", { name: pair[i].off ? "Forge ON" : "Forge OFF", exact: true });
+              await action.scrollIntoViewIfNeeded();
+              const bounds = await action.boundingBox();
+              assert.ok(bounds && bounds.height >= 44 && bounds.width >= 44 &&
+                bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y >= 0 && bounds.y + bounds.height <= height + 1,
+                "lifecycle action must be visible and reachable");
+              await action.focus();
+              assert.equal(await action.evaluate(el => document.activeElement === el), true);
+              assert.equal(await card.evaluate(el => el.scrollWidth > el.clientWidth + 1), false,
+                "status card cannot clip horizontally");
+            }
+            assert.ok(await p.evaluate(() => window.__forgeFixtureStatusReads >= 2), "both statuses came from the synthetic drive");
+            assert.equal(await p.evaluate(() => window.__forgeFixtureSwitchRequests), 0, "no synthetic switch requests");
+            await checkLayout(p, name + " lifecycle pair " + index);
+            await cards.first().scrollIntoViewIfNeeded();
+            await p.screenshot({ path: file("machines-lifecycle-" + index), animations: "disabled" });
+          }
+          assert.equal(switchRequests, 0, "never contact or switch real hardware");
+          assert.deepEqual(mockExceptions, [], "uncaught mocked lifecycle browser exceptions");
+          assert.deepEqual(mockAssets, [], "broken mocked lifecycle assets");
+        } catch (error) {
+          await p.screenshot({ path: file("machines-lifecycle-failure"), animations: "disabled" }).catch(() => {});
+          throw error;
+        } finally {
+          await mock.close();
+        }
+      }
+
       assert.deepEqual(exceptions, [], "uncaught browser exceptions");
       assert.deepEqual(assets, [], "broken local assets");
       result.push({ name, width, height, passed: true, exceptions, assets });
