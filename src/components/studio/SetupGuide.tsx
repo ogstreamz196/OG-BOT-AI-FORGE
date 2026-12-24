@@ -21,6 +21,7 @@ import selfRepair from "../../../scripts/og_self_repair.py?raw";
 import printDesk from "../../../scripts/og_print.py?raw";
 import jobBook from "../../../scripts/og_jobs.py?raw";
 import jobInbox from "../../../scripts/og_queue.py?raw";
+import planner from "../../../scripts/og_plan.py?raw";
 import clearUp from "../../../scripts/og_clear.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
@@ -67,6 +68,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_queue.py",
     content: jobInbox,
     what: "Job inbox: the Intel PC keeps 3D jobs while the RTX 5080 is away and sends them to the Pocket 4 once it's docked.",
+  },
+  {
+    name: "og_plan.py",
+    content: planner,
+    what: "Planner: when you're online, Claude decides which studio, model and computer suits each Create idea.",
   },
   {
     name: "og_clear.py",

@@ -322,3 +322,13 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   (`queueBody`, `sendToQueue`, `listQueue`, `queueLine` in print3d.ts) and lists the Intel's jobs (Cancel while waiting, Open
   once made). Only Print 3D for now: add a kind to `KINDS` and a sender for more. Tests: `scripts/test_og_queue.py`.
   Print 3D also waits up to 3 minutes for ComfyUI to start (`waitForComfy`) and names the real reason when it can't.
+- **Claude plans Create ideas (kit 1.9.32; the owner, 2026-12-24: "This screen should be claude included to decide how best
+  to handle prompt with modal selection").** `scripts/og_plan.py` (`Planner`, loaded by `planner()`): on a PC where CoDUB's
+  one-click setup put Claude Code (`%ProgramData%\CoDUB\codub-worker.json`: path + sign-in token), `POST /og/plan {idea, machines,
+  models}` (D.EV only) runs `claude -p` in an empty folder, one turn, every tool disallowed, the idea marked as data; `parse_plan`
+  keeps only a known studio (image/song/video/build/print), an installed model and a real machine. `/og/status` says `planner`.
+  Studio: `src/lib/planner.ts` + Create. In Auto with "Claude plans it" ticked (saved per device), CREATE shows Claude's plan
+  (studio, machine, model, sharper prompt, steps) with Go / Let OG BOT decide / Cancel; any failure falls back to OG BOT's
+  own router. Claude only plans: the local models do all the work. Never log or send the token anywhere but Claude Code's env.
+  Also 1.9.32: Create re-checks the AI every 15 s and, when machines are on but the AI isn't answering, says that (game mode
+  or still starting) instead of "Turn on a machine".
