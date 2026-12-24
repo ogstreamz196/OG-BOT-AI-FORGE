@@ -309,3 +309,5 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   an allowed one (`local_refusal`; only offline.ogbot.co.uk and localhost, no Lovable address since 1.9.27). Sign-ins
   are cached until the token's own expiry at most. Home Wi-Fi requests are signed over the body with a one-time nonce (both
   PCs need the same kit). Error reports are redacted (`redact` in `src/lib/error-log.ts`). See `docs/SECURITY_REMEDIATION.md`.
+- **Pinned downloads (kit 1.9.30)**: `PINNED`/`check_download` in og-drive-server.py, node commits via `git_head`,
+  model revisions + SHA-256 in `get-comfy-models.bat`. Never add a `releases/latest` or `archive/HEAD` download (a test fails).

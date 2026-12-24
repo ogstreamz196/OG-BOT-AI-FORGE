@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.29"
+VERSION = "1.9.30"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2078,7 +2078,59 @@ def register(cfg: dict) -> None:
 TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
-CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+# ── Pinned downloads (kit 1.9.30, audit OF-004; the owner, 2026-12-24: "Yes pin the downloads") ──
+# Exact versions, never "latest". Every file is checked against its SHA-256 before it is used: the checksum here when
+# filled in, else the one GitHub publishes for that exact release file. No checksum, or a wrong one: not installed.
+# To move to a newer version, change the tag here (and test it on one PC first).
+PINNED = {
+    "cloudflared": ("cloudflare/cloudflared", "2026.12.2", "cloudflared-windows-amd64.exe"),
+    "comfyui": ("Comfy-Org/ComfyUI", "v0.50.0", "ComfyUI_windows_portable_nvidia.7z"),
+    "ollama": ("ollama/ollama", "v0.40.25", "ollama-windows-amd64.zip"),
+}
+PIN_SHA256: dict[str, str] = {}  # name -> sha256, preferred over GitHub's when known
+
+
+def pinned_url(name: str) -> str:
+    repo, tag, asset = PINNED[name]
+    return f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+
+
+def published_sha256(name: str, fetch=None) -> str | None:
+    """The SHA-256 GitHub publishes for the pinned file (its release asset `digest`). None when it can't be had."""
+    if PIN_SHA256.get(name):
+        return PIN_SHA256[name].lower()
+    repo, tag, asset = PINNED[name]
+    try:
+        raw = (fetch or fetch_bytes)(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
+        for a in json.loads(raw).get("assets") or []:
+            d = str(a.get("digest") or "")
+            if a.get("name") == asset and re.fullmatch(r"sha256:[0-9a-f]{64}", d):
+                return d.split(":", 1)[1]
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_download(path: str, name: str, fetch=None) -> None:
+    """Raise (and delete the file) unless it matches the pinned file's checksum. Tested."""
+    want = published_sha256(name, fetch)
+    if not want:
+        os.remove(path)
+        raise OSError(f"couldn't confirm the {name} download (no checksum available): not installed, will try again later")
+    if file_sha256(path) != want:
+        os.remove(path)
+        raise OSError(f"the {name} download didn't match its checksum and was thrown away")
+
+
+CLOUDFLARED_URL = pinned_url("cloudflared")
 
 
 def ensure_cloudflared() -> str | None:
@@ -2092,6 +2144,7 @@ def ensure_cloudflared() -> str | None:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         tmp = target + ".part"
         urllib.request.urlretrieve(CLOUDFLARED_URL, tmp)
+        check_download(tmp, "cloudflared")
         os.replace(tmp, target)
         return target
     except Exception as e:  # noqa: BLE001
@@ -3804,8 +3857,8 @@ def dock_loop(cfg: dict) -> None:
 # everything is in place; then home.txt is written and a helper swaps the drive's processes for the home's.
 # Opt out with "move_home": false in og-drive.json. Setup option P runs the same thing in a window.
 HOME_SUB = ("OFFLINE FORGE", "OG BOT")
-COMFY_7Z_URL = "https://github.com/comfyanonymous/ComfyUI/releases/latest/download/ComfyUI_windows_portable_nvidia.7z"
-OLLAMA_ZIP_URL = "https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip"
+COMFY_7Z_URL = pinned_url("comfyui")  # pinned (kit 1.9.30): see PINNED
+OLLAMA_ZIP_URL = pinned_url("ollama")
 HOME_KEEP_FREE = 20 * 1024**3
 # (ComfyUI models subfolder, file): what the Forge's image workflows load (get-comfy-models.bat).
 IMAGE_FILES = [
@@ -3961,14 +4014,16 @@ def copy_whole(src: str, dst: str, progress=None, every_s: float = 15.0,
     os.replace(dst + ".part", dst)
 
 
-def download_to(url: str, dst: str) -> None:
-    """Download with resume (Range) into <dst>.part, then rename."""
+def download_to(url: str, dst: str, pin: str | None = None) -> None:
+    """Download with resume (Range) into <dst>.part, check it against the pinned checksum, then rename."""
     part = dst + ".part"
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     have = os.path.getsize(part) if os.path.exists(part) else 0
     req = urllib.request.Request(url, headers={"User-Agent": "og-drive", **({"Range": f"bytes={have}-"} if have else {})})
     with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if have and r.status == 206 else "wb") as f:
         shutil.copyfileobj(r, f, 8 * 1024 * 1024)
+    if pin:
+        check_download(part, pin)
     os.replace(part, dst)
 
 
@@ -4048,7 +4103,7 @@ def move_home(cfg: dict, home: str, say=None) -> bool:
         if not os.path.exists(comfy_py):
             move_stage("downloading ComfyUI (newest)")
             say("Downloading the newest ComfyUI (about 2 GB) ...")
-            download_to(COMFY_7Z_URL, os.path.join(dl, "comfy.7z"))
+            download_to(COMFY_7Z_URL, os.path.join(dl, "comfy.7z"), "comfyui")
             move_stage("unpacking ComfyUI")
             if not extract_7z(os.path.join(dl, "comfy.7z"), home):
                 move_stage("failed", error="couldn't unpack ComfyUI")
@@ -4062,7 +4117,7 @@ def move_home(cfg: dict, home: str, say=None) -> bool:
         if not os.path.exists(oll):
             move_stage("downloading Ollama (newest)")
             say("Downloading the newest Ollama ...")
-            download_to(OLLAMA_ZIP_URL, os.path.join(dl, "ollama.zip"))
+            download_to(OLLAMA_ZIP_URL, os.path.join(dl, "ollama.zip"), "ollama")
             import zipfile
             with zipfile.ZipFile(os.path.join(dl, "ollama.zip")) as z:
                 z.extractall(os.path.join(home, "ollama", "bin"))
@@ -4541,12 +4596,41 @@ def pull_pending() -> None:
 
 # ── ComfyUI custom nodes on the new home (kit 1.9.2): fresh, newest versions, never copied old ones ──
 MANAGER_URL = "https://github.com/Comfy-Org/ComfyUI-Manager"
+MANAGER_REF = "4.7"  # pinned (kit 1.9.30)
 COMFY_NODES = ("ComfyUI_windows_portable", "ComfyUI", "custom_nodes")
 
 
-def github_zip(url: str) -> str | None:
+def github_zip(url: str, ref: str = "HEAD") -> str | None:
     m = re.search(r"github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url.strip())
-    return f"https://github.com/{m.group(1)}/{m.group(2)}/archive/HEAD.zip" if m else None
+    if not m or not re.fullmatch(r"[\w.-]{1,64}", ref):
+        return None
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/archive/{ref}.zip"
+
+
+def git_head(path: str) -> str | None:
+    """The commit a node's git folder is on (kit 1.9.30: reinstalled at that exact commit, never the newest). Tested."""
+    g = os.path.join(path, ".git")
+    try:
+        with open(os.path.join(g, "HEAD"), encoding="utf-8") as f:
+            head = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            return head
+        ref = head[5:].strip() if head.startswith("ref:") else ""
+        if not re.fullmatch(r"refs/[\w./-]+", ref) or ".." in ref:
+            return None
+        try:
+            with open(os.path.join(g, *ref.split("/")), encoding="utf-8") as f:
+                sha = f.read().strip()
+            return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+        except OSError:
+            with open(os.path.join(g, "packed-refs"), encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) == 2 and parts[1] == ref and re.fullmatch(r"[0-9a-f]{40}", parts[0]):
+                        return parts[0]
+    except OSError:
+        return None
+    return None
 
 
 def git_remote(path: str) -> str | None:
@@ -4592,8 +4676,8 @@ def unzip_stripped(data: bytes, target: str) -> None:
 
 
 def install_custom_nodes(src_root: str | None, dst_root: str, fetch=fetch_bytes, pip=True) -> list[str]:
-    """Fresh copy (newest, from GitHub) of each node the drive has, plus ComfyUI-Manager; nodes with no
-    GitHub source are copied as they are. Requirements go into ComfyUI's own Python. Skips ones there."""
+    """Fresh copy from GitHub of each node the drive has, at the exact commit it was on (kit 1.9.30), plus
+    ComfyUI-Manager at a pinned version; nodes with no known commit are copied as they are. Requirements go into ComfyUI's own Python. Skips ones there."""
     dst = os.path.join(dst_root, *COMFY_NODES)
     os.makedirs(dst, exist_ok=True)
     items = node_sources(src_root) if src_root else []
@@ -4606,9 +4690,10 @@ def install_custom_nodes(src_root: str | None, dst_root: str, fetch=fetch_bytes,
         if os.path.exists(target):
             continue
         try:
-            if url:
-                unzip_stripped(fetch(github_zip(url)), target)  # type: ignore[arg-type]
-            elif path:
+            ref = MANAGER_REF if not path else git_head(path)
+            if url and ref:
+                unzip_stripped(fetch(github_zip(url, ref)), target)  # type: ignore[arg-type]
+            elif path:  # no known commit: the copy that's there, as it is (never an unpinned newest)
                 shutil.copytree(path, target, ignore=shutil.ignore_patterns("__pycache__", ".git"))
             else:
                 continue

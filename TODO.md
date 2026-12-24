@@ -31,7 +31,8 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
   later Claude can delete the `_lovable.offline` TXT record (kept for now so rollback stays easy).
 - [x] **Print 3D runs on the Pocket 4 by itself (kit 1.9.29)**: the phone only sends the photos; close it and open the model on the laptop from Job history. Left: photo changes ("change the photos with words") and the outline match still need the studio open.
 - [ ] **[you] Try Print 3D from the phone**: start it, lock the phone, open the studio on the laptop: Job history shows it running on the Pocket, then the model opens.
-- [ ] **[dev] C part 2**: OF-004 pinned versions + checksums + staged install (ask the owner first: it changes what the PCs download), OF-003, a local session token.
+- [x] **C part 2 (kit 1.9.30)**: every download pinned to an exact version and checked by SHA-256 (ComfyUI, Ollama, cloudflared, custom nodes at their installed commit, image models); self-repair treats error reports as untrusted (`docs/SECURITY_REMEDIATION.md`).
+- [ ] **[dev] C part 3 (small)**: a local session token for the studio.
 - [ ] **[dev] D: storage**: OF-006 atomic project saves + backups; OF-007 IndexedDB with migration.
 - [ ] **[dev] E: one model-fit check for every route** (`src/lib/orchestrator.ts`), resource-aware queue.
 - [ ] **[dev] F: local-first**: escalation package + owner approval before any paid AI; usage counters.
