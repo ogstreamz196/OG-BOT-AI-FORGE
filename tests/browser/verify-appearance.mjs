@@ -682,7 +682,12 @@ try {
           for (let index = 0; index < fixtures.length; index++) {
             pair = fixtures[index];
             await p.goto(base + "/?forgeFixture=" + index, { waitUntil: "domcontentloaded" });
+            // Wait for the actual React drive resolution; the SSR Settings button can
+            // exist before hydration and silently ignore the first click.
+            await p.waitForFunction(() => window.__forgeFixtureStatusReads >= 2);
+            await p.locator(".forge-studio-shell").waitFor();
             await p.getByRole("button", { name: "Settings", exact: true }).click();
+            await p.getByRole("tablist", { name: "Settings sections" }).waitFor();
             const cards = p.getByRole("list", { name: "Forge switches" });
             await cards.waitFor({ timeout: 30_000 });
             for (const [i, machine] of ["Intel PC", "Pocket 4"].entries()) {
