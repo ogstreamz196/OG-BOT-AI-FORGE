@@ -78,13 +78,13 @@ function EditCard({ msg, onUndo }: { msg: Msg; onUndo: () => void }) {
   const e = msg.edit;
   const names = e ? Object.keys(e.files) : [];
   return (
-    <div className="mt-2 rounded-xl border border-border/70 bg-background/50 p-2 text-xs">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+    <div className="mt-3 min-w-0 rounded-xl border border-border/70 bg-background/50 p-3 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
           <FileCode2 className="h-3.5 w-3.5 shrink-0 text-primary" />
-          <span className="truncate">{names.join(", ") || "files"}</span>
+          <span className="min-w-0 truncate" title={names.join(", ") || "files"}>{names.join(", ") || "files"}</span>
           {e && (
-            <span className="font-mono">
+            <span className="shrink-0 font-mono">
               <span className="text-success">+{e.added}</span>{" "}
               <span className="text-destructive">−{e.removed}</span>
             </span>
@@ -93,22 +93,23 @@ function EditCard({ msg, onUndo }: { msg: Msg; onUndo: () => void }) {
         {msg.undone ? (
           <span className="ml-auto text-muted-foreground">undone</span>
         ) : (
-          <span className="ml-auto flex gap-3">
+          <span className="flex min-w-0 max-w-full flex-wrap gap-1.5">
             {e && (
               <button
                 onClick={() => setOpen(!open)}
-                className="flex items-center gap-1 text-primary hover:underline"
+                aria-expanded={open}
+                className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-left font-semibold leading-snug text-primary transition hover:border-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <Eye className="h-3 w-3" />
+                <Eye className="h-4 w-4 shrink-0" aria-hidden />
                 {open ? "Hide changes" : "View changes"}
               </button>
             )}
             {e && (
               <button
                 onClick={onUndo}
-                className="flex items-center gap-1 text-destructive hover:underline"
+                className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-left font-semibold leading-snug text-destructive transition hover:border-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
               >
-                <Undo2 className="h-3 w-3" />
+                <Undo2 className="h-4 w-4 shrink-0" aria-hidden />
                 Undo this edit
               </button>
             )}
@@ -121,11 +122,11 @@ function EditCard({ msg, onUndo }: { msg: Msg; onUndo: () => void }) {
         </p>
       )}
       {open && e && (
-        <div className="mt-2 max-h-72 space-y-2 overflow-auto">
+        <div className="mt-3 max-h-72 min-w-0 space-y-2 overflow-auto">
           {names.map((n) => (
             <div key={n}>
-              <div className="mb-0.5 font-mono text-[10px] text-muted-foreground">{n}</div>
-              <pre className="rounded-lg bg-[#0a0d18] p-2 font-mono text-[10px] leading-relaxed">
+              <div className="mb-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{n}</div>
+              <pre className="overflow-x-auto rounded-lg bg-[#0a0d18] p-2 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">
                 {diffHunks(lineDiff(e.files[n]!.before, e.files[n]!.after)).map((l, i) => (
                   <span
                     key={i}
@@ -147,7 +148,7 @@ function EditCard({ msg, onUndo }: { msg: Msg; onUndo: () => void }) {
       )}
       {msg.log && msg.log.length > 0 && (
         <details className="mt-1 text-[11px] text-muted-foreground">
-          <summary className="cursor-pointer">Steps</summary>
+          <summary className="min-h-11 cursor-pointer rounded py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Steps</summary>
           <ul className="mt-1 list-disc pl-4">
             {msg.log.map((l, i) => (
               <li key={i}>{l}</li>
@@ -557,12 +558,12 @@ function BuildChat({ chat }: { chat: LiveChat }) {
   const pickable = m.live.filter((t) => !overLimit(t) && !VISION_RE.test(t) && !/embed/i.test(t));
 
   return (
-    <div className="og-glass flex h-full min-h-0 flex-col">
+    <div className="og-glass flex h-full min-h-0 min-w-0 flex-col overflow-y-auto">
       <style>{CHAT_CSS}</style>
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-3 py-2.5">
+        <div className="flex min-w-0 flex-1 basis-[12rem] items-center gap-2.5">
           <span className="relative shrink-0">
             <span
               className="og-gradient absolute -inset-[2px] rounded-full opacity-80 blur-[1px]"
@@ -585,8 +586,8 @@ function BuildChat({ chat }: { chat: LiveChat }) {
               aria-hidden
             />
           </span>
-          <div className="min-w-0 leading-tight">
-            <div className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-brand text-sm font-semibold tracking-wide text-foreground">
                 OG BOT
               </span>
@@ -599,7 +600,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                 onChange={(e) =>
                   e.target.value === "__new" ? setNewProject("") : workspace.open(e.target.value)
                 }
-                className="-ml-1 max-w-[12rem] truncate rounded bg-transparent px-1 text-[11px] text-muted-foreground hover:text-foreground"
+                className="mt-1 min-h-11 w-full min-w-0 max-w-[18rem] truncate rounded-lg border border-border/70 bg-background/40 px-2 py-1.5 text-xs font-medium text-foreground hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 {workspace.projectNames().map((p) => (
                   <option key={p} value={p}>
@@ -610,7 +611,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
               </select>
             ) : (
               <form
-                className="flex items-center gap-1"
+                className="mt-1 flex min-w-0 flex-wrap items-center gap-1"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const n = newProject.trim().replace(/[^\w.-]/g, "-");
@@ -624,35 +625,35 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                   value={newProject}
                   onChange={(e) => setNewProject(e.target.value)}
                   placeholder="project-name"
-                  className="w-28 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                  className="min-h-11 min-w-0 flex-1 basis-[8rem] rounded-lg border border-border bg-background px-2 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 />
-                <button type="submit" aria-label="Create project" className="text-primary">
-                  <Plus className="h-3.5 w-3.5" />
+                <button type="submit" aria-label="Create project" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border text-primary hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <Plus className="h-4 w-4" aria-hidden />
                 </button>
                 <button
                   type="button"
                   aria-label="Cancel"
                   onClick={() => setNewProject(null)}
-                  className="text-muted-foreground"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" aria-hidden />
                 </button>
               </form>
             )}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           <label
-            className="og-hairline flex items-center gap-1.5 rounded-full bg-background/40 px-2.5 py-1 font-mono text-[10px] text-muted-foreground"
+            className="og-hairline flex min-w-0 max-w-full items-center gap-1.5 rounded-xl bg-background/40 px-2.5 py-1 font-mono text-xs text-muted-foreground"
             title="Model OG BOT writes with (14B max)"
           >
-            <Cpu className="h-3 w-3 text-primary" />
+            <Cpu className="h-4 w-4 shrink-0 text-primary" aria-hidden />
             {pickable.length ? (
               <select
                 aria-label="Model"
                 value={activeTag ?? ""}
                 onChange={(e) => models.setActive(e.target.value)}
-                className="max-w-[9rem] truncate bg-transparent"
+                className="min-h-11 min-w-0 max-w-[12rem] truncate rounded bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 {!pickable.includes(activeTag ?? "") && activeTag && (
                   <option value={activeTag}>{activeTag}</option>
@@ -664,7 +665,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                 ))}
               </select>
             ) : (
-              <span>{m.live.length ? activeTag : "offline"}</span>
+              <span className="min-w-0 truncate py-2">{m.live.length ? activeTag : "offline"}</span>
             )}
           </label>
           {!fresh && (
@@ -672,7 +673,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
               onClick={() => newChat("build", { project: ws.project })}
               title="New chat (the project keeps its files)"
               aria-label="New chat"
-              className="rounded-full p-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border/70 text-muted-foreground transition hover:border-primary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -681,9 +682,9 @@ function BuildChat({ chat }: { chat: LiveChat }) {
       </div>
 
       {/* Messages */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
+      <div className="min-h-[100px] min-w-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4">
         {fresh ? (
-          <div className="og-fade mx-auto flex max-w-md flex-col items-center pt-4 text-center">
+          <div className="og-fade mx-auto flex max-w-lg flex-col items-center pt-2 text-center sm:pt-4">
             <div className="relative mb-4">
               <span
                 className="og-gradient absolute inset-0 rounded-full opacity-40 blur-2xl"
@@ -695,7 +696,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                 className="relative h-16 w-16 rounded-full border border-border object-cover"
               />
             </div>
-            <p className="og-eyebrow mb-1">OFFLINE FORGE · {ws.project}</p>
+            <p className="og-eyebrow mb-1 max-w-full [overflow-wrap:anywhere]">OFFLINE FORGE · {ws.project}</p>
             <h2 className="font-brand text-xl font-semibold text-foreground">
               What shall we build?
             </h2>
@@ -703,12 +704,12 @@ function BuildChat({ chat }: { chat: LiveChat }) {
               Describe it in your own words, or attach a screenshot of a look you like. Every change
               can be viewed and undone.
             </p>
-            <div className="mt-5 grid w-full grid-cols-2 gap-2 text-left">
+            <div role="group" aria-label="Quick build ideas" className="mt-5 grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2 text-left">
               {SUGGESTIONS.slice(0, 6).map(([label, ask]) => (
                 <button
                   key={label}
                   onClick={() => void run(ask)}
-                  className="og-hairline group flex flex-col items-start gap-1 rounded-xl bg-card/50 px-3 py-2.5 text-left text-xs text-foreground/90 transition hover:bg-primary/10"
+                  className="og-hairline group flex min-h-[60px] min-w-0 flex-col items-start gap-1.5 rounded-xl bg-card/50 px-3 py-3 text-left text-sm leading-snug text-foreground/90 transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [overflow-wrap:anywhere]"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-primary transition group-hover:scale-110" />
                   {label}
@@ -717,7 +718,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
             </div>
           </div>
         ) : (
-          <div className="mx-auto max-w-3xl space-y-4">
+          <div className="mx-auto min-w-0 max-w-3xl space-y-4 [overflow-wrap:anywhere]">
             {msgs.map((msg, i) =>
               msg.role === "sys" ? (
                 <div key={i} className="og-fade flex items-center gap-3 px-2">
@@ -729,7 +730,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                 </div>
               ) : msg.role === "you" ? (
                 <div key={i} className="og-fade flex justify-end">
-                  <div className="og-gradient max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-primary-foreground shadow-lg shadow-primary/20">
+                  <div className="og-gradient min-w-0 max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-br-sm px-3 py-3 text-sm leading-relaxed text-primary-foreground shadow-lg shadow-primary/20 [overflow-wrap:anywhere] sm:px-4">
                     {msg.text}
                   </div>
                 </div>
@@ -754,7 +755,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                     {msgs[i - 1]?.role !== "ai" && (
                       <div className="og-eyebrow mb-1 !text-[9px]">OG BOT</div>
                     )}
-                    <div className="og-hairline rounded-2xl rounded-tl-sm bg-card/70 px-4 py-2.5 text-sm leading-relaxed text-foreground">
+                    <div className="og-hairline min-w-0 rounded-2xl rounded-tl-sm bg-card/70 px-3 py-3 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere] sm:px-4">
                       <Md text={msg.text} />
                       {(msg.edit || msg.editTrimmed) && (
                         <EditCard msg={msg} onUndo={() => undo(i)} />
@@ -771,7 +772,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                   alt=""
                   className="mt-0.5 h-7 w-7 shrink-0 rounded-full border border-border object-cover"
                 />
-                <div className="og-hairline rounded-2xl rounded-tl-sm bg-card/70 px-4 py-3">
+                <div className="og-hairline min-w-0 rounded-2xl rounded-tl-sm bg-card/70 px-3 py-3 [overflow-wrap:anywhere] sm:px-4">
                   <span className="og-typing">
                     <i />
                     <i />
@@ -807,15 +808,15 @@ function BuildChat({ chat }: { chat: LiveChat }) {
       </div>
 
       {/* Composer */}
-      <div className="px-3 pb-3 pt-1">
+      <div className="shrink-0 border-t border-border/60 bg-card/30 px-3 pb-3 pt-2">
         {!fresh && (
-          <div className="og-scroll-x mb-2 flex gap-1.5 overflow-x-auto pb-1">
+          <div role="group" aria-label="Quick edit ideas" className="mb-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
             {[[TEST_ASK, TEST_ASK] as const, ...SUGGESTIONS].map(([label, ask]) => (
               <button
                 key={label}
                 onClick={() => void run(ask)}
                 disabled={busy}
-                className="shrink-0 rounded-full border border-border/70 bg-background/40 px-3 py-1 text-[11px] text-muted-foreground transition hover:border-primary hover:text-foreground disabled:opacity-40"
+                className="min-h-11 shrink-0 rounded-xl border border-border/70 bg-background/40 px-3 py-2 text-xs font-medium text-muted-foreground transition hover:border-primary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset disabled:opacity-40"
               >
                 {label}
               </button>
@@ -823,7 +824,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
           </div>
         )}
         <div
-          className="og-hairline rounded-2xl bg-background/60 p-2 shadow-2xl shadow-black/40 transition focus-within:shadow-primary/20"
+          className="og-hairline min-w-0 rounded-2xl bg-background/60 p-2 shadow-2xl shadow-black/40 transition focus-within:ring-1 focus-within:ring-primary/45 focus-within:shadow-primary/20"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -831,33 +832,33 @@ function BuildChat({ chat }: { chat: LiveChat }) {
           }}
         >
           {image && (
-            <div className="mb-2 flex items-center gap-2 px-1">
+            <div className="mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-border/60 bg-card/40 p-2">
               <img
                 src={image.url}
                 alt="Attached screenshot"
-                className="h-10 w-16 rounded border border-border object-cover"
+                className="h-10 w-14 shrink-0 rounded-lg border border-border object-cover"
               />
-              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+              <span title={image.name} className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                 {image.name}
               </span>
               <button
                 aria-label="Remove screenshot"
                 onClick={() => setImage(null)}
-                className="text-muted-foreground hover:text-foreground"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" aria-hidden />
               </button>
             </div>
           )}
-          <div className="flex items-end gap-2">
+          <div className="flex min-w-0 items-end gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
               aria-label="Attach a screenshot"
               title="Attach a screenshot (make it look like this)"
-              className="mb-1 shrink-0 rounded-lg p-2 text-muted-foreground transition hover:bg-accent hover:text-foreground"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition hover:border-primary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
-              <ImagePlus className="h-4 w-4" />
+              <ImagePlus className="h-4 w-4" aria-hidden />
             </button>
             <input
               ref={fileRef}
@@ -871,7 +872,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
               aria-label="Message OG BOT"
               className={cn(
                 inputCls,
-                "max-h-40 min-h-[44px] resize-none border-0 bg-transparent px-1 font-sans text-sm focus:border-0 focus:ring-0",
+                "max-h-40 min-h-[60px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2 font-sans text-sm leading-relaxed focus:border-0 focus:ring-0",
               )}
               placeholder={`Describe a change to ${ws.project}…`}
               value={q}
@@ -893,23 +894,23 @@ function BuildChat({ chat }: { chat: LiveChat }) {
             {busy ? (
               <button
                 onClick={stop}
-                className="shrink-0 rounded-xl border border-destructive/60 p-3 text-destructive transition hover:bg-destructive/10"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-destructive/60 text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
                 aria-label="Stop"
               >
-                <Square className="h-4 w-4" />
+                <Square className="h-4 w-4" aria-hidden />
               </button>
             ) : (
               <button
                 onClick={() => void run()}
                 disabled={!q.trim()}
-                className="og-gradient shrink-0 rounded-xl p-3 text-primary-foreground shadow-lg shadow-primary/30 transition hover:brightness-110 disabled:opacity-40 disabled:shadow-none"
+                className="og-gradient flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-primary-foreground shadow-lg shadow-primary/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-40 disabled:shadow-none"
                 aria-label="Send"
               >
-                <Send className="h-4 w-4" />
+                <Send className="h-4 w-4" aria-hidden />
               </button>
             )}
           </div>
-          <div className="flex items-center justify-between px-2 pt-1 text-[10px] text-muted-foreground/80">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 px-1 pt-2 text-[11px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             <span>Enter to send · Shift + Enter for a new line · paste or drop a screenshot</span>
             <span className="hidden sm:inline">Each edit has View changes and Undo</span>
           </div>
@@ -928,4 +929,5 @@ const CHAT_CSS = `
 .og-typing i:nth-child(2){animation-delay:.15s}
 .og-typing i:nth-child(3){animation-delay:.3s}
 @keyframes ogBounce{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-5px);opacity:1}}
+@media(prefers-reduced-motion:reduce){.og-fade,.og-typing i{animation:none}}
 `;
