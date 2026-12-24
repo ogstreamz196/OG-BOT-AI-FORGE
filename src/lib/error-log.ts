@@ -33,7 +33,7 @@ const emit = () => listeners.forEach((l) => l());
 
 function load() {
   try {
-    entries = JSON.parse(localStorage.getItem(KEY) ?? "[]") as ErrorEntry[];
+    entries = (JSON.parse(localStorage.getItem(KEY) ?? "[]") as ErrorEntry[]).map((e) => redact(e)); // older reports too (OF-009)
   } catch {
     entries = [];
   }
@@ -166,11 +166,37 @@ const scheduleFlush = () => {
   flushTimer = setTimeout(() => void flush(), 1500);
 };
 
+// ── privacy (audit OF-009, kit 1.9.26) ───────────────────────────────────────
+// Reports are kept in this browser, read by the local self-repair AI and sent to the drive server, so anything
+// secret-looking is blanked first: sign-in tokens, keys in addresses, emails, tunnel addresses, passwords in URLs.
+const REDACTIONS: [RegExp, string][] = [
+  [/eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, "[token]"],
+  [/\b(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, "$1 [token]"],
+  [/([?&#](?:key|apikey|api_key|token|access_token|refresh_token|secret|password|pass|code|sig|signature)=)[^&\s#"']+/gi, "$1[hidden]"],
+  [/\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp])[-_][A-Za-z0-9_-]{16,}/g, "[key]"],
+  [/(\w+:\/\/)[^\s/:@"']+:[^\s/@"']+@/g, "$1[login]@"],
+  [/https?:\/\/[a-z0-9-]+\.trycloudflare\.com/gi, "https://[tunnel]"],
+  [/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]"],
+];
+
+export function redact<T>(value: T, depth = 0): T {
+  if (typeof value === "string") return REDACTIONS.reduce((s, [re, to]) => s.replace(re, to), value as string) as T;
+  if (depth > 6 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1)) as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = /^(token|access_token|refresh_token|password|secret|api_?key|authorization|cookie)$/i.test(k) ? "[hidden]" : redact(v, depth + 1);
+  }
+  return out as T;
+}
+
 /** Record an error (or a problem shown on screen) with full context. */
 export function report(kind: ErrorEntry["kind"], error: unknown, extra?: Record<string, unknown>): ErrorEntry | null {
-  const message = (error instanceof Error ? `${error.name}: ${error.message}` : typeof error === "string" ? error : JSON.stringify(error)) ?? "unknown";
-  if (!message || /ResizeObserver loop|og-error-log/i.test(message)) return null;
-  const stack = error instanceof Error ? error.stack?.slice(0, 4000) : undefined;
+  const raw = (error instanceof Error ? `${error.name}: ${error.message}` : typeof error === "string" ? error : JSON.stringify(error)) ?? "unknown";
+  if (!raw || /ResizeObserver loop|og-error-log/i.test(raw)) return null;
+  const message = redact(raw);
+  const stack = error instanceof Error ? redact(error.stack?.slice(0, 4000)) : undefined;
+  extra = extra ? redact(extra) : extra;
   const fp = fingerprint(kind, message, stack);
   const now = Date.now();
   let e = entries.find((x) => x.fingerprint === fp);
@@ -178,7 +204,7 @@ export function report(kind: ErrorEntry["kind"], error: unknown, extra?: Record<
     e.count += 1;
     e.last = now;
     e.sent = false;
-    e.detail = { ...(stack ? { stack } : {}), ...(extra ? { extra } : {}), context: context() };
+    e.detail = { ...(stack ? { stack } : {}), ...(extra ? { extra } : {}), context: redact(context()) };
   } else {
     e = {
       fingerprint: fp,
@@ -188,7 +214,7 @@ export function report(kind: ErrorEntry["kind"], error: unknown, extra?: Record<
       first: now,
       last: now,
       build: buildId(),
-      detail: { ...(stack ? { stack } : {}), ...(extra ? { extra } : {}), context: context() },
+      detail: { ...(stack ? { stack } : {}), ...(extra ? { extra } : {}), context: redact(context()) },
     };
     entries.push(e);
     if (entries.length > MAX) entries = entries.slice(-MAX);

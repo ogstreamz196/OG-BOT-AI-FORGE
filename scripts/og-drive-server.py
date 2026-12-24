@@ -23,6 +23,7 @@ import contextlib
 import ctypes
 import hashlib
 import http.client
+import io
 import json
 import os
 import platform
@@ -38,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.25"
+VERSION = "1.9.26"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -86,7 +87,10 @@ def smooth_mode(gpus: list[dict], threads: int | None) -> bool:
     return not gpus and bool(threads) and threads <= SMOOTH_THREADS
 
 ALLOWED_ORIGINS = re.compile(
-    r"^(https://offline\.ogbot\.co\.uk|https://[a-z0-9-]+\.lovable\.app|http://(localhost|127\.0\.0\.1)(:\d+)?)$"
+    # Kit 1.9.26 (audit OF-001): only this studio's own Lovable addresses, not every site on lovable.app.
+    r"^(https://offline\.ogbot\.co\.uk|https://ogcloud\.lovable\.app"
+    r"|https://(id-preview--|preview--)?0b1ce1b7-6fa9-4766-87ba-ee8cb5504134\.lovable\.app"
+    r"|http://(localhost|127\.0\.0\.1)(:\d+)?)$"
 )
 
 sys.path.insert(0, HERE)
@@ -1351,6 +1355,37 @@ def origin_allowed(origin: str | None) -> bool:
     return bool(origin and ALLOWED_ORIGINS.match(origin))
 
 
+def local_host_ok(host: str | None) -> bool:
+    """Kit 1.9.26 (audit OF-001): a local request must be addressed to this computer by name, so a web page
+    can't reach the drive server through a look-alike address (DNS rebinding). Pure + tested."""
+    return bool(re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d{1,5})?", str(host or "").strip().lower()))
+
+
+def local_refusal(headers) -> str | None:
+    """Why a request from this computer is refused, or None. Pure + tested."""
+    if not local_host_ok(headers.get("Host")):
+        return "use 127.0.0.1"
+    origin = headers.get("Origin")
+    if origin is not None and not origin_allowed(origin):
+        return "origin not allowed"  # another website open on this computer
+    return None
+
+
+def token_expiry(token: str) -> float | None:
+    """The `exp` in a sign-in token (read only to shorten the cache; the token is checked with the server). Pure."""
+    import base64
+    try:
+        part = token.split(".")[1]
+        exp = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("exp")
+        return float(exp) if exp else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+TOKEN_CACHE_MAX = 64
+BODY_MAX = 200_000_000  # a request body bigger than this is refused (chat files and AI requests are far smaller)
+
+
 def is_remote(headers) -> bool:
     """Cloudflare adds these to every tunnelled request; local requests never have them."""
     return bool(headers.get("Cf-Connecting-Ip") or headers.get("Cf-Ray"))
@@ -1371,7 +1406,15 @@ def verify_token(token: str, cfg: dict) -> str | None:
         return None
     if email not in [e.lower() for e in cfg["allowed_emails"]]:
         return None
-    _token_cache[token] = (email, now + 300)
+    # Kit 1.9.26 (audit OF-005): never cached past the token's own expiry, and the cache stays small.
+    exp = token_expiry(token)
+    until = min(now + 300, exp) if exp else now + 60
+    for t in [t for t, v in _token_cache.items() if v[1] <= now]:
+        _token_cache.pop(t, None)
+    while len(_token_cache) >= TOKEN_CACHE_MAX:
+        _token_cache.pop(next(iter(_token_cache)), None)
+    if until > now:
+        _token_cache[token] = (email, until)
     return email
 
 
@@ -1425,12 +1468,18 @@ def make_handler(cfg: dict, lan: bool = False):
 
         def allowed(self) -> bool:
             if lan:
-                # The home Wi-Fi door: only the other machine, signed with this machine's home key.
-                if lan_check(lan_load()["key"], self.headers.get("X-OG-LAN"), self.command, self.path):
+                # The home Wi-Fi door: only the other machine, signed with this machine's home key (body included,
+                # each signature used once: kit 1.9.26).
+                if lan_check(lan_load()["key"], self.headers.get("X-OG-LAN"), self.command, self.path,
+                             self.body_bytes(), seen=lan_nonces):
                     return True
                 self.reply(401, {"error": "not linked"})
                 return False
             if not is_remote(self.headers):
+                why = local_refusal(self.headers)
+                if why:
+                    self.reply(403, {"error": why})
+                    return False
                 return True
             if not origin_allowed(self.headers.get("Origin")) and self.headers.get("Origin"):
                 self.reply(403, {"error": "origin not allowed"})
@@ -1442,12 +1491,20 @@ def make_handler(cfg: dict, lan: bool = False):
             self.reply(401, {"error": "sign in with a D.EV account"})
             return False
 
+        def body_bytes(self) -> bytes:
+            """The whole request body, read once and shared (the home door's signature covers it)."""
+            if not hasattr(self, "_body"):
+                n = int(self.headers.get("Content-Length") or 0)
+                self._body = self.rfile.read(n) if 0 < n <= BODY_MAX else b""
+                if n > BODY_MAX:
+                    self.close_connection = True
+            return self._body
+
         def body_json(self) -> dict:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > 2_000_000:  # the biggest honest one is a painted 3D model (Print 3D), well under half of this
-                return {}
+            if int(self.headers.get("Content-Length") or 0) > 2_000_000:
+                return {}  # the biggest honest one is a painted 3D model (Print 3D), well under half of this
             try:
-                return json.loads(self.rfile.read(n) or b"{}")
+                return json.loads(self.body_bytes() or b"{}")
             except Exception:  # noqa: BLE001
                 return {}
 
@@ -1667,7 +1724,8 @@ def make_handler(cfg: dict, lan: bool = False):
             bits = path.split("/")[3:]
             if post and bits:
                 n = int(self.headers.get("Content-Length") or 0)
-                code, body = shelf.put(bits[0], bits[1], self.rfile, n) if shelf and len(bits) == 2 else (404, {"error": "not found"})
+                data = self.body_bytes()
+                code, body = shelf.put(bits[0], bits[1], io.BytesIO(data), n if len(data) == n else -1) if shelf and len(bits) == 2 else (404, {"error": "not found"})
                 self.close_connection = self.close_connection or code != 200  # the rest of the upload may still be coming
                 self.reply(code, body)
             elif shelf is None:
@@ -1732,8 +1790,7 @@ def make_handler(cfg: dict, lan: bool = False):
                     pass
 
         def proxy(self, port: int, target: str):
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else None
+            body = self.body_bytes() or None
             if forge_is_off():
                 # Game mode: say so (503), so the studio moves the call to the other machine.
                 self.reply(503, {"error": "Forge is off on this computer (game mode)", "forge_off": True})
@@ -1806,8 +1863,7 @@ def make_handler(cfg: dict, lan: bool = False):
 
         def lan_relay(self, pid: str, target: str):
             """Pass a studio call on to the other machine over the home Wi-Fi."""
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else None
+            body = self.body_bytes() or None
             peer, key = lan_peer(pid), lan_load()["trust"].get(pid)
             if not peer or not key:
                 self.reply(502, {"error": f"{pid} is not on the home Wi-Fi right now" if not peer else f"{pid} is not linked yet"})
@@ -1816,7 +1872,7 @@ def make_handler(cfg: dict, lan: bool = False):
                 conn = http.client.HTTPConnection(peer["ip"], peer["port"], timeout=900)
                 conn.request(self.command, target, body,
                              {"Content-Type": self.headers.get("Content-Type", "application/json"),
-                              "X-OG-LAN": lan_header(key, self.command, target)})
+                              "X-OG-LAN": lan_header(key, self.command, target, body)})
                 resp = conn.getresponse()
             except OSError:
                 with _lan_lock:
@@ -3165,28 +3221,48 @@ def lan_save(d: dict, path: str = LAN_FILE) -> None:
     os.replace(tmp, path)
 
 
-def lan_sign(key: str, ts: int, method: str, path: str) -> str:
+def lan_sign(key: str, ts: int, method: str, path: str, body: bytes | None = b"", nonce: str = "") -> str:
+    """Kit 1.9.26: the signature covers the time, a one-time nonce, the method, the path and the body."""
     import hashlib
     import hmac
-    return hmac.new(bytes.fromhex(key), f"{ts}\n{method.upper()}\n{path}".encode(), hashlib.sha256).hexdigest()
+    digest = hashlib.sha256(body or b"").hexdigest()
+    msg = f"v2\n{ts}\n{nonce}\n{method.upper()}\n{path}\n{digest}"
+    return hmac.new(bytes.fromhex(key), msg.encode(), hashlib.sha256).hexdigest()
 
 
-def lan_header(key: str, method: str, path: str, now: float | None = None) -> str:
+def lan_header(key: str, method: str, path: str, body: bytes | None = b"", now: float | None = None) -> str:
     ts = int(now if now is not None else time.time())
-    return f"{ts}.{lan_sign(key, ts, method, path)}"
+    nonce = os.urandom(12).hex()
+    return f"{ts}.{nonce}.{lan_sign(key, ts, method, path, body, nonce)}"
 
 
-def lan_check(key: str, header: str | None, method: str, path: str, now: float | None = None) -> bool:
-    """A request on the home door is signed with this machine's key, recently. Pure + tested."""
+lan_nonces: dict[str, float] = {}
+_nonce_lock = threading.Lock()
+
+
+def lan_check(key: str, header: str | None, method: str, path: str, body: bytes | None = b"",
+              now: float | None = None, seen: dict | None = None) -> bool:
+    """A request on the home door is signed with this machine's key, recently, for this body, and only once
+    (when `seen` is given). Pure + tested."""
     import hmac
+    now = now if now is not None else time.time()
     try:
-        ts_s, sig = str(header or "").split(".", 1)
+        ts_s, nonce, sig = str(header or "").split(".", 2)
         ts = int(ts_s)
     except ValueError:
         return False
-    if abs((now if now is not None else time.time()) - ts) > LAN_SKEW_S:
+    if not re.fullmatch(r"[0-9a-f]{24}", nonce) or abs(now - ts) > LAN_SKEW_S:
         return False
-    return hmac.compare_digest(sig, lan_sign(key, ts, method, path))
+    if not hmac.compare_digest(sig, lan_sign(key, ts, method, path, body, nonce)):
+        return False
+    if seen is not None:
+        with _nonce_lock:
+            for n in [n for n, t in seen.items() if t < now]:
+                seen.pop(n, None)
+            if nonce in seen or len(seen) > 5000:
+                return False
+            seen[nonce] = now + 2 * LAN_SKEW_S
+    return True
 
 
 def beacon_body(me: str, trusts: list[str], card: str | None = None) -> bytes:
@@ -3287,7 +3363,7 @@ def hello_targets(seen: dict) -> set[str]:
 
 def lan_request(peer: dict, key: str, method: str, path: str, body: bytes | None = None, timeout: float = 8):
     conn = http.client.HTTPConnection(peer["ip"], peer["port"], timeout=timeout)
-    conn.request(method, path, body, {"Content-Type": "application/json", "X-OG-LAN": lan_header(key, method, path)})
+    conn.request(method, path, body, {"Content-Type": "application/json", "X-OG-LAN": lan_header(key, method, path, body)})
     return conn, conn.getresponse()
 
 

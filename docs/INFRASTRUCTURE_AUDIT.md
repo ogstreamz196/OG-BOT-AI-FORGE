@@ -56,20 +56,20 @@ All ten were still present on 2026-12-24 (line numbers are today's). Status: **c
 
 | ID | Sev | Where (today) | What the source shows | Phase |
 | --- | --- | --- | --- | --- |
-| OF-001 | High | `og-drive-server.py` 1320–1322, 1393–1406 | `allowed()` trusts every request without Cloudflare headers. The port is bound to 127.0.0.1 (no direct LAN access), but there is no `Host` check and no Origin check for local requests, so any web page open on that PC can send side-effecting requests (CSRF with simple POSTs; full read via DNS rebinding). | C |
+| OF-001 (**fixed 1.9.26**) | High | `og-drive-server.py` 1320–1322, 1393–1406 | `allowed()` trusts every request without Cloudflare headers. The port is bound to 127.0.0.1 (no direct LAN access), but there is no `Host` check and no Origin check for local requests, so any web page open on that PC can send side-effecting requests (CSRF with simple POSTs; full read via DNS rebinding). | C |
 | OF-002 | High | `og_self_repair.py` 207, 382–385 | `push_main` defaults to **True**: a passing patch is pushed straight to `main`, which Lovable syncs. | G (gate in C) |
 | OF-003 | High | `og_self_repair.py` 136–160 | Error text, `detail` JSON, hints and source go into the prompt as plain sections, with no untrusted-data framing; the model runs with the repo's GitHub token in reach. | C/G |
 | OF-004 | High | `og-drive-server.py` 1928, 3525–3526, 4267 | cloudflared, ComfyUI and Ollama come from `releases/latest`; custom nodes from `archive/HEAD.zip`; no pinned version or checksum. (Claude added 3525/4267 in kit 1.9.1/1.9.2.) | C |
-| OF-005 | Med | `og-drive-server.py` 1325–1341 | Valid tokens are cached 300 s regardless of the token's own expiry; the cache is unbounded. | C |
+| OF-005 (**fixed 1.9.26**) | Med | `og-drive-server.py` 1325–1341 | Valid tokens are cached 300 s regardless of the token's own expiry; the cache is unbounded. | C |
 | OF-006 | Med | `og-drive-server.py` 300–322 | Files are written one by one straight into the project; an error mid-save leaves a half-written project. Containment uses `realpath` + prefix check (good); no staging, checksum or backup. | D |
 | OF-007 | Med | `src/lib/workspace.ts` 8–46 | Projects live in localStorage; a full quota is caught and ignored (`catch {}`), so work can be lost silently. | D |
 | OF-008 | Med | `public/sw.js` 59–88 | Every navigation response, including 404/500, overwrites the cached "/" shell; every same-origin GET is cached with no size bound. | H |
-| OF-009 | Med | `src/lib/error-log.ts` 82, 173–181 | Reports keep stack traces, connector URLs and context with no redaction before storage, AI processing or upload. | C |
+| OF-009 (**fixed 1.9.26**) | Med | `src/lib/error-log.ts` 82, 173–181 | Reports keep stack traces, connector URLs and context with no redaction before storage, AI processing or upload. | C |
 | OF-010 | Med | `og_self_repair.py` 380, 409, 460–472 | The branch push's exit code is ignored; `pushed_branch` is recorded as "fixed"; a revert whose push failed still marks the repair "undone"/"reverted". | G |
 
 **More found in Phase A** (to fix in the phase shown):
 
-- A1 (C): the LAN signature covers time, method and path, **not the body**, and a captured request can be replayed within `LAN_SKEW_S` (no nonce).
+- A1 (C, **fixed 1.9.26**): the LAN signature covers time, method and path, **not the body**, and a captured request can be replayed within `LAN_SKEW_S` (no nonce).
 - A2 (B, **fixed in kit 1.9.25**): **FORGE OFF did not survive a restart**: `forge_is_off` deletes the flag when the computer booted after it was written. The directive requires OFF to persist.
 - A3 (B, **mostly fixed in kit 1.9.25**, see `docs/FORGE_LIFECYCLE.md` for what's left): FORGE OFF frees Ollama and ComfyUI and sets the power plan to Balanced, but doesn't stop queued jobs, the self-repair loop, beast-model downloads or watchdogs explicitly, doesn't verify that memory was released, and has no STARTING/READY/BUSY/STOPPING/DEGRADED/ERROR states. It also sets "handheld" power rather than restoring the plan Forge replaced.
 - A4 (A): no CI on pull requests, Python untested in CI, no `permissions:` blocks.
