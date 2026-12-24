@@ -280,10 +280,14 @@ try {
           // browser. Create a synthetic local project, inspect the real edit card, and
           // exercise Undo; never invoke an AI service, production account or device.
           await page.goto(base, { waitUntil: "domcontentloaded" });
+          // The local-only dev entry appears only after client hydration. Do not click
+          // the server-rendered Build button before its React handler is ready.
+          await page.getByRole("button", { name: "Dev workbench", exact: true }).waitFor({ timeout: 30_000 });
           {
             const buildEntry = page.getByRole("button", { name: "Build", exact: true });
             await buildEntry.waitFor({ timeout: 30_000 });
             await buildEntry.click();
+            await page.waitForFunction(() => document.querySelector('button[aria-label="Build"][aria-current="page"]'));
             const showBuildChat = page.getByRole("tab", { name: "Show Chat", exact: true });
             await showBuildChat.waitFor({ timeout: 30_000 });
             await showBuildChat.click();
@@ -500,6 +504,9 @@ try {
             "isolated Dev context must never register a service worker");
           assert.deepEqual(exceptions, [], "uncaught Dev browser exceptions");
           assert.deepEqual(assets, [], "broken local Dev assets");
+        } catch (error) {
+          await shot("isolated-build-dev-failure").catch(() => {});
+          throw error;
         } finally {
           await context.close();
         }
