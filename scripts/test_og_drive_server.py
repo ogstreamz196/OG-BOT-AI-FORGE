@@ -1544,6 +1544,109 @@ class PrintDeskTests(unittest.TestCase):
             return types.SimpleNamespace(returncode=0, stdout="", stderr="")
         self.desk._run = run
 
+    # ── kit 1.9.28: the Pocket makes the whole model itself ──
+    def test_frame_views_like_the_studio(self):
+        f = ogp.frame_views([{"x": 100, "y": 50, "w": 200, "h": 400}, {"x": 0, "y": 0, "w": 400, "h": 400}])
+        tall = 1024 / 1.1 / 1.0  # the widest view is square
+        self.assertAlmostEqual(f[0]["scale"], tall / 400)
+        self.assertAlmostEqual(f[0]["dx"], 512 - 200 * tall / 400)
+        self.assertAlmostEqual(f[1]["dy"], 512 - 200 * tall / 400)
+        self.assertTrue(ogp.touches_edge({"x": 0, "y": 10, "w": 5, "h": 5}, 1000, 1000))
+        self.assertFalse(ogp.touches_edge({"x": 10, "y": 10, "w": 5, "h": 5}, 1000, 1000))
+
+    def test_node_file_and_errors(self):
+        h = {"outputs": {"mask0": {"images": [{"filename": "m.png", "subfolder": "", "type": "temp"}]},
+                         "save": {"3d": [{"filename": "a.glb", "subfolder": "3d", "type": "output"}]}},
+             "status": {"completed": False, "messages": [["execution_error", {"exception_message": "CUDA out of memory"}]]}}
+        self.assertEqual(ogp.node_file(h, "mask0")["filename"], "m.png")
+        self.assertEqual(ogp.node_file(h, "save")["filename"], "a.glb")
+        self.assertIsNone(ogp.node_file(h, "nope"))
+        self.assertTrue(ogp.out_of_memory(ogp.comfy_error(h)))
+
+    def test_cut_photos(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("PIL not here (it is in ComfyUI's Python)")
+        photo, mask, out = (os.path.join(self.d, n) for n in ("p.png", "m.png", "o.png"))
+        Image.new("RGB", (1200, 1200), (200, 10, 10)).save(photo)
+        m = Image.new("L", (600, 600), 0)
+        m.paste(255, (150, 100, 450, 500))
+        m.save(mask)
+        got = ogp.cut_photos([{"photo": photo, "mask": mask, "out": out, "label": "Front"}])
+        self.assertTrue(got["ok"], got)
+        img = Image.open(out)
+        self.assertEqual(img.size, (1024, 1024))
+        self.assertEqual(img.getpixel((5, 5)), (0, 0, 0))        # background black
+        self.assertEqual(img.getpixel((512, 512))[0] > 150, True)  # the object, centred
+        Image.new("L", (600, 600), 0).save(mask)
+        self.assertIn("doesn't stand out in the front", ogp.cut_photos([{"photo": photo, "mask": mask, "out": out, "label": "Front"}])["error"])
+
+    def make_body(self, tries=2):
+        return {"make": {"photos": [{"id": "front", "file": "og-print-abc123-front.png", "cut": "og-print-abc123-front-cut.png",
+                                     "label": "Front"}],
+                         "cutout": {"g": 1}, "shapes": [[{"full": n}, {"medium": n}] for n in range(tries)],
+                         "height_mm": 100, "printer": "fdm"}}
+
+    def test_make_refuses_bad_input(self):
+        self.fake_comfy({"ok": True})
+        b = self.make_body()
+        b["make"]["photos"][0]["file"] = "../../secret.png"
+        self.assertEqual(self.desk.start(b)[0], 400)
+        b = self.make_body()
+        b["make"]["printer"] = "nope"
+        self.assertEqual(self.desk.start(b)[0], 400)
+        b = self.make_body(0)
+        self.assertEqual(self.desk.start(b)[0], 400)
+
+    def test_make_runs_every_step_on_this_computer(self):
+        import json, types
+        self.fake_comfy({"ok": True, "reasons": [], "notes": ["checked"]})
+        inp, tmp = os.path.join(self.desk.comfy, "input"), os.path.join(self.desk.comfy, "temp")
+        os.makedirs(inp); os.makedirs(tmp)
+        open(os.path.join(inp, "og-print-abc123-front.png"), "w").close()
+        open(os.path.join(tmp, "m.png"), "w").close()
+        queued, real_run = [], self.desk._run
+
+        def comfy(path, body=None, timeout=30):
+            if path == "/prompt":
+                queued.append(body["prompt"])
+                return {"prompt_id": f"p{len(queued)}"}
+            pid = path.rsplit("/", 1)[-1]
+            g = queued[int(pid[1:]) - 1]
+            if g == {"g": 1}:
+                return {pid: {"status": {"completed": True}, "outputs": {"mask0": {"images": [{"filename": "m.png", "subfolder": "", "type": "temp"}]}}}}
+            if "full" in g and g["full"] == 0:  # the first try runs out of memory at full detail
+                return {pid: {"status": {"completed": False, "messages": [["execution_error", {"exception_message": "out of memory"}]]}}}
+            return {pid: {"status": {"completed": True}, "outputs": {"save": {"3d": [{"filename": "a.glb", "subfolder": "3d", "type": "output"}]}}}}
+
+        def run(args, timeout):
+            if "--cut" in args:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps({"ok": True, "notes": ["edge"]}), stderr="")
+            return real_run(args, timeout)
+        self.desk._run = run
+        with mock.patch.object(ogp, "comfy_json", comfy):
+            self.desk.poll_s = 0
+            code, b = self.desk.start(self.make_body())
+            self.assertEqual(code, 200)
+            self.assertEqual(self.desk.start(self.make_body())[0], 409)  # one at a time
+            j = self.wait(b["id"])
+        self.assertTrue(j["report"]["ok"], j)
+        self.assertIn("edge", j["report"]["notes"])
+        self.assertTrue(any("medium detail" in n for n in j["report"]["notes"]))
+        self.assertEqual(queued[1:3], [{"full": 0}, {"medium": 0}])  # fell back, then passed: no second try
+        self.assertEqual(len(queued), 3)
+        self.assertTrue(self.desk.file(b["id"], "preview.stl"))
+
+    def test_make_stops_when_asked(self):
+        self.fake_comfy({"ok": True})
+        os.makedirs(os.path.join(self.desk.comfy, "input"))
+        with mock.patch.object(ogp, "comfy_json", lambda p, b=None, timeout=30: {"prompt_id": "p1"} if p == "/prompt" else {}):
+            self.desk.poll_s = 0
+            code, b = self.desk.start(self.make_body(), lambda: True)
+            j = self.wait(b["id"])
+        self.assertEqual((j["report"]["ok"], j["report"]["status"]), (False, "stopped"))
+
     def test_only_meshys_file_host(self):
         self.assertTrue(ogp.meshy_url_ok("https://assets.meshy.ai/a/model.glb?Expires=1"))
         for bad in ("http://assets.meshy.ai/a.glb", "https://assets.meshy.ai.evil.com/a", "https://evil@assets.meshy.ai/a",

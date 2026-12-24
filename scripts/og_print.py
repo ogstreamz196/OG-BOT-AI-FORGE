@@ -682,6 +682,102 @@ def download(url: str, path: str, size: int, sha: str, progress=lambda n: None, 
     os.replace(part, path)
 
 
+# ── Kit 1.9.28: the Pocket makes the whole model itself (the owner, 2026-12-24: "Jobs from my phone should get sent to
+# laptop to be processed"). The studio uploads the photos and sends the recipe; nothing more is asked of the phone.
+COMFY = "http://127.0.0.1:8188"
+MAKE_NAME = re.compile(r"^og-print-[0-9a-z]{4,16}-(front|right|back|left|top)(-cut)?\.png$")
+
+
+def mask_box(on, w: int, h: int):
+    """Where the object is in a mask (a w*h grid of booleans, numpy). None when nothing or everything. Like maskBox."""
+    n = int(on.sum())
+    if n < w * h * 0.005 or n > w * h * 0.98:
+        return None
+    import numpy as np
+    ys, xs = np.nonzero(on)
+    return {"x": int(xs.min()), "y": int(ys.min()), "w": int(xs.max() - xs.min() + 1), "h": int(ys.max() - ys.min() + 1)}
+
+
+def touches_edge(b: dict, w: int, h: int) -> bool:
+    m = max(2, round(min(w, h) * 0.004))
+    return b["x"] < m or b["y"] < m or b["x"] + b["w"] > w - m or b["y"] + b["h"] > h - m
+
+
+def frame_views(boxes: list[dict], size: int = 1024, pad: float = 1.1) -> list[dict]:
+    """Same framing as frameViews in src/lib/print3d.ts: square, centred, one scale for every view. Pure + tested."""
+    widest = max([1.0] + [b["w"] / b["h"] for b in boxes])
+    tall = size / pad / widest
+    out = []
+    for b in boxes:
+        scale = tall / b["h"]
+        out.append({"scale": scale, "dx": size / 2 - (b["x"] + b["w"] / 2) * scale, "dy": size / 2 - (b["y"] + b["h"] / 2) * scale})
+    return out
+
+
+def cut_photos(items: list[dict]) -> dict:
+    """items: {photo, mask, out, label}. Writes each object cut out on black, framed for the shape model.
+    Returns {ok, notes} or {ok: False, error}. Needs PIL + numpy (ComfyUI's own Python)."""
+    import numpy as np
+    from PIL import Image
+    photos, masks, boxes, notes = [], [], [], []
+    for it in items:
+        photo = Image.open(it["photo"]).convert("RGB")
+        mask = Image.open(it["mask"]).convert("L").resize(photo.size, Image.BILINEAR)
+        w, h = photo.size
+        box = mask_box(np.asarray(mask) > 127, w, h)
+        side = str(it.get("label") or "").lower()
+        if not box:
+            return {"ok": False, "error": f"The object doesn't stand out in the {side} photo. Use a plain background and fill the frame with it."}
+        if touches_edge(box, w, h):
+            notes.append(f"The object reaches the edge of the {side} photo, so that part may come out cut off.")
+        if max(box["w"], box["h"]) < 900:
+            notes.append(f"The object is only {max(box['w'], box['h'])} pixels big in the {side} photo, so fine detail is lost. "
+                         "Take it closer, or send the original file instead of a chat copy.")
+        photos.append(photo)
+        masks.append(mask)
+        boxes.append(box)
+    for it, photo, mask, f in zip(items, photos, masks, frame_views(boxes)):
+        rgba = photo.copy()
+        rgba.putalpha(mask)
+        size = (max(1, round(photo.width * f["scale"])), max(1, round(photo.height * f["scale"])))
+        scaled = rgba.resize(size, Image.LANCZOS)
+        out = Image.new("RGB", (1024, 1024), (0, 0, 0))
+        out.paste(scaled, (round(f["dx"]), round(f["dy"])), scaled)
+        out.save(it["out"])
+    return {"ok": True, "notes": notes}
+
+
+def comfy_json(path: str, body: dict | None = None, timeout: float = 30):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(COMFY + path, data=data, headers={"Content-Type": "application/json"} if data else {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else {}
+
+
+def node_file(history: dict, node: str) -> dict | None:
+    """The first file a ComfyUI node saved (like nodeFiles). Pure + tested."""
+    for key in ("images", "3d", "meshes", "files"):
+        files = (((history or {}).get("outputs") or {}).get(node) or {}).get(key) or []
+        if files and isinstance(files[0], dict) and files[0].get("filename"):
+            return files[0]
+    for v in (((history or {}).get("outputs") or {}).get(node) or {}).values():
+        if isinstance(v, list) and v and isinstance(v[0], dict) and v[0].get("filename"):
+            return v[0]
+    return None
+
+
+def comfy_error(history: dict) -> str:
+    for m in ((history or {}).get("status") or {}).get("messages") or []:
+        if isinstance(m, list) and len(m) > 1 and m[0] == "execution_error":
+            return str((m[1] or {}).get("exception_message") or "the image engine stopped")[:300]
+    return ""
+
+
+def out_of_memory(error: str) -> bool:
+    return bool(re.search(r"out of memory", error or "", re.I))
+
+
 class PrintDesk:
     """Print Studio on this computer: one-time setup (downloads) and one print check at a time."""
 
@@ -696,6 +792,7 @@ class PrintDesk:
         self.jobs: dict[str, dict] = {}
         self.setting_up = False
         self.progress: dict = {}
+        self.poll_s = 1.5  # how often a make looks at ComfyUI
 
     # one-time setup
     def missing(self) -> list[tuple]:
@@ -835,9 +932,11 @@ class PrintDesk:
             self.jobs[jid] = {"state": "done", "report": {
                 "ok": False, "status": "blocked", "reasons": [f"It stopped: {str(e)[:200]}"], "notes": []}}
 
-    def start(self, b: dict) -> tuple[int, dict]:
+    def start(self, b: dict, stopped=lambda: False) -> tuple[int, dict]:
         if isinstance(b.get("style"), dict):
             return self.start_style(b["style"])
+        if isinstance(b.get("make"), dict):
+            return self.start_make(b["make"], stopped)
         printer = b.get("printer")
         try:
             height = float(b.get("height_mm") or 0)
@@ -863,6 +962,131 @@ class PrintDesk:
             self.jobs[jid] = {"state": "running", "step": "Starting"}
         threading.Thread(target=self._check, args=(jid, url, src, height, printer), daemon=True).start()
         return 200, {"id": jid, "state": "running"}
+
+    def start_make(self, m: dict, stopped=lambda: False) -> tuple[int, dict]:
+        """The whole model on this computer: cut-out, shape tries, check. `m`: photos [{id, file, cut, label}],
+        cutout (graph), shapes ([[full, medium], ...] one pair per try), height_mm, printer."""
+        printer = m.get("printer")
+        try:
+            height = float(m.get("height_mm") or 0)
+        except (TypeError, ValueError):
+            height = 0
+        photos = m.get("photos") if isinstance(m.get("photos"), list) else []
+        shapes = m.get("shapes") if isinstance(m.get("shapes"), list) else []
+        if printer not in MIN_WALL_MM or not 5 <= height <= 1000:
+            return 400, {"error": "printer must be h3c, h3c_fine, fdm, sla or full_color; height 5 to 1000 mm"}
+        if not 1 <= len(photos) <= 5 or not 1 <= len(shapes) <= 5 or not isinstance(m.get("cutout"), dict):
+            return 400, {"error": "send 1 to 5 photos, the cut-out and 1 to 5 tries"}
+        for p in photos:
+            if not isinstance(p, dict) or not MAKE_NAME.match(os.path.basename(str(p.get("file", "")))) \
+                    or not MAKE_NAME.match(str(p.get("cut", ""))) or not str(p.get("cut", "")).endswith("-cut.png"):
+                return 400, {"error": "unexpected photo names"}
+        if not all(isinstance(t, list) and 1 <= len(t) <= 2 and all(isinstance(g, dict) for g in t) for t in shapes):
+            return 400, {"error": "each try is one or two graphs"}
+        if not os.path.exists(self.python):
+            return 503, {"error": "Print Studio needs the computer with ComfyUI (beast mode)."}
+        with self.lock:
+            if any(j["state"] == "running" for j in self.jobs.values()):
+                return 409, {"error": "Another model is being made or checked. Try again when it's finished."}
+            jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
+            self.jobs[jid] = {"state": "running", "step": "Starting on the Pocket 4"}
+        threading.Thread(target=self._make, args=(jid, m, photos, shapes, height, printer, stopped), daemon=True).start()
+        return 200, {"id": jid, "state": "running"}
+
+    def _comfy_run(self, jid: str, graph: dict, label: str, stopped) -> dict:
+        pid = comfy_json("/prompt", {"prompt": graph, "client_id": "og-print-make"})["prompt_id"]
+        t0 = time.time()
+        while True:
+            time.sleep(self.poll_s)
+            if stopped():
+                try:
+                    comfy_json("/queue", {"delete": [pid]})
+                    comfy_json("/interrupt", {})
+                except Exception:  # noqa: BLE001
+                    pass
+                raise InterruptedError("Stopped.")
+            self.jobs[jid]["step"] = f"{label} · {int(time.time() - t0)} s"
+            try:
+                h = (comfy_json(f"/history/{pid}") or {}).get(pid)
+            except Exception:  # noqa: BLE001 — ComfyUI busy or restarting: keep waiting
+                h = None
+            if h and (h.get("status") or {}).get("completed") is not None or (h and h.get("outputs")):
+                return {"history": h, "error": comfy_error(h)}
+            if time.time() - t0 > 40 * 60:
+                raise TimeoutError("The image engine took over 40 minutes. Try again.")
+
+    def _comfy_path(self, f: dict) -> str | None:
+        folder = {"output": "output", "temp": "temp", "input": "input"}.get(str(f.get("type") or "output"))
+        return inside(os.path.join(self.comfy, folder), str(f.get("subfolder") or ""), str(f.get("filename") or "")) if folder else None
+
+    def _make(self, jid: str, m: dict, photos: list, shapes: list, height: float, printer: str, stopped) -> None:
+        job, out = self.jobs[jid], os.path.join(self.out, jid)
+        notes: list[str] = []
+        try:
+            os.makedirs(out, exist_ok=True)
+            cut = self._comfy_run(jid, m["cutout"], "Finding the object in your photos", stopped)
+            if cut["error"]:
+                raise RuntimeError(cut["error"])
+            items = []
+            for i, p in enumerate(photos):
+                f = node_file(cut["history"], f"mask{i}")
+                mask = f and self._comfy_path(f)
+                photo = inside(os.path.join(self.comfy, "input"), str(p["file"]))
+                if not mask or not photo or not os.path.isfile(mask) or not os.path.isfile(photo):
+                    raise RuntimeError("The cut-out didn't come back from ComfyUI. Try again.")
+                items.append({"photo": photo, "mask": mask, "label": str(p.get("label") or p.get("id") or ""),
+                              "out": os.path.join(self.comfy, "input", str(p["cut"]))})
+            job["step"] = "Cutting out the object"
+            spec = os.path.join(out, "cut.json")
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump(items, fh)
+            r = self._run(["--cut", spec], 300)
+            got = json.loads((r.stdout or "").strip().splitlines()[-1]) if (r.stdout or "").strip() else {}
+            if not got.get("ok"):
+                raise RuntimeError(got.get("error") or "The cut-out step stopped: " + (r.stderr or "")[-200:])
+            notes += got.get("notes") or []
+            best, best_score = None, -1.0
+            for n, pair in enumerate(shapes, 1):
+                label = f"Try {n} of {len(shapes)} · " if len(shapes) > 1 else ""
+                made = self._comfy_run(jid, pair[0], f"{label}Building the shape", stopped)
+                if made["error"] and out_of_memory(made["error"]) and len(pair) > 1:
+                    notes.append("The card ran out of memory at full detail, so this was made at medium detail.")
+                    made = self._comfy_run(jid, pair[1], f"{label}Building the shape at medium detail", stopped)
+                if made["error"]:
+                    if n == len(shapes) and best is None:
+                        raise RuntimeError("The card ran out of memory. Close other GPU apps on the laptop and try again."
+                                           if out_of_memory(made["error"]) else made["error"])
+                    continue
+                f = node_file(made["history"], "save")
+                glb = f and self._comfy_path(f)
+                if not glb or not os.path.isfile(glb):
+                    continue
+                job["step"] = f"{label}Checking and repairing"
+                tdir = os.path.join(out, f"try{n}")
+                os.makedirs(tdir, exist_ok=True)
+                self._run(["--src", glb, "--out", tdir, "--height-mm", str(height), "--printer", printer], JOB_TIMEOUT_S)
+                with open(os.path.join(tdir, "report.json"), encoding="utf-8") as fh:
+                    rep = json.load(fh)
+                score = (1.0 if rep.get("ok") else 0.0) - 0.01 * len(rep.get("reasons") or [])
+                if score > best_score:
+                    best, best_score = (tdir, rep), score
+                if rep.get("ok"):
+                    break  # a passing model: no need to wait for more tries
+            if best is None:
+                raise RuntimeError("ComfyUI finished without a model. Try again.")
+            for name in os.listdir(best[0]):
+                shutil.copy2(os.path.join(best[0], name), os.path.join(out, name))
+            rep = best[1]
+            rep["notes"] = notes + list(rep.get("notes") or [])
+            with open(os.path.join(out, "report.json"), "w", encoding="utf-8") as fh:
+                json.dump(rep, fh, indent=1)
+            self.jobs[jid] = {"state": "done", "report": rep}
+        except Exception as e:  # noqa: BLE001
+            stop = isinstance(e, InterruptedError)
+            if not stop:
+                self.log(f"Print 3D make failed: {e}")
+            self.jobs[jid] = {"state": "done", "report": {"ok": False, "status": "stopped" if stop else "blocked",
+                                                          "reasons": [str(e)[:300]], "notes": notes}}
 
     def _check(self, jid: str, url: str, src: str | None, height: float, printer: str) -> None:
         job, out = self.jobs[jid], os.path.join(self.out, jid)
@@ -914,6 +1138,7 @@ class PrintDesk:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--setup", action="store_true")
+    ap.add_argument("--cut", help="a JSON list of {photo, mask, out, label}: cut the object out of each photo")
     ap.add_argument("--src")
     ap.add_argument("--style", help="a style file; --src is then the folder of the checked model")
     ap.add_argument("--out")
@@ -924,6 +1149,14 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.setup:
         return setup()
+    if a.cut:
+        try:
+            with open(a.cut, encoding="utf-8") as fh:
+                got = cut_photos(json.load(fh))
+        except Exception as e:  # noqa: BLE001
+            got = {"ok": False, "error": f"The cut-out step stopped: {str(e)[:200]}"}
+        print(json.dumps(got))
+        return 0 if got.get("ok") else 2
     if not a.src or not a.out:
         ap.error("--src and --out are needed")
     if not 5 <= a.height_mm <= 1000:

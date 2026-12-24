@@ -267,6 +267,20 @@ export async function checkModel(
   return printJob(base, { ...model, height_mm: heightMm, printer, session }, onStep, signal);
 }
 
+/**
+ * Kit 1.9.28: the Pocket 4 makes the whole model itself (cut-out, shape tries, check), so the phone or laptop that
+ * asked can sleep or close; Job history and the chat open the finished model on any device.
+ */
+export type MakeBody = {
+  photos: { id: ViewId; file: string; cut: string; label: string }[];
+  cutout: Graph;
+  shapes: Graph[][];
+  height_mm: number;
+  printer: PrinterId;
+};
+export const makeModel = (base: string, make: MakeBody, onStep: (s: string) => void, signal?: AbortSignal, session?: string) =>
+  printJob(base, { make, session }, onStep, signal);
+
 /** Build the coloured, textured, based version of a model that passed. */
 export const styleModel = (base: string, style: StyleBody, onStep: (s: string) => void, signal?: AbortSignal, session?: string) => printJob(base, { style, session }, onStep, signal);
 
