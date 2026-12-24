@@ -525,6 +525,8 @@ try {
           const refresh = page.getByRole("button", { name: "Refresh installed models", exact: true });
           await page.getByText("engine offline", { exact: true }).waitFor();
           await targetBox(refresh, "refresh models");
+          await checkLayout(page, name + " model overview");
+          await shot("settings-models-overview");
           const coding = page.getByRole("region", { name: "Coding models", exact: true });
           const modelRoles = ["Coding", "Reasoning", "Writing & chat", "Strict JSON", "Vision", "Embeddings", "Image", "Music"];
           const modelGroups = modelRoles.map(role => page.getByRole("region", { name: role + " models", exact: true }));
