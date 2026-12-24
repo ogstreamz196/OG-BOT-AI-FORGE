@@ -1,9 +1,9 @@
-name: Forge Signature verification
+name: Forge appearance verification
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/forge-appearance-synced]
+    branches: [main, feature/forge-original-colours]
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
             sleep 2
           done
           curl --silent --fail http://127.0.0.1:4173/ >/dev/null
-          PLAYWRIGHT_MODULE="$RUNNER_TEMP/forge-visual/node_modules/playwright" node tests/browser/verify-signature.mjs
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/forge-visual/node_modules/playwright" node tests/browser/verify-appearance.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
