@@ -10,9 +10,12 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
 ## Recent visual handover (2026-12-24)
+
+- **PR #30**: Dev Workbench original-palette presentation, compact readable mode cards, 44px labelled editor/toolbar targets, independent keyboard-operable file close buttons, short-screen scroll reachability, and accessible long file names. No generation/model/chat/drive/file/preview/security behavior, theme switch, or deployment workflow changed. Runtime and isolated appearance verification head `dc77cbf` passed [run 51580563642](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51580563642): TypeScript, 391 Vitest tests, production build, three responsive Chromium profiles, 23 screenshots manually reviewed (artifact `17765666644`), real synthetic file create/edit/preview/keyboard close, Chat/Split, no network mutation or browser exceptions. A separate local-only Dev context keeps sandboxed iframe testing isolated and asserts zero service-worker registrations; original appearance guard retained. Final exact branch reruns CI after additional sample/tab evidence and handover. Cloudflare deploy and independent live check remain separate gates; no real account, model, drive or device was connected.
 
 - **PR #29**: original-palette Create workspace and Machines Settings polish, scoped to layout, hierarchy, spacing, keyboard focus and responsive cards. No alternate appearance, control changes or infrastructure. TypeScript, 391 unit tests, build and screenshots at 390×844 / 844×390 / 1440×900 passed on initial head `111730f` (CI run [51494176034](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51494176034)); all six screenshots reviewed. Final code/test head `805282c` passed [run 51494619934](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51494619934), including scroll reachability and 44px setup action sizing; all nine final screenshots manually reviewed (artifact `17730622056`). Cloudflare deploy and live custom-domain check are separate release gates. Physical machines not switched during UI verification.
 - **[dev/Claude] Forge reply safety follow-up:** `forgeReplyText` currently reaches “Off: memory freed, ready for gaming” after a successful response with no `still_running`/kept model when `released` is omitted (only explicit false is rejected). Review whether the API contract should require `released: true` for that message; preserve existing retained OG SIGNAL ENGINE model and still-running messages and add behavioral tests. UI PR #29 does not modify this helper, behavior, or its tests.
@@ -172,7 +175,7 @@ These are built and unit-tested but have never run on Windows / the real RTX 508
 - [ ] Run Prettier over the repo (213 formatting-only lint errors) and fix the 2 real ones
       (`no-useless-escape` in Workbench).
 - [ ] Split CodeMirror into its own chunk (bundle size warning) while keeping it cached offline.
-- [ ] Fix nested close buttons inside Dev Workbench file tabs (accessibility).
+- [x] Fix inaccessible close icons inside Dev Workbench file tabs (PR #30; separate keyboard-operable controls).
 - [ ] Windows CI job: run `test_og_drive_server.py` and PSScriptAnalyzer on the drive scripts.
 - [ ] Rewrite `README.md` for OFFLINE FORGE (still describes the earlier build).
 - [ ] PWA / favicon / social preview image from the OGSTREAMZ artwork.
