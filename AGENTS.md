@@ -352,6 +352,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   is brought inside. Only a request with nothing to make is refused.
   Kit 1.9.37: a refused `/og/print` shows what arrived (bytes, encoding, type, keys) in the error itself. Kit 1.9.38: `body_json(limit)`;
   the job inbox reads up to `BODY_MAX` because a queued job carries its photos (a 2 MB cap read it as empty: "kind must be print").
+  Kit 1.9.40 (the cause of "got 1564779 of 22457"): one handler object serves every request on a kept-open connection, and
+  `body_bytes` kept the first body for all of them. `handle_one_request` now forgets it before each request and clears a body
+  nobody read. Never keep per-request state on the handler without resetting it there. Test:
+  `test_each_request_on_a_kept_open_connection_gets_its_own_body`.
 - **Self-repair key box (kit 1.9.39; the owner, 2026-12-24: "Build the paste-in key box").** Settings → Machines → "OG BOT
   self-repair key" (`SelfRepairKey` in Machines.tsx): one paste, sent to each PC's `POST /og/repair/key {token}` over its encrypted
   link (`keyRoute`: a home Wi-Fi peer is reached by its `public_url`; the Wi-Fi door refuses this route). `SelfRepair.set_key`

@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.39"
+VERSION = "1.9.40"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1526,6 +1526,23 @@ def make_handler(cfg: dict, lan: bool = False):
 
         def log_message(self, fmt, *args):  # quiet
             pass
+
+        def handle_one_request(self):
+            """Kit 1.9.40: one handler serves every request on a kept-open connection, so the body kept by body_bytes() must not
+            outlive its request: the next one was given the previous body ("got 1564779 of 22457", owner, 24 Dec)."""
+            self.__dict__.pop("_body", None)
+            super().handle_one_request()
+            if self.close_connection or hasattr(self, "_body"):
+                return
+            # Answered without reading the body: clear it, or it would be taken for the start of the next request.
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if self.headers.get("Transfer-Encoding") or not 0 <= n <= 2_000_000:
+                self.close_connection = True
+            elif n:
+                self.rfile.read(n)
 
         def cors(self):
             origin = self.headers.get("Origin")

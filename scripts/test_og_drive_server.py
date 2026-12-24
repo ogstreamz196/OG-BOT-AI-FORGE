@@ -1940,6 +1940,32 @@ class PrintDeskTests(unittest.TestCase):
             srv.shutdown(); srv.server_close()
             ogds._print["desk"] = old; ogds.forge_is_off = off
 
+    def test_each_request_on_a_kept_open_connection_gets_its_own_body(self):
+        """Kit 1.9.40: the browser reuses its connection, and the next request was given the previous body."""
+        import http.client, threading
+        seen = []
+        desk = mock.Mock()
+        desk.start = lambda b, stopped=None: (seen.append(b.get("make")), (200 if b.get("make") else 400, {}))[1]
+        with mock.patch.object(ogds, "print_desk", lambda: desk), mock.patch.object(ogds, "job_book", lambda: None), \
+                mock.patch.object(ogds, "forge_is_off", lambda: False), mock.patch.object(ogds, "log", lambda *a: None):
+            srv = ogds.QuietServer(("127.0.0.1", 0), ogds.make_handler({**ogds.DEFAULT_CONFIG}))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            try:
+                def post(path, body):
+                    conn.request("POST", path, body)
+                    r = conn.getresponse(); r.read()
+                    return r.status
+                self.assertEqual(post("/og/print", b"\xff" * 1_564_779), 400)  # a photo upload, not JSON
+                sock = conn.sock
+                self.assertEqual(post("/og/print", b'{"make": {"n": 1}}'), 200)
+                self.assertEqual(post("/og/nope", b'{"make": {"n": 2}}'), 404)  # answered without reading the body
+                self.assertEqual(post("/og/print", b'{"make": {"n": 3}}'), 200)
+                self.assertIs(conn.sock, sock)  # all on the one connection
+                self.assertEqual(seen, [None, {"n": 1}, {"n": 3}])
+            finally:
+                conn.close(); srv.shutdown(); srv.server_close()
+
     def test_downloads_resume_and_are_verified(self):
         import hashlib, io
         data = os.urandom(5000); sha = hashlib.sha256(data).hexdigest()
