@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.34"
+VERSION = "1.9.35"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1450,6 +1450,30 @@ TOKEN_CACHE_MAX = 64
 BODY_MAX = 200_000_000  # a request body bigger than this is refused (chat files and AI requests are far smaller)
 
 
+def read_chunked(f, limit: int):
+    """A chunked request body (Transfer-Encoding: chunked), or None when it's broken or over `limit`. Pure + tested."""
+    out = bytearray()
+    while True:
+        line = f.readline(1026)
+        if not line.endswith(b"\n"):
+            return None
+        try:
+            n = int(line.split(b";", 1)[0].strip() or b"x", 16)
+        except ValueError:
+            return None
+        if n < 0 or len(out) + n > limit:
+            return None
+        if n == 0:
+            while True:  # trailers, then the blank line that ends the body
+                t = f.readline(8192)
+                if t in (b"\r\n", b"\n", b""):
+                    return bytes(out)
+        data = f.read(n)
+        if len(data) != n or f.readline(3) not in (b"\r\n", b"\n"):
+            return None
+        out += data
+
+
 def is_remote(headers) -> bool:
     """Cloudflare adds these to every tunnelled request; local requests never have them."""
     return bool(headers.get("Cf-Connecting-Ip") or headers.get("Cf-Ray"))
@@ -1558,6 +1582,12 @@ def make_handler(cfg: dict, lan: bool = False):
         def body_bytes(self) -> bytes:
             """The whole request body, read once and shared (the home door's signature covers it)."""
             if not hasattr(self, "_body"):
+                if "chunked" in str(self.headers.get("Transfer-Encoding") or "").lower():
+                    # Kit 1.9.35: a body can arrive in chunks with no length (through the tunnel); it was read as empty.
+                    self._body = read_chunked(self.rfile, BODY_MAX)
+                    if self._body is None:
+                        self._body, self.close_connection = b"", True
+                    return self._body
                 n = int(self.headers.get("Content-Length") or 0)
                 self._body = self.rfile.read(n) if 0 < n <= BODY_MAX else b""
                 if n > BODY_MAX:
@@ -1565,7 +1595,7 @@ def make_handler(cfg: dict, lan: bool = False):
             return self._body
 
         def body_json(self) -> dict:
-            if int(self.headers.get("Content-Length") or 0) > 2_000_000:
+            if int(self.headers.get("Content-Length") or 0) > 2_000_000 or len(self.body_bytes()) > 2_000_000:
                 return {}  # the biggest honest one is a painted 3D model (Print 3D), well under half of this
             try:
                 return json.loads(self.body_bytes() or b"{}")
@@ -1852,6 +1882,10 @@ def make_handler(cfg: dict, lan: bool = False):
                     return
                 session = b.get("session")
                 code, body = desk.start(b, lambda: bool(book and session and book.stopped({"id": session})))
+                if code == 400:
+                    log(f"Print 3D refused a request ({body.get('error', '')[:80]}): length "
+                        f"{self.headers.get('Content-Length')}, {self.headers.get('Transfer-Encoding') or 'not chunked'}, "
+                        f"read {len(self.body_bytes())} bytes, keys {sorted(b)[:12]}")
                 if book and code == 200 and session:
                     book.checking(str(b["session"]), body["id"], "styled" if b.get("style") else "print")
                 self.reply(code, body)
@@ -2901,7 +2935,7 @@ def inbox_send(job: dict, pid: str) -> str:
         conn.close()
         if r.status != 200:
             raise RuntimeError(f"a photo didn't upload ({r.status})")
-    plan = json.dumps({**job["make"], **({"session": job["session"]} if job.get("session") else {})}).encode()
+    plan = json.dumps({"make": job["make"], **({"session": job["session"]} if job.get("session") else {})}).encode()
     conn, r = lan_request(peer, key, "POST", "/og/print", plan, timeout=120)
     said = r.read()
     conn.close()

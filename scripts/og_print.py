@@ -937,6 +937,13 @@ class PrintDesk:
             return self.start_style(b["style"])
         if isinstance(b.get("make"), dict):
             return self.start_make(b["make"], stopped)
+        if isinstance(b.get("shapes"), list) and isinstance(b.get("cutout"), dict):
+            # A make plan sent without its "make" wrapper (the Intel's job inbox before kit 1.9.35).
+            return self.start_make(b, stopped)
+        if not b.get("printer") and not b.get("height_mm"):
+            # Owner, 24 Dec: "printer must be..." showed for a request that arrived with nothing in it.
+            return 400, {"error": "The request reached this computer empty, so there was nothing to make. "
+                                  "Reload the page (Ctrl+F5) and press it again."}
         printer = b.get("printer")
         try:
             height = float(b.get("height_mm") or 0)

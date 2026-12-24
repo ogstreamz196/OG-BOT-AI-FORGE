@@ -340,6 +340,12 @@ Dev Workbench `previewDoc`), and add it to any new export path.
 - **Meshy makes customer samples for now (the owner, 2026-12-24: "We use meshi until my version is build properly n
   tested").** Print 3D's main button is "Make it with Meshy" (still asks before spending credits); the Pixal3D route is
   "Make it on my GPU (testing)". Swap them back once the owner says the GPU version is ready.
+- **Print 3D request fixes (kit 1.9.35; the owner, 2026-12-24, screenshot: "Make it printable" said "printer must be h3c, ...").**
+  The drive server now reads chunked request bodies (`read_chunked`; before, a body with no Content-Length was read as empty).
+  `PrintDesk.start` says "The request reached this computer empty" for an empty one instead of the printer message, and takes a
+  make plan sent without its `make` wrapper. The Intel's job inbox (`inbox_send`) sends `{"make": plan, session}`; before, it sent
+  the plan's fields flat, which the Pocket couldn't make. A refused `/og/print` is logged with its length and keys. Tests:
+  `scripts/test_og_print_start.py`, `test_chunked_bodies_are_read`.
 - **OG BOT does tasks from GitHub (kit 1.9.34; the owner, 2026-12-24: "Only give it task u know it can handle and also
   verify the outcome so we know the reliability for next time").** Owner-opened issues labelled `ogbot-task` (`File: src/...`
   lines name the files) become self-repair ideas (`pull_tasks`, `task_from_issue`); the result goes to branch
