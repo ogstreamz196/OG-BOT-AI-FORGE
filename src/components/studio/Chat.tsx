@@ -810,7 +810,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
       {/* Composer */}
       <div className="shrink-0 border-t border-border/60 bg-card/30 px-3 pb-3 pt-2">
         {!fresh && (
-          <div role="group" aria-label="Quick edit ideas" className="mb-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
+          <div role="group" aria-label="Quick edit ideas" className="mx-auto mb-2 flex w-full min-w-0 max-w-3xl gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
             {[[TEST_ASK, TEST_ASK] as const, ...SUGGESTIONS].map(([label, ask]) => (
               <button
                 key={label}
@@ -824,7 +824,9 @@ function BuildChat({ chat }: { chat: LiveChat }) {
           </div>
         )}
         <div
-          className="og-hairline min-w-0 rounded-2xl bg-background/60 p-2 shadow-2xl shadow-black/40 transition focus-within:ring-1 focus-within:ring-primary/45 focus-within:shadow-primary/20"
+          role="group"
+          aria-label="Message composer"
+          className="og-hairline mx-auto w-full min-w-0 max-w-3xl rounded-2xl bg-background/60 p-2 shadow-2xl shadow-black/40 transition focus-within:ring-1 focus-within:ring-primary/45 focus-within:shadow-primary/20"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -872,7 +874,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
               aria-label="Message OG BOT"
               className={cn(
                 inputCls,
-                "max-h-40 min-h-[60px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2 font-sans text-sm leading-relaxed focus:border-0 focus:ring-0",
+                "max-h-40 min-h-[72px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2 font-sans text-sm leading-snug focus:border-0 focus:ring-0",
               )}
               placeholder={`Describe a change to ${ws.project}…`}
               value={q}
