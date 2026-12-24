@@ -421,15 +421,20 @@ function Studio() {
   return (
     <div className="forge-studio-shell flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       {/* Top bar */}
-      <header className="forge-studio-header og-glass relative z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border/60 px-2 py-2 sm:px-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className={cn(
+        "forge-studio-header og-glass relative z-30 grid items-center gap-x-1 gap-y-1 border-b border-border/60 px-2 py-1 sm:gap-x-2 sm:px-3 xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] [&_button]:min-h-11 [&_button]:min-w-11 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-primary",
+        effectiveDev || installEvt
+          ? "grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+          : "grid-cols-[minmax(0,1fr)_auto_auto]",
+      )}>
+        <div className={cn("flex min-w-0 items-center gap-1 sm:gap-2", (effectiveDev || installEvt) && "col-span-2 sm:col-span-1")}>
           <button
             onClick={() => showChats(!chatsOpen)}
             aria-label="Chats"
             aria-pressed={chatsOpen}
             title="Your chats"
             className={cn(
-              "flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground",
+              "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground",
               chatsOpen && "bg-accent text-foreground",
             )}
           >
@@ -439,7 +444,7 @@ function Studio() {
             src={logo}
             alt="OG BOT, the assistant powering OFFLINE FORGE"
             onClick={tapLogo}
-            className="h-8 w-8 cursor-pointer object-contain select-none"
+            className="h-8 w-8 shrink-0 cursor-pointer object-contain select-none"
           />
           <div className="hidden shrink-0 whitespace-nowrap lg:block">
             <BrandMark />
@@ -465,7 +470,7 @@ function Studio() {
         {/* Primary view switch */}
         <div
           className={cn(
-            "og-hairline flex items-center rounded-full bg-card/60 p-0.5 transition",
+            "og-hairline flex items-center justify-self-start rounded-full bg-card/60 p-0.5 transition sm:justify-self-center",
             overlay && "opacity-80",
           )}
         >
@@ -487,7 +492,7 @@ function Studio() {
               aria-current={view === v && !overlay ? "page" : undefined}
               title={label}
               className={cn(
-                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                "flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-semibold transition sm:px-3",
                 view === v && !overlay
                   ? "og-gradient text-primary-foreground shadow-md shadow-primary/30"
                   : view === v
@@ -501,7 +506,7 @@ function Studio() {
           ))}
         </div>
 
-        <div className="flex items-center justify-self-end gap-1">
+        <div className="flex min-w-0 items-center justify-self-end gap-0.5 sm:gap-1">
           {installEvt && (
             <button
               onClick={() => void installApp()}
@@ -696,7 +701,7 @@ function IconBtn({
       aria-pressed={active}
       title={label}
       className={cn(
-        "flex items-center gap-1.5 rounded-lg p-2 text-muted-foreground transition hover:bg-accent hover:text-foreground",
+        "flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg p-2 text-muted-foreground transition hover:bg-accent hover:text-foreground",
         active && "bg-accent text-foreground",
       )}
     >

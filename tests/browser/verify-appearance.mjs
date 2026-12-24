@@ -32,6 +32,8 @@ async function checkLayout(page, label) {
       const r = el.getBoundingClientRect();
       const name = el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent?.trim();
       if (r.left < -1 || r.right > innerWidth + 1) issues.push("Off-screen header control: " + name);
+      if (r.width < 44 || r.height < 44) issues.push("Small header target: " + name + " (" + r.width + " × " + r.height + ")");
+      if (r.top < -1 || r.bottom > innerHeight + 1) issues.push("Vertically off-screen header control: " + name);
       return { name, l: r.left, r: r.right, t: r.top, b: r.bottom };
     });
     for (let i = 0; i < boxes.length; i++) {
@@ -93,6 +95,46 @@ try {
       assert.match(originalBackground, /^oklch\((?:0?\.12|12%)\s+0?\.035\s+266\)/,
         "original indigo studio background must remain active");
       assert.equal(await page.getByRole("group", { name: "Studio appearance" }).count(), 0);
+      // All six ordinary customer controls have separate 44px hit areas; any visible
+      // desktop-only extra controls (e.g. Jobs) meet the same minimum.
+      const topbar = page.locator(".forge-studio-header");
+      const six = [
+        topbar.getByRole("button", { name: "Chats", exact: true }),
+        topbar.locator('button[aria-label*=". Model "]'),
+        topbar.getByRole("button", { name: "Create", exact: true }),
+        topbar.getByRole("button", { name: "Build", exact: true }),
+        topbar.getByRole("button", { name: "Tools", exact: true }),
+        topbar.getByRole("button", { name: "Settings", exact: true }),
+      ];
+      for (const control of six) {
+        await control.waitFor();
+        const box = await control.boundingBox();
+        assert.ok(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1 &&
+          box.y >= 0 && box.y + box.height <= height + 1, "six header controls must fit and meet 44px targets");
+        assert.ok(await control.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }), "each header center hits its own control");
+      }
+      await six[1].focus();
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await six[0].evaluate(el => document.activeElement === el), true,
+        "Chats is the first keyboard target before Engine");
+      const visibleHeader = await topbar.getByRole("button").all();
+      const visibleInOrder = [];
+      for (const control of visibleHeader) if (await control.isVisible()) visibleInOrder.push(control);
+      assert.ok(visibleInOrder.length >= 6);
+      for (let index = 0; index < visibleInOrder.length; index++) {
+        if (index > 0) await page.keyboard.press("Tab");
+        assert.equal(await visibleInOrder[index].evaluate(el => document.activeElement === el), true,
+          "every visible header button is independently keyboard reachable");
+        assert.equal(await visibleInOrder[index].evaluate(el => {
+          const css = getComputedStyle(el);
+          return el.matches(":focus-visible") && css.outlineStyle !== "none" && parseFloat(css.outlineWidth) >= 2;
+        }), true, "keyboard focus must be visibly outlined");
+      }
+      await checkLayout(page, name + " header targets");
+      await shot("header-focus-targets");
       const composer = page.getByRole("textbox", { name: "Describe what to create" });
       const radios = page.getByRole("radiogroup", { name: "What to make" }).getByRole("radio");
       await composer.focus();
