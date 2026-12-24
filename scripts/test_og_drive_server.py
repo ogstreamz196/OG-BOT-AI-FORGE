@@ -28,6 +28,18 @@ class T(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
         self.assertNotIn('"--highvram"', src)
 
+    def test_chunked_bodies_are_read(self):
+        """Kit 1.9.35: a body sent in chunks (no length) was read as empty, so Print 3D said "printer must be..."."""
+        import io
+        rc = ogds.read_chunked
+        self.assertEqual(rc(io.BytesIO(b"5\r\nhello\r\n6;x=1\r\n world\r\n0\r\n\r\n"), 100), b"hello world")
+        self.assertEqual(rc(io.BytesIO(b"3\r\nabc\r\n0\r\nX-T: 1\r\n\r\n"), 100), b"abc")
+        self.assertIsNone(rc(io.BytesIO(b"5\r\nhello\r\n0\r\n\r\n"), 4))
+        self.assertIsNone(rc(io.BytesIO(b"zz\r\n"), 100))
+        self.assertIsNone(rc(io.BytesIO(b"5\r\nhel"), 100))
+        src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
+        self.assertIn('json.dumps({"make": job["make"]', src)  # the inbox sends the plan the way /og/print reads it
+
     def test_job_inbox_picks_a_docked_machine(self):
         """Kit 1.9.31: the Intel hands queued GPU jobs only to a docked machine with the Forge on."""
         self.assertEqual(ogds.inbox_ready({"tier": "ultra", "services": {"comfyui": True}}), "ready")
