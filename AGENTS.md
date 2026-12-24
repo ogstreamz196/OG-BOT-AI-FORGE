@@ -322,6 +322,16 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   (`queueBody`, `sendToQueue`, `listQueue`, `queueLine` in print3d.ts) and lists the Intel's jobs (Cancel while waiting, Open
   once made). Only Print 3D for now: add a kind to `KINDS` and a sender for more. Tests: `scripts/test_og_queue.py`.
   Print 3D also waits up to 3 minutes for ComfyUI to start (`waitForComfy`) and names the real reason when it can't.
+- **Chat on the Create page (the owner's handover, 2026-12-24).** `src/lib/create-chat.ts` (pure, tested) sorts each message in Auto and
+  Chat: chat (reply only), discuss (reply, then a tool plan that waits for Start) or create (one clear request, starts straight away,
+  no "are you sure?"). Plain rules go first (`sortMessage`), then a small local model (`pickRouter`) whose JSON reply is checked by
+  `parseReply` (wrong shape = plain chat, unknown tools dropped, claims that a job started removed) and `settle` (unsure = chat;
+  never start on a guess). In Chat mode a model's "create" waits as a one-step plan. "Make me a picture of…" also starts the render
+  (`go` in ImageGen's chat, once). `MAKE_TOOLS` is the real tool list: add a new making tool there; `dev` ones never reach a
+  customer's plan or the prompt. While a render runs the chat answers on the processor (`num_gpu: 0`), so it never takes the card's
+  memory from the job. Talks are saved as the `chat` tool in chats.ts. Image / Song / Video / Website skip all of this.
+  With "Claude plans it" ticked, a "make me…" request runs Claude's plan straight away (60 s at most, then OG BOT); a looser
+  description still shows Claude's card with Go.
 - **Claude plans Create ideas (kit 1.9.32; the owner, 2026-12-24: "This screen should be claude included to decide how best
   to handle prompt with modal selection").** `scripts/og_plan.py` (`Planner`, loaded by `planner()`): on a PC where CoDUB's
   one-click setup put Claude Code (`%ProgramData%\CoDUB\codub-worker.json`: path + sign-in token), `POST /og/plan {idea, machines,
