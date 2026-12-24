@@ -177,7 +177,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   under ComfyUI's Python, same framing as `frameViews`), builds each try (medium detail when full runs out of memory),
   checks it and keeps the best (stops at the first that passes). The job book follows it (`checking`), so the phone can
   sleep or close and Job history / the chat opens the model on any device. Stop: the job book's stop is checked every poll
-  and cancels the ComfyUI run. The outline match against the photos isn't computed for these (no masks in the browser).
+  and cancels the ComfyUI run.
   Meshy and photo changes are still led by the studio.
 - Viewing Print 3D without the card (the owner, 2026-12-23: "I know beast mode is not connected but I should still be able to view"): never lock the
   whole screen. Only making or changing a model needs `beastVerified`; photos, words, settings, the finished model, recolouring and plain downloads
@@ -381,3 +381,14 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured
   seconds per clip for each engine, size and clip length; never show a time estimate from anything else. Tests:
   `scripts/test_og_media.py`, `src/test/media-gen.test.ts`.
+- **Print 3D works out what the object is first (kit 1.9.42; the owner, 2026-12-24: "It squashed the crap out of what was
+  originally a smart car ... use some ai to determine what the object is ... and also add colour").** `src/lib/object-look.ts`:
+  `qwen3-vl:8b-instruct` (`VISION_MODEL` = `SEES` in the kit, Apache 2.0, downloaded docked by `beast_loop`, never a chat model) names
+  the object, its real size, the angle of each photo and its colours; the owner can correct the name and sizes ("OG BOT sees").
+  `planSides`: Pixal3D only understands sides exactly a quarter turn apart, so a photo taken at an angle is never used as the front;
+  FLUX.2 Klein draws the missing straight-on sides from it (`draw` in the make plan, `sidePrompt`), and one side is mirrored when both
+  are the same. In `og_print.py`: `_draw`/`_cut` (a drawn side is set to the real width for its height, drawn again once if it's far
+  off), `prepare --real` (`fit_real`: puts squashed proportions back, up to 1.8x, else `wrong_shape`), `photo_match` + `try_score` (the
+  try that looks most like the photos wins; stops early only at 0.9), and `view-<side>.png` files that the studio paints the model from
+  (`madeViews`). Without the vision model it still builds, and says so. Meshy models get the same proportions fix. Tests:
+  `scripts/test_og_print_real.py`, `src/test/object-look.test.ts`.

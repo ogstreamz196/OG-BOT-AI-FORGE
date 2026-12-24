@@ -53,7 +53,7 @@ export function comfyCanPrint(objectInfo: unknown): boolean {
   return NODES.every((n) => n in o) && JSON.stringify(o["RemeshMesh"]).includes('"solid"');
 }
 
-type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
 
 /** Step 1: find the object in each photo (a black and white mask per photo). */
 export function cutoutWorkflow(files: string[]): Graph {
@@ -117,10 +117,10 @@ export function editWorkflow(file: string, frontFile: string | null, text: strin
 
 /**
  * Step 2: the shape. ComfyUI's official Pixal3D workflow without its colour half (a print has no texture), so it
- * needs less of the GPU. The solid is snapped back onto the shape it was made from (project_back 1, no smoothing):
+ * needs less of the GPU. `drawn`: sides drawn flat by the AI have almost no perspective (20 degrees, as the node advises). The solid is snapped back onto the shape it was made from (project_back 1, no smoothing):
  * measured 2026-12-22 on 0.8 mm grooves, that keeps 100% of their depth; without it 57%, and everything swells. `detail` 1536 is the workflow's own setting; 1024 is the retry when memory runs out.
  */
-export function shapeWorkflow(views: { id: ViewId; file: string }[], seed: number, detail: 1536 | 1024 = 1536): Graph {
+export function shapeWorkflow(views: { id: ViewId; file: string }[], seed: number, detail: 1536 | 1024 = 1536, drawn = false): Graph {
   const multi = views.length > 1;
   const g: Graph = {};
   for (const v of views) g[v.id] = { class_type: "LoadImage", inputs: { image: v.file } };
@@ -131,7 +131,7 @@ export function shapeWorkflow(views: { id: ViewId; file: string }[], seed: numbe
     depth: { class_type: "MoGeInference", inputs: { moge_model: ["moge", 0], image: first, resolution_level: 9, fov_x_degrees: 0, batch_size: 4, force_projection: true, apply_mask: true, refine_steps: 3 } },
     fov: { class_type: "MoGeGeometryToFOV", inputs: { moge_geometry: ["depth", 0], axis: "horizontal", unit: "degrees" } },
     look: multi
-      ? { class_type: "Pixal3DMultiViewConditioning", inputs: { clip_vision_model: ["vision", 0], fov: ["fov", 0], ...Object.fromEntries(views.map((v) => [v.id, [v.id, 0]])) } }
+      ? { class_type: "Pixal3DMultiViewConditioning", inputs: { clip_vision_model: ["vision", 0], fov: drawn ? 20 : ["fov", 0], ...Object.fromEntries(views.map((v) => [v.id, [v.id, 0]])) } }
       : { class_type: "Pixal3DConditioning", inputs: { clip_vision_model: ["vision", 0], image: first, camera_angle_x: ["fov", 0] } },
     model: { class_type: "UNETLoader", inputs: { unet_name: multi ? PIXAL.multi : PIXAL.single, weight_dtype: "default" } },
     vae: { class_type: "VAELoader", inputs: { vae_name: PIXAL.vae } },
@@ -217,6 +217,8 @@ export type PrintReport = {
   min_height_mm?: number;
   max_height_mm?: number;
   supports?: boolean;
+  /** How well its outline fits the photos, 0 to 1. */
+  match?: number;
   printer?: PrinterId;
 };
 export type PrintJob = { id: string; state: "running" | "done"; step?: string; report?: PrintReport; error?: string };
@@ -229,6 +231,8 @@ export type PrintSetup = {
   setting_up: boolean;
   /** Kit 1.9.15 and newer: knows the H3C, colours, textures and bases. */
   style?: boolean;
+  /** Kit 1.9.42 and newer: holds the shape to the real object's size and draws missing sides. */
+  real?: boolean;
   /** The photo editor's files are there. */
   edit?: boolean;
   progress?: { step?: string; done_mb?: number; total_mb?: number; error?: string };
@@ -250,7 +254,7 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export type PrintFile = "model.stl" | "model.3mf" | "preview.stl";
+export type PrintFile = "model.stl" | "model.3mf" | "preview.stl" | `view-${ViewId}.png`;
 export const getSetup = (base: string) => getJson<PrintSetup>(`${base}/og/print/setup`);
 export const startSetup = (base: string) => getJson<PrintSetup>(`${base}/og/print/setup`, post({}));
 
@@ -263,8 +267,9 @@ export async function checkModel(
   onStep: (s: string) => void,
   signal?: AbortSignal,
   session?: string,
+  real?: [number, number, number] | null,
 ): Promise<{ id: string; report: PrintReport }> {
-  return printJob(base, { ...model, height_mm: heightMm, printer, session }, onStep, signal);
+  return printJob(base, { ...model, height_mm: heightMm, printer, session, ...(real ? { real } : {}) }, onStep, signal);
 }
 
 /**
@@ -272,7 +277,11 @@ export async function checkModel(
  * asked can sleep or close; Job history and the chat open the finished model on any device.
  */
 export type MakeBody = {
-  photos: { id: ViewId; file: string; cut: string; label: string }[];
+  photos: { id: ViewId; file: string; cut: string; label: string; drawn?: boolean; mirror?: boolean }[];
+  /** Sides to draw first (kit 1.9.42). */
+  draw?: { id: ViewId; label: string; file: string; graphs: Graph[] }[];
+  /** The real object's width, length and height in mm. */
+  real?: [number, number, number] | null;
   cutout: Graph;
   shapes: Graph[][];
   height_mm: number;
@@ -463,6 +472,7 @@ export function queueBody(o: {
   tries: number;
   height_mm: number;
   printer: string;
+  real?: [number, number, number] | null;
   seed?: () => number;
 }) {
   const seed = o.seed ?? (() => Math.floor(Math.random() * 2 ** 31));
@@ -482,6 +492,7 @@ export function queueBody(o: {
       shapes,
       height_mm: o.height_mm,
       printer: o.printer,
+      ...(o.real ? { real: o.real } : {}),
     },
   };
 }

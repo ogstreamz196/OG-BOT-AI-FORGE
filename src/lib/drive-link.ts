@@ -104,7 +104,7 @@ export type BeastPull = { model: string | null; ok: boolean; note?: string; have
 export function beastNote(b: BeastPull | null | undefined): string | null {
   if (!b || b.ok) return null;
   const name = b.model ?? "the new model";
-  if (b.note === "downloading") return `Downloading ${name} for beast mode (about 13 GB)…`;
+  if (b.note === "downloading") return `Downloading ${name} for beast mode (about ${/-vl/.test(name) ? 6 : 13} GB)…`;
   return `${name} for beast mode · ${b.note ?? "waiting"}`;
 }
 /** `hardware.diag.move_home` of a heartbeat (kit 1.9.3 adds MB progress within a file). */

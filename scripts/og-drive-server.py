@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.41"
+VERSION = "1.9.42"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -66,10 +66,13 @@ CORE = ["qwen2.5-coder:14b", "deepseek-r1:14b", "qwen2.5:14b", "mistral-nemo:12b
 # though its name says 20b. It downloads by itself the first time beast mode is on (`beast_loop`) and becomes the
 # warm coder there; qwen2.5-coder:14b stays as the fallback.
 BEAST = ["gpt-oss:20b"]
+# Kit 1.9.42: the model that looks at Print 3D's photos and says what the object is and how big (Apache 2.0, 6.2 GB).
+# Same tag as VISION_MODEL in src/lib/object-look.ts. Never the chat or warm model.
+SEES = ["qwen3-vl:8b-instruct"]
 FITS_LIKE_B = {"gpt-oss:20b": 14}  # tag -> the size it behaves like on the 16 GB card
 BEAST_FREE_GB = 25  # never start a beast download with less free space than this on the models drive
 ROSTER = {
-    "ultra": CORE + ["phi4:14b", "gemma4:12b", "llama3.2-vision:11b"] + BEAST,
+    "ultra": CORE + ["phi4:14b", "gemma4:12b", "llama3.2-vision:11b"] + SEES + BEAST,
     "handheld": CORE + ["qwen2.5-coder:7b", "qwen2.5:7b", "deepseek-r1:8b", "hermes3:8b", "nomic-embed-text:latest"],
 }
 MAX_PARAMS_B = 14
@@ -2411,7 +2414,7 @@ def beast_missing(installed: list[str]) -> list[str]:
     """The beast-mode models this computer doesn't have yet. Pure + tested."""
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
     have = {norm(i) for i in installed}
-    return [m for m in BEAST if norm(m) not in have]
+    return [m for m in SEES + BEAST if norm(m) not in have]
 
 
 def beast_pull_ready(online: bool, beast: bool, forge_off: bool, ollama_up: bool, rendering: bool, free_gb: float | None) -> str:
@@ -2443,7 +2446,7 @@ def beast_loop() -> None:
             if port_open(OLLAMA_PORT):
                 with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
                     installed = [m["name"] for m in json.load(r).get("models", [])]
-            todo = beast_missing(installed) if installed is not None else list(BEAST)
+            todo = beast_missing(installed) if installed is not None else SEES + BEAST
             if installed is not None and not todo:
                 state["beast_pull"] = {"model": None, "ok": True, "note": "ready", "have": list(BEAST)}
                 return
@@ -2471,7 +2474,7 @@ def beast_loop() -> None:
                 return
         except Exception as e:  # noqa: BLE001
             log(f"Beast mode download: {e}")
-            state["beast_pull"] = {"model": BEAST[0], "ok": False, "note": f"failed, trying again in an hour: {str(e)[:120]}"}
+            state["beast_pull"] = {"model": (state.get("beast_pull") or {}).get("model") or BEAST[0], "ok": False, "note": f"failed, trying again in an hour: {str(e)[:120]}"}
             retry_at = time.time() + 3600
         time.sleep(300)
 

@@ -46,7 +46,7 @@ const PREFS: Record<TaskKind, string[]> = {
     "qwen2.5:14b",
     "qwen2.5",
   ],
-  vision: ["llama3.2-vision:11b", "llama3.2-vision", "minicpm-v", "llava"],
+  vision: ["qwen3-vl", "llama3.2-vision:11b", "llama3.2-vision", "minicpm-v", "llava"],
   flagship: [
     "gpt-oss:20b",
     "qwen2.5:14b",

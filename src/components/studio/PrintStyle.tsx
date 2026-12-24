@@ -79,9 +79,9 @@ export function PrintStyle({ base, peers, id, report, shape, views, front, print
     return pickColours(shape, raw.current.rgb, many);
   };
   const kept = saved?.of === id && saved.paint.length === shape.count ? saved : null;
-  const [many, setMany] = useState(kept?.many ?? 4);
+  const [many, setMany] = useState(kept?.many ?? 6);
   const [look, setLook] = useState<Look>(() => kept ? { palette: kept.palette, paint: kept.paint, finish: kept.finish, base: kept.base, front: kept.front } : ({
-    ...(views.length && printer.startsWith("h3c") ? fromPhotos(front, 4) : { palette: ["#d9dde6"], paint: new Uint8Array(shape.count) }),
+    ...(views.length && printer.startsWith("h3c") ? fromPhotos(front, 6) : { palette: ["#d9dde6"], paint: new Uint8Array(shape.count) }),
     finish: null,
     base: null,
     front,

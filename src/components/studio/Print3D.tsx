@@ -31,6 +31,7 @@ import {
   outOfMemory,
   PRINTERS,
   makeModel,
+  type MakeBody,
   printFile,
   shapeWorkflow,
   startSetup,
@@ -44,6 +45,7 @@ import {
   type PrintSetup,
   type ViewId,
 } from "@/lib/print3d";
+import { drawFrom, drawSteps, lookAt, planSides, realSize, type ObjectLook } from "@/lib/object-look";
 import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type Shape } from "@/lib/print-style";
 import { beastVerified } from "./BeastMode";
 import { ChatFrame } from "./ChatFrame";
@@ -162,6 +164,27 @@ function cutView(photo: HTMLCanvasElement, mask: HTMLCanvasElement, box: Box, tu
 
 type KeptPhoto = Kept & { was?: Kept };
 type KeptView = Omit<PhotoView, "rgba"> & { px: Kept };
+/** The cut-out sides the Pocket 4 used, for the colours and the outline check (kit 1.9.42). */
+async function madeViews(base: string, id: string): Promise<PhotoView[]> {
+  const got = await Promise.all(
+    VIEWS.map(async (v, turn): Promise<PhotoView | null> => {
+      try {
+        const bmp = await createImageBitmap(await printFile(base, id, `view-${v.id}.png`));
+        const c = document.createElement("canvas");
+        c.width = bmp.width;
+        c.height = bmp.height;
+        const g = c.getContext("2d", { willReadFrequently: true })!;
+        g.drawImage(bmp, 0, 0);
+        bmp.close();
+        return { turn: turn as Quarter, width: c.width, height: c.height, rgba: g.getImageData(0, 0, c.width, c.height).data, box: { x: 0, y: 0, w: c.width, h: c.height } };
+      } catch {
+        return null; // that side wasn't used
+      }
+    }),
+  );
+  return got.filter((v) => v !== null);
+}
+
 type Open = { id: string; session?: string | undefined };
 type SavedPrint = {
   photos: Partial<Record<ViewId, KeptPhoto>>;
@@ -172,7 +195,7 @@ type SavedPrint = {
   seen?: { report: PrintReport; stl: Kept };
   plain: Record<string, unknown>;
 };
-const PLAIN = ["height", "printer", "ask", "applied", "tries", "warn", "model", "job"] as const;
+const PLAIN = ["height", "printer", "ask", "applied", "tries", "warn", "model", "job", "object", "objectOf"] as const;
 
 /** A finished model, ready to look at. */
 async function shown(o: Open, report: PrintReport, stl: Blob, views: PhotoView[], printer: PrinterId): Promise<Result> {
@@ -254,6 +277,9 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   const [job, setJob] = useChatState<string | null>(chat, "job", null);
   /** A finished model to open from the computer. */
   const [want, setWant] = useChatState<Open | null>(chat, "want", null);
+  /** What OG BOT sees in the photos, and which photos that was. */
+  const [object, setObject] = useChatState<ObjectLook | null>(chat, "object", null);
+  const [objectOf, setObjectOf] = useChatState(chat, "objectOf", "");
   const [askMeshy, setAskMeshy] = useState(false);
   /** The always-on Intel PC keeps jobs for the RTX 5080 while it's away (kit 1.9.31). */
   const intel = peers.find((p) => p.id === "intel" && !p.status.forge_off)?.base ?? null;
@@ -282,7 +308,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           return { id: v.id, label: v.label, png: url.slice(url.indexOf(",") + 1) };
         }),
       );
-      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter }));
+      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter, real: realSize(known) }));
       setQueued((q) => [job, ...q.filter((x) => x.id !== job.id)]);
     } catch (e) {
       setError((e as Error).message);
@@ -324,6 +350,44 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   const away = mine?.state === "running";
   const busy = step !== null || away;
 
+  const photosKey = used.map((v) => `${v.id}${photos[v.id]!.file.size}`).join();
+  const known = object && objectOf === photosKey ? object : null;
+  /** Work out what it is before anything is built. Null when the AI that sees isn't there yet: the photos still work without. */
+  const lookFirst = async (signal: AbortSignal, again = false): Promise<ObjectLook | null> => {
+    if (known && !again) return known;
+    setStep("Working out what it is");
+    const small = (c: HTMLCanvasElement) => {
+      const k = Math.min(1, 1024 / Math.max(c.width, c.height));
+      const t = document.createElement("canvas");
+      t.width = Math.round(c.width * k);
+      t.height = Math.round(c.height * k);
+      t.getContext("2d")!.drawImage(c, 0, 0, t.width, t.height);
+      return t.toDataURL("image/jpeg", 0.88).split(",")[1]!;
+    };
+    try {
+      const l = await lookAt({ ollamaUrl: `${base}/ollama`, images: used.map((v) => small(photos[v.id]!.canvas)), sides: used.map((v) => v.label), hint: [object?.name && again ? `It is a ${object.name}` : "", ask].filter(Boolean).join(". "), signal });
+      setObject(l);
+      setObjectOf(photosKey);
+      return l;
+    } catch (e) {
+      if (signal.aborted) throw e;
+      setWarn([(e as Error).message === "no-model" ? "The AI that recognises objects is still downloading to the Pocket 4 (6 GB), so this was made without knowing what it is." : `It couldn't work out what the object is first (${(e as Error).message})`]);
+      return null;
+    }
+  };
+  const lookNow = () => {
+    const ac = new AbortController();
+    abort.current = ac;
+    setError(null);
+    setWarn([]);
+    void lookFirst(ac.signal, true)
+      .catch(() => null)
+      .finally(() => {
+        abort.current = null;
+        setStep(null);
+      });
+  };
+
   const run = async (kind: "print" | "image", title: string, work: (signal: AbortSignal) => Promise<Result | null | void>) => {
     const ac = new AbortController();
     abort.current = ac;
@@ -355,10 +419,10 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   /** Kits before 1.9.15 don't know the H3C yet (they update by themselves). */
   const kitPrinter = printer.startsWith("h3c") && !setup?.style ? "fdm" : printer;
 
-  const check = async (m: Model, views: PhotoView[], label: string, signal: AbortSignal): Promise<Result> => {
+  const check = async (m: Model, views: PhotoView[], label: string, signal: AbortSignal, seen: ObjectLook | null = known): Promise<Result> => {
     const say = (t: string) => setStep(label + t);
     say("Checking and repairing");
-    const r = await checkModel(base!, m, mm, kitPrinter, say, signal, lead.current?.id);
+    const r = await checkModel(base!, m, mm, kitPrinter, say, signal, lead.current?.id, realSize(seen));
     const out: Result = { ...r, shape: null, views, front: 0, match: null, printer, session: lead.current?.id };
     if (!r.report.ok) return out;
     try {
@@ -464,6 +528,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       setModel(null);
       setWarn([]);
       try {
+        const seen = await lookFirst(signal); // before ComfyUI takes the card: this AI shares it
         setStep("Getting the graphics card ready");
         prepareEngine("image");
         const info = await waitForComfy(comfy, { signal, onWait: (t) => setStep(`Starting ComfyUI on the Pocket 4 (${t} s)`) });
@@ -475,26 +540,46 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           setStep(`Sending the ${v.label.toLowerCase()} photo to the Pocket 4`);
           files.push(await upload(comfy, photos[v.id]!.canvas, `og-print-${stamp}-${v.id}.png`));
         }
-        const sides = used.map((v) => ({ id: v.id, file: `og-print-${stamp}-${v.id}-cut.png` }));
+        // Known object: every side the photos don't show straight on is drawn first, so its depth isn't a guess.
+        const real = setup?.real ? realSize(seen) : null;
+        const plan = real && seen && seen.sure !== "low" && setup?.edit ? planSides(used.map((v) => v.id), seen) : null;
+        const fileOf = Object.fromEntries(used.map((v, i) => [v.id, files[i]!])) as Record<ViewId, string>;
+        const label = (id: ViewId) => VIEWS.find((v) => v.id === id)!.label;
+        const cutName = (id: ViewId) => `og-print-${stamp}-${id}-cut.png`;
+        const draw = plan && seen ? drawSteps({ look: seen, plan, from: (v) => fileOf[drawFrom(used.map((x) => x.id), seen, v)], stamp, label, seed: randomSeed }) : [];
+        const twin = plan?.mirror === "left" ? "right" : "left";
+        const shots: MakeBody["photos"] = plan
+          ? VIEWS.map(({ id }) => {
+              const from = plan.mirror === id ? twin : id;
+              const drawn = draw.find((d) => d.id === from);
+              return { id, file: drawn?.file ?? fileOf[from], cut: cutName(id), label: label(id), ...(drawn || plan.mirror === id ? { drawn: true } : {}), ...(plan.mirror === id ? { mirror: true } : {}) };
+            })
+          : used.map((v, i) => ({ id: v.id, file: files[i]!, cut: cutName(v.id), label: v.label }));
+        const sides = shots.map((p) => ({ id: p.id, file: p.cut }));
+        const flat = draw.length > 0;
         const shapes = Array.from({ length: tries }, () => {
           const seed = randomSeed();
-          return [shapeWorkflow(sides, seed, 1536), shapeWorkflow(sides, seed, 1024)];
+          return [shapeWorkflow(sides, seed, 1536, flat), shapeWorkflow(sides, seed, 1024, flat)];
         });
         const make = {
-          photos: used.map((v, i) => ({ id: v.id, file: files[i]!, cut: sides[i]!.file, label: v.label })),
-          cutout: cutoutWorkflow(files),
+          photos: shots,
+          ...(draw.length ? { draw } : {}),
+          ...(real ? { real } : {}),
+          cutout: cutoutWorkflow(shots.map((p) => p.file)),
           shapes,
           height_mm: mm,
           printer: kitPrinter,
         };
         const r = await makeModel(base!, make, (t: string) => setStep(`${t} (on the Pocket 4: you can close this)`), signal, lead.current?.id);
-        setWarn(r.report.notes ?? []);
+        setWarn((w) => [...w, ...(r.report.notes ?? [])]);
         const out: Result = { ...r, shape: null, views: [], front: 0, match: null, printer, session: lead.current?.id };
         if (!r.report.ok) return out;
         try {
           const stl = await printFile(base!, r.id, "preview.stl");
           const shape = readShape(readStl(await stl.arrayBuffer()));
-          const made = { ...out, shape, stl };
+          const seenSides = await madeViews(base!, r.id);
+          setViews(seenSides);
+          const made = { ...out, shape, stl, views: seenSides, ...(seenSides.length ? compareOutline(shape, seenSides) : {}) };
           setResult(made);
           return made;
         } catch {
@@ -512,17 +597,18 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       setWarn([]);
       const token = (await supabase?.auth.getSession())?.data.session?.access_token;
       if (!token) throw new Error("Meshy needs your D.EV Google sign-in.");
+      const seen = await lookFirst(signal);
       // The cut-outs only serve the colours and the outline check here, so carry on without them.
       const cut = await findObject(Date.now().toString(36), signal).catch(() => null);
       if (signal.aborted) return;
-      setWarn(cut?.notes ?? []);
+      setWarn((w) => [...w, ...(cut?.notes ?? [])]);
       setStep("Sending the photos to Meshy");
       const images = used.map((v) => photos[v.id]!.canvas.toDataURL("image/jpeg", 0.92));
       const url = await meshyModel(token, images, (p) => setStep(`Meshy is building it · ${p}%`), signal);
       const views = cut?.views ?? [];
       setViews(views);
       setModel({ url });
-      const made = await check({ url }, views, "", signal);
+      const made = await check({ url }, views, "", signal, seen);
       setResult(made);
       return made;
     });
@@ -700,6 +786,47 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           )}
         </div>
 
+        {used.length > 0 && (known || (beast && !busy)) && (
+          <div className="og-hairline mt-4 rounded-xl bg-card/60 p-3">
+            {!known ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-muted-foreground">OG BOT works out what it is and its real size before building.</p>
+                <Btn variant="ghost" onClick={lookNow}>
+                  Look now
+                </Btn>
+              </div>
+            ) : (
+              <>
+                <label className="text-sm text-foreground">
+                  OG BOT sees{known.sure === "high" ? "" : " (not sure, correct it if it's wrong)"}
+                  <input className={cn(inputCls, "mt-1")} value={known.name} disabled={busy} maxLength={80} onChange={(e) => setObject({ ...known, name: e.target.value, sure: "high" })} />
+                </label>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {(["length_mm", "width_mm", "height_mm"] as const).map((k) => (
+                    <label key={k} className="text-xs text-muted-foreground">
+                      Real {k.replace("_mm", "")}, mm
+                      <input className={cn(inputCls, "mt-1")} type="number" inputMode="decimal" min={0} value={known[k] || ""} disabled={busy} onChange={(e) => setObject({ ...known, [k]: Math.max(0, Number(e.target.value)) || 0 })} />
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">{known.clues} Changed the name? Press Look again for its real size.</p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex flex-wrap gap-1" aria-label={`Colours: ${known.colours.map((c) => c.part).join(", ")}`}>
+                    {known.colours.map((c, i) => (
+                      <span key={i} title={c.part} className="h-6 w-6 rounded-md border border-border" style={{ background: c.hex }} />
+                    ))}
+                  </span>
+                  {beast && !busy && (
+                    <Btn variant="ghost" onClick={lookNow}>
+                      Look again
+                    </Btn>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-sm text-foreground">
             Height in mm
@@ -822,7 +949,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           </div>
           {result.match !== null && (
             <p className="mt-2 text-sm text-foreground">
-              Its outline matches your {result.views.length === 1 ? "photo" : `${result.views.length} photos`} {Math.round(result.match * 100)}%
+              Its outline matches your {result.views.length === 1 ? "photo" : `photos from ${result.views.length} sides`} {Math.round(result.match * 100)}%
               {result.match < 0.8 ? ". That's low: check it closely, or add more sides and make it again." : "."}
             </p>
           )}
