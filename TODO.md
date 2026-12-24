@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- **Dot #40** — studio top bar (`src/routes/index.tsx` header, `src/components/studio/EngineBadge.tsx`, additive browser check, TODO); responsive 44px targets only.
+
 
 
 
