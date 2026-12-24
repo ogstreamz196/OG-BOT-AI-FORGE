@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.36"
+VERSION = "1.9.37"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1883,6 +1883,10 @@ def make_handler(cfg: dict, lan: bool = False):
                 session = b.get("session")
                 code, body = desk.start(b, lambda: bool(book and session and book.stopped({"id": session})))
                 if code == 400:
+                    body = {**body, "error": f"{body.get('error', '')} [got {len(self.body_bytes())} of "
+                                             f"{self.headers.get('Content-Length') or 'no length'}, "
+                                             f"{self.headers.get('Transfer-Encoding') or 'plain'}, "
+                                             f"{self.headers.get('Content-Type') or 'no type'}, keys: {','.join(sorted(b)[:8]) or 'none'}]"}
                     log(f"Print 3D refused a request ({body.get('error', '')[:80]}): length "
                         f"{self.headers.get('Content-Length')}, {self.headers.get('Transfer-Encoding') or 'not chunked'}, "
                         f"read {len(self.body_bytes())} bytes, keys {sorted(b)[:12]}")
