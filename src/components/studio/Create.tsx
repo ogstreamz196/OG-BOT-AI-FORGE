@@ -31,6 +31,8 @@ import { screens } from "./screens";
 import { DriveSetupButton } from "./DriveSetupButton";
 import { openTool } from "@/lib/open-tool";
 import { newChat } from "@/lib/chats";
+import { MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
+import { askPlan, plannerPeer, planLine, plansOn, setPlansOn, STUDIO_LABEL, type Plan } from "@/lib/planner";
 
 const { ImageGen, Music, MusicVideo } = screens;
 
@@ -86,22 +88,38 @@ export function Create() {
   const [note, setNote] = useState<string | null>(null);
   const [llmCount, setLlmCount] = useState<number | null>(null);
   const [comfyOk, setComfyOk] = useState<boolean | null>(null);
+  const link = useDriveLink();
+  const peers = link.peers ?? [];
+  /** Claude plans the idea when the owner's online and a PC has Claude set up (kit 1.9.32). */
+  const planPeer = plannerPeer(link.peers);
+  const [usePlans, setUsePlans] = useState(plansOn);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [liveModels, setLiveModels] = useState<string[]>([]);
 
   const ollama = connectors.isEnabled("ollama") ? connectors.configOf("ollama")["baseUrl"] : null;
   const comfyUrl = connectors.configOf("comfyui")["baseUrl"] ?? "http://127.0.0.1:8188";
 
   useEffect(() => {
     let live = true;
-    if (ollama)
-      void pingOllama(ollama).then((r) => {
-        if (!live) return;
-        setLlmCount(r.ok ? r.models.length : 0);
-        if (r.ok) models.syncLive(r.models);
-      });
-    else setLlmCount(0);
-    void pingComfy(comfyUrl).then((ok) => live && setComfyOk(ok));
+    const look = () => {
+      if (ollama)
+        void pingOllama(ollama).then((r) => {
+          if (!live) return;
+          setLlmCount(r.ok ? r.models.length : 0);
+          if (r.ok) {
+            models.syncLive(r.models);
+            setLiveModels(r.models);
+          }
+        });
+      else setLlmCount(0);
+      void pingComfy(comfyUrl).then((ok) => live && setComfyOk(ok));
+    };
+    look();
+    // A machine that's starting up answers a little later: keep checking instead of showing "off" for good.
+    const t = setInterval(look, 15_000);
     return () => {
       live = false;
+      clearInterval(t);
     };
   }, [ollama, comfyUrl]);
 
@@ -154,11 +172,38 @@ export function Create() {
     setRouted({ kind, prompt: text, byAi });
   };
 
-  const create = async () => {
+  /** Do what Claude planned: open the studio it chose, with its prompt and model. */
+  const runPlan = (p: Plan) => {
+    setPlan(null);
+    if (p.model && liveModels.includes(p.model)) models.setActive(p.model);
+    if (p.studio === "print") {
+      newChat("print3d", { ask: p.prompt });
+      openTool("print3d");
+      return;
+    }
+    if (p.studio === "build") {
+      setPrompt("");
+      buildHandoff.send(p.prompt);
+      return;
+    }
+    start(p.studio, p.prompt, true);
+  };
+
+  const create = async (skipPlan = false) => {
     const text = prompt.trim();
     if (!text || routing) return;
     setRouting(true);
     setNote(null);
+    setPlan(null);
+    if (!skipPlan && mode === "auto" && usePlans && planPeer) {
+      try {
+        setPlan(await askPlan(planPeer.base, text, link.peers, liveModels));
+        setRouting(false);
+        return;
+      } catch (e) {
+        setNote(`${(e as Error).message}`);
+      }
+    }
     const { kind, byAi } = await resolveKind(text);
     if (kind === "build") {
       // A website / app: OG BOT builds it in the Build view.
@@ -266,7 +311,54 @@ export function Create() {
       </div>
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MODE_HINT[mode]}</p>
       {note && <div role="status" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">{note}</div>}
-      {llmCount === 0 && (
+      {planPeer && mode === "auto" && (
+        <label className="mt-3 flex min-h-11 items-center gap-2 text-xs text-foreground">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-primary"
+            checked={usePlans}
+            onChange={(e) => {
+              setUsePlans(e.target.checked);
+              setPlansOn(e.target.checked);
+            }}
+          />
+          Claude plans it: picks the studio, model and machine, and sharpens your prompt. Your PCs still do the work.
+        </label>
+      )}
+      {plan && (
+        <div role="status" className="mt-3 rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
+          <p className="font-semibold text-foreground">Claude&apos;s plan: {planLine(plan)}</p>
+          {plan.why && <p className="mt-1 text-xs text-muted-foreground">{plan.why}</p>}
+          <p className="mt-2 text-xs text-muted-foreground">Prompt</p>
+          <p className="break-words text-foreground">{plan.prompt}</p>
+          {plan.steps.length > 0 && (
+            <ol className="mt-2 list-decimal pl-5 text-xs text-muted-foreground">
+              {plan.steps.map((st, i) => (
+                <li key={i}>{st}</li>
+              ))}
+            </ol>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Btn className="min-h-11" onClick={() => runPlan(plan)}>
+              Go: open {STUDIO_LABEL[plan.studio]}
+            </Btn>
+            <Btn variant="ghost" className="min-h-11" onClick={() => void create(true)}>
+              Let OG BOT decide
+            </Btn>
+            <Btn variant="ghost" className="min-h-11" onClick={() => setPlan(null)}>
+              Cancel
+            </Btn>
+          </div>
+        </div>
+      )}
+      {llmCount === 0 && peers.length > 0 && (
+        <div role="status" className="mt-4 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed text-foreground/90">
+          <b>OG BOT&apos;s AI isn&apos;t answering yet.</b> {peers.map((p) => MACHINE_LABEL[p.id]).join(" and ")}{" "}
+          {peers.length > 1 ? "are" : "is"} on
+          {peers.every((p) => p.status.forge_off) ? ", but in game mode: press FORGE ON in Settings, Machines." : ". Its AI may still be starting; this checks again every 15 seconds."}
+        </div>
+      )}
+      {llmCount === 0 && peers.length === 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed">
           <span className="min-w-0 basis-full break-words text-foreground/90 sm:basis-60 sm:flex-1">
             <b>Turn on a machine to create.</b> Enhance and making things need OG BOT&apos;s AI on

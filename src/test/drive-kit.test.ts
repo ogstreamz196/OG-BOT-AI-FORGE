@@ -12,6 +12,7 @@ describe("drive kit (plug in and go)", () => {
       "og-drive-server.py",
       "og_clear.py",
       "og_jobs.py",
+      "og_plan.py",
       "og_print.py",
       "og_queue.py",
       "og_self_repair.py",

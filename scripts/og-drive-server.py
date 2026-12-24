@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.31"
+VERSION = "1.9.32"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1705,6 +1705,11 @@ def make_handler(cfg: dict, lan: bool = False):
                 if self.allowed():
                     self.print_route(path)
                 return
+            if path == "/og/plan" and self.command == "POST":
+                if self.allowed():
+                    p = planner()
+                    self.reply(*(p.plan(self.body_json()) if p else (503, {"error": "The planner isn't on this computer yet"})))
+                return
             if path == "/og/queue" or path.startswith("/og/queue/"):
                 if self.allowed():
                     self.queue_route(path)
@@ -2037,6 +2042,7 @@ def status_body() -> dict:
             "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
             "beast": state["tier"] == "ultra",
+            "planner": planner_ready(),  # kit 1.9.32: Claude can plan Create ideas here (og_plan.py)
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
             "remote_note": state["remote_note"],
             "home_link": {"port": LAN_PORT, "peers": [p["id"] for p in lan_live()]},
@@ -2648,7 +2654,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -2796,6 +2802,29 @@ def job_book(fetch=fetch_bytes):
                 _book["retry"] = time.time() + 300
                 log(f"The job history isn't available: {e}")
         return _book["it"]
+
+
+_planner: dict = {"it": None, "retry": 0.0}
+
+
+def planner(fetch=fetch_bytes):
+    """Kit 1.9.32 planner (og_plan.py): Claude decides how to handle a Create idea. None when it can't be had."""
+    with _inbox_lock:
+        if _planner["it"] is None and time.time() >= _planner["retry"]:
+            try:
+                _planner["it"] = kit_module("og_plan", fetch).Planner(log=log)
+            except Exception as e:  # noqa: BLE001
+                _planner["retry"] = time.time() + 300
+                log(f"The planner isn't available: {e}")
+        return _planner["it"]
+
+
+def planner_ready() -> bool:
+    try:
+        p = planner()
+        return bool(p and p.ready())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 _inbox: dict = {"it": None, "retry": 0.0}

@@ -36,6 +36,8 @@ class T(unittest.TestCase):
         self.assertEqual(ogds.inbox_ready({"tier": "handheld", "services": {"comfyui": True}}), "")
         self.assertEqual(ogds.inbox_ready(None), "")
         self.assertIn("og_queue.py", ogds.KIT_FILES)
+        self.assertIn("og_plan.py", ogds.KIT_FILES)  # kit 1.9.32 planner
+        self.assertIsInstance(ogds.planner_ready(), bool)
 
     def test_beast_mode_power_plans(self):
         self.assertEqual(ogds.POWER_PLANS, {"ultra": "SCHEME_MIN", "handheld": "SCHEME_BALANCED"})
