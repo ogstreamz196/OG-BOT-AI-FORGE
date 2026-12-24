@@ -304,6 +304,16 @@ try {
             await shot("build-chat-ideas");
             await targetBox(attach, "attach screenshot");
             await targetBox(send, "send message");
+            const composerPanel = chat.getByRole("group", { name: "Message composer", exact: true });
+            const panelBox = await composerPanel.boundingBox();
+            const chatBox = await chat.boundingBox();
+            assert.ok(panelBox && chatBox && panelBox.x >= chatBox.x - 1 &&
+              panelBox.x + panelBox.width <= chatBox.x + chatBox.width + 1,
+              "composer must fit its pane");
+            if (width === 1440) {
+              assert.ok(panelBox.width <= 769 && Math.abs(panelBox.x + panelBox.width / 2 -
+                (chatBox.x + chatBox.width / 2)) <= 2, "desktop composer aligns with centered conversation");
+            }
             assert.equal(await send.isEnabled(), false, "empty prompt remains disabled");
             await checkLayout(page, name + " build chat");
             await shot("build-chat-composer");
