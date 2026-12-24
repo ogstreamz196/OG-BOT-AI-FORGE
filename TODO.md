@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- **Dot #35** — Create planner card and usage warning presentation (`src/components/studio/Create.tsx`, additive `tests/browser/verify-appearance.mjs`, TODO), 2026-12-24 13:30 UTC. No planner or usage logic changes.
+
 
 
 
