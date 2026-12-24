@@ -98,6 +98,13 @@ try {
         const box = await control.boundingBox();
         assert.ok(box && box.width >= 44 && box.height >= 44, "appearance touch target smaller than 44px");
       }
+      const settingsTabs = page.getByRole("tablist", { name: "Settings sections" });
+      await settingsTabs.waitFor();
+      for (const tab of await settingsTabs.getByRole("tab").all()) {
+        const b = await tab.boundingBox();
+        assert.ok(b && b.height >= 44 && b.x >= 0 && b.x + b.width <= width + 1,
+          "settings tabs must fit the viewport and meet the 44px target");
+      }
       await shot("original-settings");
       const originalBackground = await page.locator("html").evaluate((el) =>
         getComputedStyle(el).getPropertyValue("--background").trim());
@@ -153,7 +160,9 @@ try {
       await page.getByRole("button", { name: "Tools", exact: true }).click();
       const find = page.getByRole("searchbox", { name: "Find a tool" });
       await find.fill("Setup Guide");
-      await page.getByRole("button", { name: /Setup Guide/ }).waitFor();
+      await page.getByRole("button", { name: /Setup Guide Drive kit and pairing/ }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Setup Guide", exact: true }).count(), 0,
+        "covered workspace must not remain accessible behind the overlay");
       await page.keyboard.press("Escape");
       await find.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Build", exact: true }).click();

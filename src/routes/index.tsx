@@ -565,36 +565,39 @@ function Studio() {
           />
         )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Create: the AIO gateway, full-width on every size */}
-          {view === "create" && (
-            <div className="min-h-0 flex-1 overflow-hidden p-3">
-              <Create />
-            </div>
-          )}
+          {/* An open overlay covers the work area; keep its controls out of keyboard and accessibility navigation. */}
+          <div className="contents" inert={overlay !== null}>
+            {/* Create: the AIO gateway, full-width on every size */}
+            {view === "create" && (
+              <div className="min-h-0 flex-1 overflow-hidden p-3">
+                <Create />
+              </div>
+            )}
 
-          {/* Build: chat + live preview. Pick Chat, Split or Preview; fits any screen. */}
-          {view === "build" && (
-            <SplitView
-              id="build"
-              left={
-                <Suspense fallback={<ScreenLoading />}>
-                  <Chat />
-                </Suspense>
-              }
-              right={
-                <Suspense fallback={<ScreenLoading />}>
-                  <Preview onPublish={() => setOverlay("forge")} />
-                </Suspense>
-              }
-            />
-          )}
+            {/* Build: chat + live preview. Pick Chat, Split or Preview; fits any screen. */}
+            {view === "build" && (
+              <SplitView
+                id="build"
+                left={
+                  <Suspense fallback={<ScreenLoading />}>
+                    <Chat />
+                  </Suspense>
+                }
+                right={
+                  <Suspense fallback={<ScreenLoading />}>
+                    <Preview onPublish={() => setOverlay("forge")} />
+                  </Suspense>
+                }
+              />
+            )}
 
-          {/* Dev Workbench: zero-compromise local coding (qwen2.5-coder:14b by default). */}
-          {view === "dev" && effectiveDev && (
-            <Suspense fallback={<ScreenLoading />}>
-              <DevWorkbench />
-            </Suspense>
-          )}
+            {/* Dev Workbench: zero-compromise local coding (qwen2.5-coder:14b by default). */}
+            {view === "dev" && effectiveDev && (
+              <Suspense fallback={<ScreenLoading />}>
+                <DevWorkbench />
+              </Suspense>
+            )}
+          </div>
 
           {/* Screen overlay: covers the work area; the main header stays so you can jump anywhere */}
           {overlay && (

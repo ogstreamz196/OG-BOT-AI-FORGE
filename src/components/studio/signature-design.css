@@ -42,3 +42,13 @@ html[data-forge-design="signature"] .forge-signature-header button:focus-visible
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+
+/* Keep settings section labels and touch targets fully reachable on smaller screens. */
+.forge-signature-shell [aria-label="Settings sections"] {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+.forge-signature-shell [aria-label="Settings sections"] [role="tab"] {
+  min-height: 44px;
+  min-width: 44px;
+}
