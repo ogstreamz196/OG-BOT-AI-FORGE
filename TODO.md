@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- **Dot #34** — Machines forge-state presentation only (`src/components/studio/Machines.tsx`, additive `tests/browser/verify-appearance.mjs`, TODO); 2026-12-24 12:55 UTC. Preserve existing lifecycle controls.
+
 
 
 
