@@ -10,6 +10,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## In progress
 
+- [design] Dev Workbench presentation and accessible file tabs — `src/components/studio/DevWorkbench.tsx`, `tests/browser/verify-appearance.mjs` only (plus this TODO handover). Keep all generation, Save, preview, drive, chat and file operations unchanged. No infrastructure/deployment changes. Branch `feature/dev-workbench-accessibility`.
+
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
 
 ## Recent visual handover (2026-12-24)
