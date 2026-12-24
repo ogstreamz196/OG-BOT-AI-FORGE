@@ -126,3 +126,31 @@ describe("OG BOT on your PCs", () => {
     expect(await screen.findByText(/On its way/)).toBeInTheDocument();
   });
 });
+
+describe("OG BOT self-repair key box", () => {
+  it("sends the pasted key to each PC over its encrypted link, never the home Wi-Fi relay, and clears the box", async () => {
+    const repair = { git: true, bun: true, token: false, clone: false };
+    const intel: Peer = { id: "intel", base: "http://127.0.0.1:11500/lan/intel", remote: false, lan: true, status: st({ version: "1.9.39", public_url: "https://i.trycloudflare.com", self_repair: repair }) };
+    const pocket: Peer = { id: "pocket", base: "http://127.0.0.1:11500", remote: false, status: st({ version: "1.9.39", self_repair: { ...repair, token: true } }) };
+    vi.spyOn(driveLink, "get").mockReturnValue({ mode: "local", base: pocket.base, status: pocket.status, message: "", peers: [pocket, intel] });
+    const posts: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (u, init) => {
+      if (init?.method === "POST") posts.push(String(u));
+      return new Response(JSON.stringify({ ok: true, saved: true, checked: true }));
+    });
+    const { SelfRepairKey } = await import("@/components/studio/Machines");
+    render(<SelfRepairKey />);
+    expect(screen.getByText(/Has a key/)).toBeInTheDocument();
+    expect(screen.getByText(/No key yet/)).toBeInTheDocument();
+    const box = screen.getByLabelText("GitHub token") as HTMLInputElement;
+    expect(box.type).toBe("password");
+    await act(async () => {
+      const { fireEvent } = await import("@testing-library/react");
+      fireEvent.change(box, { target: { value: " github_pat_abc " } });
+      fireEvent.submit(box.form!);
+    });
+    expect(posts.sort()).toEqual(["http://127.0.0.1:11500/og/repair/key", "https://i.trycloudflare.com/og/repair/key"]);
+    expect(await screen.findAllByText(/Saved\. OG BOT can now take its tasks/)).toHaveLength(2);
+    expect(box.value).toBe("");
+  });
+});

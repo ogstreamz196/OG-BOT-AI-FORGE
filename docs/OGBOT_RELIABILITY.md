@@ -15,5 +15,5 @@ Record every task below so the next tasks fit what OG BOT really manages.
 | 2026-12-24 | #36 | `usageLine` helper in `src/lib/planner.ts` (small) | Not picked up | — | Not run: neither PC has the self-repair GitHub key (`diag.update_key` false on both at kit 1.9.38), and `ensure_clone` stops with "needs a GitHub token" | No |
 | 2026-12-24 | #37 | `sent_to` in `queueLine`, `src/lib/print3d.ts` (one line, 27 KB file) | Not picked up | — | Same: no GitHub key on either PC | No |
 
-**Blocked (checked 2026-12-24 14:45 UTC):** OG BOT needs the self-repair key before it can do any task. Setup Guide →
+**Blocked (checked 2026-12-24 14:45 UTC):** OG BOT needs the self-repair key before it can do any task. Since kit 1.9.39: Settings → Machines → OG BOT self-repair key (was: Setup Guide →
 Remote access → self-repair key, then re-download og-drive.json onto the drive. Until then both tasks stay open and untried.

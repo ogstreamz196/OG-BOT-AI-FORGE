@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.38"
+VERSION = "1.9.39"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1667,6 +1667,22 @@ def make_handler(cfg: dict, lan: bool = False):
             if path == "/og/live":
                 if self.allowed():
                     self.reply(200, live_stats())
+                return
+            if path == "/og/repair/key" and self.command == "POST":
+                # Kit 1.9.39: the self-repair key, pasted in Settings -> Machines. Only over the encrypted link or on
+                # this PC itself, never the plain home Wi-Fi door; the answer never contains the key.
+                if lan:
+                    self.reply(403, {"error": "not over the home network"})
+                    return
+                if not self.allowed():
+                    return
+                if repair is None:
+                    self.reply(503, {"error": "self-repair module missing (og_self_repair.py)"})
+                    return
+                code, out = repair.set_key(str(self.body_json(10_000).get("token", "")), os.path.join(HERE, "og-drive.json"))
+                self.reply(code, out)
+                if code == 200 and state["public_url"]:
+                    threading.Thread(target=register, args=(cfg,), daemon=True).start()  # diag.update_key now true
                 return
             if path.startswith("/og/repair") or path in ("/og/errors", "/og/git/log"):
                 if not self.allowed():

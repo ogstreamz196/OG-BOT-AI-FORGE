@@ -495,3 +495,98 @@ export function OgBotAppsPanel() {
     </div>
   );
 }
+
+/** Where a key may be sent: the machine's encrypted link, never the home Wi-Fi relay (its door refuses keys). */
+export function keyRoute(p: Peer): Pick<Peer, "base" | "remote"> | null {
+  if (!p.lan) return p;
+  return p.status.public_url ? { base: p.status.public_url, remote: true } : null;
+}
+
+/**
+ * The self-repair key (kit 1.9.39; the owner, 2026-12-24: "Build the paste-in key box"). Pasted once, sent to each
+ * PC over its encrypted link, checked with GitHub there and saved in that PC's og-drive.json. Never stored here.
+ */
+export function SelfRepairKey() {
+  const d = useDriveLink();
+  const [token, setToken] = useState("");
+  const [msg, setMsg] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const peers = (d.peers ?? []).filter((p) => p.status.self_repair !== undefined);
+  if (!peers.length) return null;
+  const send = async (value: string) => {
+    setBusy(true);
+    await Promise.all(
+      peers.map(async (p) => {
+        const route = keyRoute(p);
+        if (!route) {
+          setMsg((m) => ({ ...m, [p.id]: "Not reachable over the internet right now. Try again in a few minutes." }));
+          return;
+        }
+        setMsg((m) => ({ ...m, [p.id]: "Checking with GitHub…" }));
+        try {
+          const r = await peerFetch(route, "/og/repair/key", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: value }),
+          });
+          const b = (await r.json().catch(() => null)) as { saved?: boolean; checked?: boolean; error?: string } | null;
+          const text = !r.ok
+            ? r.status === 404
+              ? "Needs kit 1.9.39: it updates itself within 30 minutes"
+              : (b?.error ?? `Refused (${r.status})`)
+            : !b?.saved
+              ? "Key removed"
+              : b.checked
+                ? "✓ Saved. OG BOT can now take its tasks"
+                : "Saved (GitHub couldn't be asked just now; it's checked when used)";
+          setMsg((m) => ({ ...m, [p.id]: text }));
+        } catch {
+          setMsg((m) => ({ ...m, [p.id]: "That machine didn't answer" }));
+        }
+      }),
+    );
+    setToken("");
+    setBusy(false);
+    void resolveDrive();
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-border/70 bg-background/20 p-3 text-xs">
+      <p className="font-semibold uppercase tracking-wider text-foreground/90">OG BOT self-repair key</p>
+      <p className="leading-relaxed text-muted-foreground">
+        A GitHub fine-grained token for OG-BOT-AI-FORGE only (Contents and Issues: read and write). It lets OG BOT take
+        its tasks and push its fixes. It's saved only on your PCs, never on this website.
+      </p>
+      <ul className="space-y-1" aria-label="Self-repair key on each PC">
+        {peers.map((p) => (
+          <li key={p.id} className="flex flex-wrap justify-between gap-2 rounded border border-border bg-card px-3 py-2">
+            <span className="text-foreground">{MACHINE_LABEL[p.id]}</span>
+            <span role="status" className="text-muted-foreground">
+              {msg[p.id] ?? (p.status.self_repair?.token ? <span className="text-emerald-400">✓ Has a key</span> : "No key yet")}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (token.trim()) void send(token.trim());
+        }}
+      >
+        <input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="GitHub token"
+          placeholder="github_pat_…"
+          className="min-h-11 min-w-0 flex-1 rounded border border-input bg-background px-2 font-mono text-xs"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+        />
+        <Btn disabled={busy || !token.trim()} className="min-h-11">
+          {busy ? "Saving…" : "Save on my PCs"}
+        </Btn>
+      </form>
+    </div>
+  );
+}

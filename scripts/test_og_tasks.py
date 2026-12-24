@@ -49,6 +49,33 @@ class TaskTests(unittest.TestCase):
         self.assertTrue(osr.task_comment({"status": "failed", "reason": "checks failed"}).startswith("FAILED"))
         self.assertTrue(osr.task_comment({"status": "needs_owner", "reason": "no model"}).startswith("BLOCKED"))
 
+    def test_pasted_key_is_checked_saved_and_never_echoed(self):
+        here = tempfile.mkdtemp()
+        cfg_path = os.path.join(here, "og-drive.json")
+        with open(cfg_path, "w") as f:
+            f.write('{"drive_key": "k", "remote": true}')
+        cfg = {"repo": "ogstreamz196/OG-BOT-AI-FORGE"}
+        r = osr.SelfRepair(here, here, cfg, lambda *_: None)
+        key = "github_pat_" + "A1b2" * 20
+        self.assertEqual(r.set_key("hello", cfg_path, check=lambda t: self.fail("not a token"))[0], 400)
+        self.assertEqual(r.set_key(key, cfg_path, check=lambda t: "rejected")[0], 400)
+        code, out = r.set_key(key, cfg_path, check=lambda t: "no_repo")
+        self.assertEqual(code, 400)
+        self.assertIn("OG-BOT-AI-FORGE", out["error"])
+        self.assertNotIn("github_token", cfg)
+        code, out = r.set_key("  " + key + "\n", cfg_path, check=lambda t: "ok")
+        self.assertEqual((code, out), (200, {"ok": True, "saved": True, "checked": True}))
+        self.assertNotIn(key, repr(out))
+        import json
+        saved = json.load(open(cfg_path))
+        self.assertEqual((saved["github_token"], saved["drive_key"]), (key, "k"))  # pairing kept
+        self.assertEqual(cfg["github_token"], key)  # used at once, no restart
+        self.assertTrue(r.readiness()["token"])
+        code, out = r.set_key("", cfg_path)  # remove
+        self.assertEqual((code, out["saved"]), (200, False))
+        self.assertNotIn("github_token", json.load(open(cfg_path)))
+        self.assertNotIn("github_token", cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

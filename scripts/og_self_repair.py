@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+import urllib.error
 
 MEMORY_FILE = "docs/OGBOT_MEMORY.md"
 ALLOWED_PREFIX = "src/"
@@ -139,6 +140,7 @@ def pick_files(repo: str, error: dict, limit: int = 4) -> list[str]:
 # `ogbot-task` that the repo owner opened become ideas; the result goes to a branch (never main) and back on the issue,
 # so a reviewer checks it before merging. Others' issues are ignored.
 TASK_LABEL = "ogbot-task"
+KEY_RE = re.compile(r"(github_pat_[A-Za-z0-9_]{40,255}|gh[pousr]_[A-Za-z0-9]{30,255})")  # a GitHub token, nothing else
 TASK_EVERY_S = 600
 TASK_FILE_LINE = re.compile(r"^\s*(?:File|Files):\s*(.+)$", re.M)
 
@@ -446,6 +448,49 @@ class SelfRepair:
         else:
             rec.update(status="pushed_branch")
         return rec
+
+    # The self-repair key, pasted in Settings -> Machines (kit 1.9.39; the owner, 2026-12-24: "Build the paste-in key box").
+    def check_key(self, token: str) -> str:
+        """Ask GitHub whether the key can see the repo: ok / rejected / no_repo / unchecked (offline). Never logs the key."""
+        req = urllib.request.Request(f"https://api.github.com/repos/{self.cfg.get('repo', 'ogstreamz196/OG-BOT-AI-FORGE')}",
+                                     headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                              "User-Agent": "og-forge-kit"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return "ok" if r.status == 200 else "unchecked"
+        except urllib.error.HTTPError as e:
+            return "rejected" if e.code == 401 else "no_repo" if e.code in (403, 404) else "unchecked"
+        except Exception:  # noqa: BLE001
+            return "unchecked"
+
+    def set_key(self, token: str, cfg_path: str, check=None) -> tuple[int, dict]:
+        """Save (or with "" remove) the key in og-drive.json and use it at once. Answers never contain the key."""
+        token = str(token or "").strip()
+        if token and not KEY_RE.fullmatch(token):
+            return 400, {"error": "That doesn't look like a GitHub token. It starts with github_pat_."}
+        verdict = (check or self.check_key)(token) if token else "removed"
+        if verdict == "rejected":
+            return 400, {"error": "GitHub says this key doesn't work. It may be mistyped or expired."}
+        if verdict == "no_repo":
+            return 400, {"error": "This key can't see OG-BOT-AI-FORGE. Make a new one with that repository selected."}
+        try:
+            with open(cfg_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        if token:
+            data["github_token"] = token
+            self.cfg["github_token"] = token
+        else:
+            data.pop("github_token", None)
+            self.cfg.pop("github_token", None)
+        tmp = cfg_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, cfg_path)
+        self.settings["tasks_checked"] = 0  # look for tasks on the next round
+        self.log("Self-repair key " + ("saved" if token else "removed") + " (never shown)")
+        return 200, {"ok": True, "saved": bool(token), "checked": verdict == "ok"}
 
     # GitHub tasks
     def _api(self, method: str, path: str, body: dict | None = None):

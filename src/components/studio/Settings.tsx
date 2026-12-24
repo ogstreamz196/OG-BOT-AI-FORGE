@@ -28,7 +28,7 @@ import { useDriveLink } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
 import { openTool } from "@/lib/open-tool";
 import { DriveSetupButton } from "./DriveSetupButton";
-import { ForgeSwitches, KitUpdates, MachineList, OgBotAppsPanel, PairThisComputer } from "./Machines";
+import { ForgeSwitches, KitUpdates, MachineList, OgBotAppsPanel, PairThisComputer, SelfRepairKey } from "./Machines";
 import { overLimit } from "@/lib/orchestrator";
 import {
   pullModel,
@@ -113,6 +113,7 @@ export function Settings() {
             <KitUpdates />
             <ForgeSwitches />
             <OgBotAppsPanel />
+            <SelfRepairKey />
             <p role="status" className="break-words rounded-xl border border-border/70 bg-background/30 p-3 text-xs leading-relaxed text-muted-foreground">{drive.message}</p>
             <div className="space-y-3 rounded-xl border border-border/70 bg-card/60 p-4">
             <p className="text-xs leading-relaxed text-muted-foreground">

@@ -352,6 +352,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   is brought inside. Only a request with nothing to make is refused.
   Kit 1.9.37: a refused `/og/print` shows what arrived (bytes, encoding, type, keys) in the error itself. Kit 1.9.38: `body_json(limit)`;
   the job inbox reads up to `BODY_MAX` because a queued job carries its photos (a 2 MB cap read it as empty: "kind must be print").
+- **Self-repair key box (kit 1.9.39; the owner, 2026-12-24: "Build the paste-in key box").** Settings → Machines → "OG BOT
+  self-repair key" (`SelfRepairKey` in Machines.tsx): one paste, sent to each PC's `POST /og/repair/key {token}` over its encrypted
+  link (`keyRoute`: a home Wi-Fi peer is reached by its `public_url`; the Wi-Fi door refuses this route). `SelfRepair.set_key`
+  (og_self_repair.py) checks it's a GitHub token, asks GitHub it can see the repo (`check_key`), saves it in og-drive.json and uses it
+  at once; `""` removes it. Answers and logs never contain the key; the website never stores it. Tests: `test_og_tasks.py`, pairing.test.tsx.
 - **OG BOT does tasks from GitHub (kit 1.9.34; the owner, 2026-12-24: "Only give it task u know it can handle and also
   verify the outcome so we know the reliability for next time").** Owner-opened issues labelled `ogbot-task` (`File: src/...`
   lines name the files) become self-repair ideas (`pull_tasks`, `task_from_issue`); the result goes to branch
