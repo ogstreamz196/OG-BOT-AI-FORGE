@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.50"
+VERSION = "1.9.51"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2769,7 +2769,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "og_inbox.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -3027,6 +3027,49 @@ def print_test_loop(cfg: dict) -> None:
             mine["until"] = max(mine["until"], last_use["comfy"])
             register(load_config())                           # send the result now, not at the next heartbeat
         time.sleep(20 if tried else 60)
+
+
+def private_inbox_gate(docked: bool, forge_off: bool, online: bool, paired: bool, comfy_up: bool) -> str:
+    """Whether the private inbox may take a job. The owner sent it, so it doesn't wait for the AI to be idle. Pure + tested."""
+    for ok, why in ((docked, "waiting for the RTX 5080"), (not forge_off, "the Forge is off"), (online, "offline"), (paired, "not paired"),
+                    (comfy_up, "waiting for ComfyUI")):
+        if not ok:
+            return why
+    return "go"
+
+
+def private_inbox_loop(cfg: dict) -> None:
+    """Kit 1.9.51 (og_inbox.py): jobs a cloud Claude sent through the Forge's own database. Only where the RTX 5080 docks."""
+    time.sleep(30)
+    while not beast_on():
+        time.sleep(60)
+    it = None
+
+    def call(name: str, args: dict):
+        c = load_config()
+        req = urllib.request.Request(f"{c['supabase_url']}/rest/v1/rpc/{name}", method="POST",
+                                     data=json.dumps({"p_key": c["drive_key"], **args}).encode(),
+                                     headers={"apikey": c["supabase_key"], "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.loads(r.read() or b"null")
+
+    def ready() -> None:
+        before_engine(COMFY_PORT, "POST", "/prompt")
+        note_use(COMFY_PORT)
+
+    while True:
+        try:
+            if it is None:
+                q = kit_module("og_queue")
+                it = kit_module("og_inbox").Inbox(
+                    HERE, print_desk, media_desk, job_book, q.clean_job, q.film_body, call,
+                    lambda: private_inbox_gate(beast_on(), forge_is_off(), bool(state["online"]), bool(load_config().get("drive_key")), port_open(COMFY_PORT)),
+                    ready, forge_is_off, log)
+            it.step()
+        except Exception as e:  # noqa: BLE001
+            log(f"Private inbox: {type(e).__name__}")
+            time.sleep(120)
+        time.sleep(30)
 
 
 def media_loop() -> None:
@@ -5269,6 +5312,7 @@ def main() -> None:
     threading.Thread(target=beast_loop, daemon=True).start()
     threading.Thread(target=media_loop, daemon=True).start()
     threading.Thread(target=print_test_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=private_inbox_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     threading.Thread(target=intel_cleanup, daemon=True).start()

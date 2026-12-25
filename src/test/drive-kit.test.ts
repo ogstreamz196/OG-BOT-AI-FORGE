@@ -11,6 +11,7 @@ describe("drive kit (plug in and go)", () => {
       "launch-hub.bat",
       "og-drive-server.py",
       "og_clear.py",
+      "og_inbox.py",
       "og_jobs.py",
       "og_media.py",
       "og_plan.py",

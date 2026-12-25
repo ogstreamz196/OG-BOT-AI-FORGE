@@ -210,4 +210,4 @@ def picture(stl: str, size: int = 200) -> bytes:
 
 
 if __name__ == "__main__":
-    print(base64.b64encode(picture(sys.argv[1])).decode())
+    print(base64.b64encode(picture(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200)).decode())

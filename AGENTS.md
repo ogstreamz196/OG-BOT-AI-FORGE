@@ -393,6 +393,17 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured
   seconds per clip for each engine, size and clip length; never show a time estimate from anything else. Tests:
   `scripts/test_og_media.py`, `src/test/media-gen.test.ts`.
+- **Private job inbox (kit 1.9.51; the owner, 2026-12-25: "Make this possible so I can communicate with you to send stuff to
+  forge").** Use this for anything with the owner's or a customer's photo: this repo is public, so photos must never go on a branch
+  or an issue. `public.forge_inbox` in the Forge's own database (`docs/sql/2026-12-25-forge-inbox.sql`) holds `print` and `video`
+  jobs; anon can't read it. To send a print: crop the photo to the object, save it as PNG, write a spec with a `look` (you are the vision
+  model: name, angle, real size), `bun scripts/forge-send.ts spec.json > job.sql`, then run job.sql with the database's admin access.
+  `height_mm` is the standing height, not the longest side. The docked machine (`private_inbox_loop`, `scripts/og_inbox.py`) asks
+  every 30 s with its pairing key (`claim_forge_job`), checks the job with `og_queue.clean_job`, runs it on the print or film desk, shows
+  it in Jobs and reports with `report_forge_job`. Read it back with
+  `select state, note, result - 'picture' from forge_inbox where id = '...'`; `result.picture` is a JPEG (base64) of three views.
+  Set `state = 'cancelled'` to stop one. A job's body (the photos) is wiped when it ends. The Forge's OFF switch pauses it.
+  A failed job is a new row, never an edit. Tests: `scripts/test_og_inbox.py`, `src/test/forge-send.test.ts`.
 - **Video job inbox (kit 1.9.50; the owner, 2026-12-25: "Build the Forge video job inbox now").** A cloud Claude can give
   the Forge a picture-to-video job. Steps: (1) `bun scripts/forge-video-job.ts spec.json out/` builds `job.json` with the
   studio's own clip graphs (`filmBody` in media-gen.ts) and names the PNG pictures `og-video-<id>-<n>.png`; (2) commit the
