@@ -82,6 +82,35 @@ def _photos(photos, pattern) -> tuple:
     return names, ""
 
 
+def clean_private(body) -> tuple:
+    """(job, error) for the private inbox (og_inbox.py): the same jobs, plus pictures (kit 1.9.53). Pure + tested."""
+    return clean_picture(body) if isinstance(body, dict) and body.get("kind") == "picture" else clean_job(body)
+
+
+def clean_picture(body: dict) -> tuple:
+    """Pictures changed by the photo editor: each step reads the job's own photos or a picture an earlier step made. Pure + tested."""
+    photos, draw = body.get("photos"), body.get("draw")
+    if not isinstance(photos, list) or not 1 <= len(photos) <= 4:
+        return None, "send 1 to 4 photos"
+    names, err = _photos(photos, PHOTO_NAME)
+    if err:
+        return None, err
+    if not isinstance(draw, list) or not 1 <= len(draw) <= 8:
+        return None, "send 1 to 8 pictures to make"
+    steps = []
+    for d in draw:
+        name, graph = (str(d.get("file") or ""), d.get("graph")) if isinstance(d, dict) else ("", None)
+        wanted = graph_inputs(graph)
+        if not PHOTO_NAME.fullmatch(name) or name in names:
+            return None, "a picture has an unexpected name"
+        if not wanted or any(w not in names for w in wanted):
+            return None, "each picture must start from one the job has"
+        names.add(name)
+        steps.append({"file": name, "label": str(d.get("label") or "picture")[:40], "graphs": [graph]})
+    return {"kind": "picture", "title": str(body.get("title") or "Pictures")[:120], "draw": steps,
+            "photos": [{"name": p["name"], "png": p["png"]} for p in photos]}, ""
+
+
 def graph_inputs(graph) -> list:
     """Every LoadImage picture a ComfyUI graph asks for. Pure + tested."""
     if not isinstance(graph, dict):

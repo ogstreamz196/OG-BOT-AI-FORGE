@@ -9,13 +9,28 @@
  *              "look": { "name", "kind", "sure", "clues", "angles", "noses", "same_sides", "width_mm", "length_mm", "height_mm", "colours", "details" } }
  * height_mm is the standing height, not the longest side. Photos are PNG with bars and strangers already cut away.
  * `look` (what the vision model answers in the studio) is optional: with it, the sides nobody photographed are drawn first.
+ * `doll: true` makes one person into a PrintCess doll (doll-look.ts). It needs the photo editor: without it the plain figurine is made.
+ *
+ * Pictures only (kit 1.9.53), with the photo editor: { "title": "...", "photos": [{ "id": "front", "png": "car.png" }],
+ *   "draw": [{ "name": "one", "from": "front", "text": "what to change" }] }. `from` is a photo or an earlier picture's name (letters only).
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { dollPlan } from "../src/lib/doll-look";
 import { drawnPlan, isCar, sizesFor, type ObjectLook } from "../src/lib/object-look";
-import { queueBody, VIEWS, type PrinterId, type ViewId } from "../src/lib/print3d";
+import { editWorkflow, queueBody, queuePhotoName, VIEWS, type PrinterId, type ViewId } from "../src/lib/print3d";
 
-export type SendSpec = { title: string; height_mm: number; printer: string; tries?: number; photos: { id: ViewId; png: string }[]; look?: ObjectLook };
+export type SendSpec = { title: string; height_mm: number; printer: string; tries?: number; photos: { id: ViewId; png: string }[]; look?: ObjectLook; doll?: boolean };
+
+export type PictureSpec = { title: string; photos: { id: ViewId; png: string }[]; draw: { name: string; from: string; text: string }[] };
+
+/** A job that only makes pictures. Pure + tested. */
+export function buildPictures(spec: PictureSpec, stamp: string, seed = () => Math.floor(Math.random() * 2 ** 31)) {
+  return {
+    photos: spec.photos.map((p) => ({ name: queuePhotoName(stamp, p.id), png: p.png })),
+    draw: spec.draw.map((d) => ({ file: queuePhotoName(stamp, d.name as ViewId), label: d.name, graph: editWorkflow(queuePhotoName(stamp, d.from as ViewId), null, d.text, seed()) })),
+  };
+}
 
 /** `png` is base64 here. `make` works from the photos alone; `drawn` has the unseen sides drawn first, for a computer with the photo editor's models. Pure + tested. */
 export function buildPrint(spec: SendSpec, stamp: string, seed = () => Math.floor(Math.random() * 2 ** 31)) {
@@ -23,6 +38,7 @@ export function buildPrint(spec: SendSpec, stamp: string, seed = () => Math.floo
   const tries = Math.min(5, Math.max(1, spec.tries ?? 2));
   const look = spec.look ?? null, printer = spec.printer as PrinterId;
   const plain = queueBody({ title: spec.title, stamp, photos: spec.photos.map((p) => ({ ...p, label: label(p.id) })), tries, height_mm: spec.height_mm, printer, real: sizesFor(look), car: isCar(look), seed });
+  if (spec.doll) return { ...plain, drawn: dollPlan({ photo: spec.photos[0]!.id, stamp, tries, height_mm: spec.height_mm, printer, seed }) };
   const drawn = drawnPlan({ look, used: spec.photos.map((p) => p.id), stamp, tries, height_mm: spec.height_mm, printer, seed });
   return drawn ? { ...plain, drawn } : plain;
 }
@@ -36,7 +52,9 @@ if (import.meta.main) {
     return { id: p.id, png: data.toString("base64") };
   });
   const id = `${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${crypto.randomUUID().slice(0, 6)}`;
-  const body = buildPrint({ ...spec, photos }, Date.now().toString(36));
+  const stamp = Date.now().toString(36);
+  const pictures = "draw" in spec;
+  const body = pictures ? buildPictures({ ...(spec as unknown as PictureSpec), photos }, stamp) : buildPrint({ ...spec, photos }, stamp);
   const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-  console.log(`insert into public.forge_inbox (id, kind, title, body) values (${q(id)}, 'print', ${q(spec.title)}, ${q(JSON.stringify(body))}::jsonb) returning id, state;`);
+  console.log(`insert into public.forge_inbox (id, kind, title, body) values (${q(id)}, '${pictures ? "picture" : "print"}', ${q(spec.title)}, ${q(JSON.stringify(body))}::jsonb) returning id, state;`);
 }

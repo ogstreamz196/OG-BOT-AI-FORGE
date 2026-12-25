@@ -42,7 +42,7 @@ def run(got, desk=None, gate="go", book=None, films=None, answer=None, off=False
     def call(name, args):
         said.append((name, args))
         return got if name == "claim_forge_job" else answer or args["p_state"]
-    box = x.Inbox(tempfile.mkdtemp(), lambda: desk, lambda: films, lambda: book, q.clean_job, q.film_body, call, lambda: gate, lambda: None, lambda: off, log=lambda *_: None, nap=lambda s: None)
+    box = x.Inbox(tempfile.mkdtemp(), lambda: desk, lambda: films, lambda: book, q.clean_private, q.film_body, call, lambda: gate, lambda: None, lambda: off, log=lambda *_: None, nap=lambda s: None)
     took = box.step()
     return took, [a for n, a in said if n == "report_forge_job"], said, desk
 
@@ -90,6 +90,52 @@ class InboxTests(unittest.TestCase):
         clip = {"a": {"class_type": "LoadImage", "inputs": {"image": name}}}
         _, told, _, _ = run({"id": JID, "kind": "video", "title": "V", "body": {"photos": [{"name": name, "png": PNG}], "film": {"cut": 5, "scenes": [{"clip": clip}]}}}, films=f)
         self.assertEqual((f.b["id"], told[-1]["p_state"]), ("q-" + JID, "done"))
+
+    def picture_job(self, **more):
+        g = lambda name: {"a": {"class_type": "LoadImage", "inputs": {"image": name}}}
+        draw = [{"file": "og-print-abcd-one.png", "label": "one", "graph": g(PHOTO)}, {"file": "og-print-abcd-two.png", "label": "two", "graph": g("og-print-abcd-one.png")}]
+        return {"id": JID, "kind": "picture", "title": "P", "body": {"photos": [{"name": PHOTO, "png": PNG}], "draw": draw, **more}}
+
+    def test_pictures_come_back(self):
+        desk = Desk()
+        def draw_only(steps, stopped):
+            desk.steps = steps
+            return [] if stopped("Drawing one") else [desk.comfy + "/a.png"] * len(steps)
+        desk.draw_only = draw_only
+        was, x.Inbox.small = x.Inbox.small, lambda self, d, files, limit: [str(limit)] * len(files)
+        try:
+            _, told, _, _ = run(self.picture_job(), desk)
+        finally:
+            x.Inbox.small = was
+        self.assertEqual((told[-1]["p_state"], told[-1]["p_result"]), ("done", {"pictures": ["135000"] * 2}))
+        self.assertEqual([len(s["graphs"]) for s in desk.steps], [1, 1])
+
+    def test_a_picture_job_waits_or_stops(self):
+        for err, state in ((BlockingIOError("busy"), "waiting"), (InterruptedError(), "waiting"), (RuntimeError("no models"), "failed")):
+            desk = Desk()
+            def draw_only(steps, stopped, err=err): raise err
+            desk.draw_only = draw_only
+            self.assertEqual(run(self.picture_job(), desk)[1][-1]["p_state"], state)
+
+    def test_pictures_only_read_their_own_photos(self):
+        bad = {"a": {"class_type": "LoadImage", "inputs": {"image": "someone-else.png"}}}
+        for draw in ([], [{"file": "og-print-abcd-one.png", "graph": bad}], [{"file": "../x.png", "graph": bad}], "x"):
+            self.assertEqual(run(self.picture_job(draw=draw))[1][-1]["p_state"], "failed")
+        self.assertIsNone(q.clean_job({**self.picture_job()["body"], "kind": "picture"})[0])  # the studio's own queue doesn't take them
+
+    def test_small_pictures(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("needs Pillow")
+        import sys
+        d = tempfile.mkdtemp(); p = os.path.join(d, "a.png")
+        Image.effect_noise((900, 900), 90).convert("RGBA").save(p)
+        desk = Desk(); desk.python = sys.executable
+        box = x.Inbox(os.path.dirname(os.path.abspath(__file__)), None, None, None, None, None, None, None, None, None)
+        got = box.small(desk, [p, p], 60000)
+        self.assertEqual(len(got), 2)
+        self.assertTrue(100 < len(base64.b64decode(got[0])) <= 60000)
 
     def test_the_gate(self):
         g = load("oin_srv", "og-drive-server.py").private_inbox_gate
