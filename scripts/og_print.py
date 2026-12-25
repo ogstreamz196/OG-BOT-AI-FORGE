@@ -1561,6 +1561,22 @@ class PrintDesk:
         folder = {"output": "output", "temp": "temp", "input": "input"}.get(str(f.get("type") or "output"))
         return inside(os.path.join(self.comfy, folder), str(f.get("subfolder") or ""), str(f.get("filename") or "")) if folder else None
 
+    def draw_only(self, draw: list, stopped) -> list[str]:
+        """Just the photo editor's pictures, no model (kit 1.9.53). Answers their paths. Raises when it can't."""
+        if not self.status()["edit"]:
+            raise RuntimeError("The photo editor's models aren't on this computer.")
+        jid = "draw-" + os.urandom(3).hex()
+        with self.lock:
+            if self.busy():
+                raise BlockingIOError("Another model is being made or checked.")
+            self.jobs[jid] = {"state": "running", "step": "Starting"}
+        try:
+            for i, d in enumerate(draw, 1):
+                self._draw(jid, d, 0, f"Drawing {d['label']} ({i} of {len(draw)})", lambda: stopped(self.jobs[jid]["step"]))
+        finally:
+            self.jobs.pop(jid, None)
+        return [os.path.join(self.comfy, "input", d["file"]) for d in draw]
+
     def _draw(self, jid: str, d: dict, go: int, label: str, stopped) -> None:
         """One side nobody photographed, drawn by the photo editor and put where the next steps read it."""
         made = self._comfy_run(jid, d["graphs"][min(go, len(d["graphs"]) - 1)], label, stopped)

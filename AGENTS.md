@@ -448,3 +448,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   always drawn (`canDraw`), also in queued jobs: `make.drawn` carries the better plan and `start_make` uses it when the photo editor is there.
   `og_print.py --car` squares it with the bed, then `car_faults` blocks one that isn't car shaped or has a wheel missing or off the ground. A
   queued job sent without a look first has no `kind`, so it gets no car check.
+- **PrintCess doll look (`src/lib/doll-look.ts`)**: `dollPlan` draws a chunky doll from one photo with the photo editor, then its back and sides
+  from that doll, and builds the shape from those four drawings. The photo itself never shapes it. Sent with `doll: true` in `scripts/forge-send.ts`;
+  not in the studio or shop yet. Don't name extras (glasses, hats) in the prompt: the editor adds them to people without any.
+- **Picture jobs (kit 1.9.53)**: the private inbox also takes `picture` jobs (`clean_picture`, `Desk.draw_only`): the photo editor changes a sent
+  picture and the results come back as JPEGs in `result.pictures`. Print jobs send back the views they were built from in `result.views`.

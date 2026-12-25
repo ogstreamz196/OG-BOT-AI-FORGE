@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { isCar } from "@/lib/object-look";
-import { buildPrint } from "../../scripts/forge-send";
+import { buildPictures, buildPrint } from "../../scripts/forge-send";
+import { dollPrompt } from "@/lib/doll-look";
+import type { MakeBody } from "@/lib/print3d";
 
 // Kit 1.9.51 private inbox: a cloud Claude builds the studio's own print plan (scripts/og_inbox.py runs it).
 const look = { name: "Smart ForTwo", kind: "car", sure: "high" as const, clues: "", angles: ["front three-quarter" as const], noses: ["left" as const], same_sides: true, width_mm: 1663, length_mm: 2695, height_mm: 1555, colours: [], details: "" };
@@ -29,5 +31,18 @@ describe("sending a print to the Pocket", () => {
   it("knows a car from other things", () => {
     for (const kind of ["car", "Sports car", "van", "pickup truck"]) expect(isCar({ kind })).toBe(true);
     for (const kind of ["dog", "carving", "scarf", "motorcycle", "toy car", ""]) expect(isCar({ kind })).toBe(false);
+  });
+  it("draws the doll from the photo, then every side from the doll", () => {
+    const b = buildPrint({ ...spec, doll: true }, "abcd", () => 1) as ReturnType<typeof buildPrint> & { drawn: MakeBody };
+    const reads = b.drawn.draw!.map((d) => d.graphs[0]!["load0"]!.inputs["image"]);
+    expect(b.drawn.draw!.map((d) => d.id)).toEqual(["front", "back", "left", "right"]);
+    expect(reads).toEqual(["og-print-abcd-front.png", ...Array(3).fill("og-print-abcdai-front.png")]);
+    expect(b.drawn.photos.map((p) => p.file)).not.toContain("og-print-abcd-front.png"); // the photo itself never shapes the doll
+    expect(dollPrompt("front")).not.toMatch(/glasses/); // naming them put glasses on someone without any (test, 2026-12-25)
+    expect(dollPrompt("front")).toContain("fully dressed");
+  });
+  it("makes pictures one from another", () => {
+    const b = buildPictures({ title: "P", photos: [{ id: "front", png: "x" }], draw: [{ name: "one", from: "front", text: "a" }, { name: "two", from: "one", text: "b" }] }, "abcd", () => 1);
+    expect(b.draw.map((d) => d.graph["load0"]!.inputs["image"])).toEqual(["og-print-abcd-front.png", "og-print-abcd-one.png"]);
   });
 });

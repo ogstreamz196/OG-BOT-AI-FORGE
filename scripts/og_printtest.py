@@ -10,6 +10,7 @@ Raise TEST_ID to run it again. logs/print-test.json holds the results; og-drive.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import subprocess
@@ -209,5 +210,27 @@ def picture(stl: str, size: int = 200) -> bytes:
     return out.getvalue()
 
 
-if __name__ == "__main__":
+def small(path: str, limit: int) -> bytes:
+    """A picture as a JPEG no bigger than `limit` bytes, on light grey where it's see-through."""
+    from PIL import Image
+    im = Image.open(path).convert("RGBA")
+    flat = Image.new("RGBA", im.size, (225, 225, 225, 255))
+    flat.alpha_composite(im)
+    flat = flat.convert("RGB")
+    for side in (1600, 1200, 900, 700, 500, 350, 200):
+        im = flat.copy()
+        im.thumbnail((side, side), Image.LANCZOS)
+        for q in (88, 78):
+            b = io.BytesIO()
+            im.save(b, "JPEG", quality=q)
+            if b.tell() <= limit:
+                break
+        if b.tell() <= limit:
+            break
+    return b.getvalue()
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--small"]:
+    print(json.dumps([base64.b64encode(small(p, int(sys.argv[2]))).decode() for p in sys.argv[3:]]))
+elif __name__ == "__main__":
     print(base64.b64encode(picture(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200)).decode())

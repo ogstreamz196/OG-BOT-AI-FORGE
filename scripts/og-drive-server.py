@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.52"
+VERSION = "1.9.53"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -3062,7 +3062,7 @@ def private_inbox_loop(cfg: dict) -> None:
             if it is None:
                 q = kit_module("og_queue")
                 it = kit_module("og_inbox").Inbox(
-                    HERE, print_desk, media_desk, job_book, q.clean_job, q.film_body, call,
+                    HERE, print_desk, media_desk, job_book, q.clean_private, q.film_body, call,
                     lambda: private_inbox_gate(beast_on(), forge_is_off(), bool(state["online"]), bool(load_config().get("drive_key")), port_open(COMFY_PORT)),
                     ready, forge_is_off, log)
             it.step()
