@@ -9,7 +9,6 @@ P1 = next, P2 = soon, P3 = polish.
 ---
 
 ## In progress
-- **claude/pensive-brown-rwwwns (2026-12-25)**: sending the owner's test car (Smart, 11 cm) through the new private inbox (kit 1.9.51, AGENTS.md "Private job inbox") and judging the result against Meshy. Code is merged, so files are free to edit.
 - **claude/pensive-brown-rwwwns (2026-12-25, for PRINTME3D)**: the one-time print test (`scripts/og_printtest.py`, kit 1.9.49) is out. It makes five example prints on the idle RTX 5080 and reports in `drive_endpoints.hardware.diag.print_test`. Next: read the results. Code is merged, so files are free to edit.
 
 
@@ -71,7 +70,8 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
 - [x] **Print 3D works out what the object is first (kit 1.9.42)**: real proportions, missing sides drawn, best try kept, colours from every side.
 - [x] **Print 3D keeps every part (kit 1.9.49)**: parts just off the model (a car's wheels) are pinned on, and mending no longer drops them. Before this a car came out without its four wheels and was marked ready.
 - [x] **Print 3D no longer stops on thin or broken shapes, and copes with phone screenshots (kit 1.9.44)**. Left: the owner remakes the Smart on the docked Pocket.
-- [ ] **[you] Make the Smart car again** on the docked Pocket once the 6 GB vision model is in: check "OG BOT sees", then "Make it on my GPU".
+- [x] **Smart car made on the docked Pocket** through the private inbox (2026-12-25): right shape, passed, rough edges on the back window, bumpers and windscreen base.
+- [ ] **Beast mode fixes from the print test** (PRINTME3D `experiments/2026-12-25-beast-mode.md`), in this order: (1) cars always get their missing sides drawn first; (2) `og_print.py` must fail a car that's nearly as wide as it is long, leans, or has a wheel off the ground: it passed a twisted one; (3) smooth jagged edges; (4) keyrings: crop to the charm, leave keys out, raise the face; (5) thicken thin props like a skateboard; (6) `og_printtest.py picture()` draws false black dots.
 - [ ] **[you] Try Print 3D from the phone**: start it, lock the phone, open the studio on the laptop: Job history shows it running on the Pocket, then the model opens.
 - [x] **C part 2 (kit 1.9.30)**: every download pinned to an exact version and checked by SHA-256 (ComfyUI, Ollama, cloudflared, custom nodes at their installed commit, image models); self-repair treats error reports as untrusted (`docs/SECURITY_REMEDIATION.md`).
 - [ ] **[dev] C part 3 (small)**: a local session token for the studio.
