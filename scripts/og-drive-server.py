@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.53"
+VERSION = "1.9.54"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1939,6 +1939,8 @@ def make_handler(cfg: dict, lan: bool = False):
                         f"{self.headers.get('Content-Length')}, {self.headers.get('Transfer-Encoding') or 'not chunked'}, "
                         f"read {len(self.body_bytes())} bytes, keys {sorted(b)[:12]}")
                 if book and code == 200 and session:
+                    if b.get("request"):  # handed over by the Intel's inbox: nothing here leads it (Forge #49)
+                        book.received(str(session), str(b.get("title") or ""), b.get("make"))
                     book.checking(str(b["session"]), body["id"], "styled" if b.get("style") else "print")
                 self.reply(code, body)
             else:
@@ -3183,7 +3185,7 @@ def inbox_send(job: dict, pid: str) -> str:
         if r.status != 200:
             raise RuntimeError(f"a photo didn't upload ({r.status})")
     # `request`: the Pocket starts each queued job once, even when its answer was lost and it's sent again (Forge #46).
-    plan = json.dumps({"make": job["make"], "request": job["id"],
+    plan = json.dumps({"make": job["make"], "request": job["id"], "title": job.get("title") or "3D print",
                        **({"session": job["session"]} if job.get("session") else {})}).encode()
     conn, r = lan_request(peer, key, "POST", "/og/print", plan, timeout=120)
     said = r.read()

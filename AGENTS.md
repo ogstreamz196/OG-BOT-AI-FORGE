@@ -453,3 +453,9 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   not in the studio or shop yet. Don't name extras (glasses, hats) in the prompt: the editor adds them to people without any.
 - **Picture jobs (kit 1.9.53)**: the private inbox also takes `picture` jobs (`clean_picture`, `Desk.draw_only`): the photo editor changes a sent
   picture and the results come back as JPEGs in `result.pictures`. Print jobs send back the views they were built from in `result.views`.
+
+- **Queued prints in job history (kit 1.9.54, Forge #49)**: "Queue it on the Intel PC" sends the same close-ups of the object
+  (`closeUp`) and builds from the same photos (`sameObject`, `keep` in `queueBody`) as the immediate route, plus a job id (`session`,
+  `newJobId`). When the Intel hands it over (`inbox_send` adds `title`), the Pocket's `/og/print` opens that job's history entry
+  (`JobBook.received`, never over a job that exists) and follows the check like any print; a print nobody leads ends done as soon
+  as its model passes. Tests: `QueuedPrintHistory` in `scripts/test_og_job_order.py`, `src/test/queue-plan.test.ts`.

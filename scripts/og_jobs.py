@@ -200,6 +200,24 @@ class JobBook:
                 j["files"] = [f] + [x for x in j["files"] if x != f][:59]
                 self.save()
 
+    def received(self, sid, title: str, make=None) -> None:
+        """A print the Intel's inbox handed over (Forge #49): open its history entry here if nothing leads it yet.
+        Never touches a job that already exists, so a page's own job and a resent hand-over stay as they are."""
+        sid = str(sid or "")
+        if not JOB_SID.fullmatch(sid):
+            return
+        with self.lock:
+            if sid in self.jobs:
+                return
+            j = self._job(sid, "print", str(title or "3D print")[:120], False)
+            make = make if isinstance(make, dict) else {}
+            for k in ("height_mm", "printer"):
+                v = make.get(k)
+                if isinstance(v, (int, float, str)) and not isinstance(v, bool) and len(str(v)) <= 40:
+                    j["meta"][k] = v
+            j["step"] = "Sent by the Intel PC"
+            self.save()
+
     def checking(self, sid, jid: str, what: str) -> None:
         """A 3D model went to the print desk for this job (`what`: print or styled)."""
         with self.lock:
@@ -326,6 +344,9 @@ class JobBook:
         """Is it over, now that nobody may be watching?"""
         states = [r["state"] for r in j["runs"].values()]
         if "running" in states or j["checking"]:
+            return
+        if j["kind"] == "print" and j["print"] and not j["led"]:
+            self._to(j, "done")  # nobody else will say more: a model that passed is the end (Forge #49)
             return
         silent = now * 1000 - j["touched"] > JOB_SILENT_S * 1000
         if not silent and (j["led"] or len(states) < j["total"]):

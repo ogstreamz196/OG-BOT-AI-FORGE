@@ -481,10 +481,16 @@ export function queueBody(o: {
   seed?: () => number;
   car?: boolean;
   drawn?: MakeBody | null;
+  /** The job history id the Pocket files this under (Forge #49): the same kind of id `leadJob` uses. */
+  session?: string;
+  /** The photos the plain plan builds from: the ones of the same object (`sameObject`), as the immediate route does. */
+  keep?: ViewId[];
 }) {
   const seed = o.seed ?? (() => Math.floor(Math.random() * 2 ** 31));
-  const files = o.photos.map((p) => queuePhotoName(o.stamp, p.id));
-  const sides = o.photos.map((p) => ({ id: p.id, file: `og-print-${o.stamp}-${p.id}-cut.png` }));
+  const kept = o.photos.filter((p) => !o.keep || o.keep.includes(p.id));
+  const planned = kept.length ? kept : o.photos;
+  const files = planned.map((p) => queuePhotoName(o.stamp, p.id));
+  const sides = planned.map((p) => ({ id: p.id, file: `og-print-${o.stamp}-${p.id}-cut.png` }));
   const shapes = Array.from({ length: o.tries }, () => {
     const s = seed();
     return [shapeWorkflow(sides, s, 1536), shapeWorkflow(sides, s, 1024)];
@@ -492,9 +498,10 @@ export function queueBody(o: {
   return {
     kind: "print" as const,
     title: o.title,
-    photos: o.photos.map((p, i) => ({ name: files[i]!, png: p.png })),
+    ...(o.session ? { session: o.session } : {}),
+    photos: o.photos.map((p) => ({ name: queuePhotoName(o.stamp, p.id), png: p.png })),
     make: {
-      photos: o.photos.map((p, i) => ({ id: p.id, file: files[i]!, cut: sides[i]!.file, label: p.label })),
+      photos: planned.map((p, i) => ({ id: p.id, file: files[i]!, cut: sides[i]!.file, label: p.label })),
       cutout: cutoutWorkflow(files),
       shapes,
       height_mm: o.height_mm,

@@ -260,3 +260,61 @@ class JobBookOrder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QueuedPrintHistory(unittest.TestCase):
+    """Forge #49: a print queued on the Intel shows in the Pocket's job history and finishes there."""
+
+    def setUp(self):
+        self.now = [1000.0]
+        self.report = {}
+        desk = type("Desk", (), {"job": lambda _s, jid: self.report.get(jid)})()
+        self.book = ogj.JobBook(tempfile.mkdtemp(), lambda: "pocket", lambda *_: {}, desk=lambda: desk,
+                                clock=lambda: self.now[0], log=lambda *_: None)
+
+    def test_a_handed_over_print_opens_its_entry_and_finishes_done(self):
+        self.book.received("job-queued1", "3D print, 120 mm", {"height_mm": 120, "printer": "h3c"})
+        j = self.book.jobs["job-queued1"]
+        self.assertEqual((j["kind"], j["state"], j["led"], j["machine"]), ("print", "running", False, "pocket"))
+        self.assertEqual(j["meta"], {"height_mm": 120, "printer": "h3c"})
+        self.book.checking("job-queued1", "20261225-120000-abcdef", "print")
+        self.report["20261225-120000-abcdef"] = {"state": "running", "step": "Building try 1"}
+        self.book.tick()
+        self.assertEqual(self.book.jobs["job-queued1"]["state"], "running")
+        self.report["20261225-120000-abcdef"] = {"state": "done", "report": {"ok": True}}
+        self.book.tick()
+        self.assertEqual(self.book.jobs["job-queued1"]["state"], "done")
+        self.assertEqual(self.book.jobs["job-queued1"]["print"], "20261225-120000-abcdef")
+
+    def test_a_failed_check_ends_it_failed_with_the_reason(self):
+        self.book.received("job-queued2", "3D print", {})
+        self.book.checking("job-queued2", "20261225-120000-bbbbbb", "print")
+        self.report["20261225-120000-bbbbbb"] = {"state": "done", "report": {"ok": False, "reasons": ["walls too thin"]}}
+        self.book.tick()
+        self.now[0] += 3600
+        self.book.tick()
+        self.assertEqual(self.book.jobs["job-queued2"]["state"], "failed")
+        self.assertIn("walls too thin", self.book.jobs["job-queued2"]["error"])
+
+    def test_it_never_touches_a_job_that_already_exists(self):
+        self.book.update({"id": "job-ledbyme", "kind": "print", "title": "Mine", "seq": 1})
+        self.book.received("job-ledbyme", "Other", {"height_mm": 5})
+        j = self.book.jobs["job-ledbyme"]
+        self.assertEqual((j["title"], j["led"], j["meta"]), ("Mine", True, {}))
+        self.book.stop("job-ledbyme")
+        self.book.received("job-ledbyme", "Again", {})
+        self.assertEqual(self.book.jobs["job-ledbyme"]["state"], "stopped")
+
+    def test_odd_ids_and_odd_meta_are_ignored(self):
+        self.book.received("bad id!", "x", {})
+        self.book.received("", "x", {})
+        self.assertEqual(self.book.jobs, {})
+        self.book.received("job-oddmeta", "x" * 500, {"height_mm": True, "printer": {"a": 1}, "evil": "x"})
+        j = self.book.jobs["job-oddmeta"]
+        self.assertEqual(j["meta"], {})
+        self.assertLessEqual(len(j["title"]), 120)
+
+    def test_the_queue_keeps_the_session_the_studio_sends(self):
+        body = {**print_job(), "session": "job-fromsite"}
+        job, err = ogq.clean_job(body)
+        self.assertEqual((err, job["session"]), ("", "job-fromsite"))

@@ -6,7 +6,7 @@ import { prepareEngine, setGpuBusy, useDriveLink, type DriveLink, type Peer } fr
 import { cancelRender } from "@/lib/comfy-progress";
 import { queueComfy, randomSeed, viewUrl } from "@/lib/image-gen";
 import { supabase } from "@/lib/supabase";
-import { leadJob, stopJob, useJobs, type LeadJob } from "@/lib/jobs";
+import { leadJob, newJobId, stopJob, useJobs, type LeadJob } from "@/lib/jobs";
 import { openTool } from "@/lib/open-tool";
 import {
   checkModel,
@@ -309,12 +309,13 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
     try {
       const stamp = Date.now().toString(36);
       const shots = await Promise.all(
-        used.map(async (v) => {
-          const url = photos[v.id]!.canvas.toDataURL("image/png");
+        used.map(async (v, i) => {
+          // The same close-up of the object the immediate route sends (Forge #49).
+          const url = closeUp(photos[v.id]!.canvas, known, i).toDataURL("image/png");
           return { id: v.id, label: v.label, png: url.slice(url.indexOf(",") + 1) };
         }),
       );
-      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known), car: isCar(known), drawn: drawnPlan({ look: known, used: used.map((v) => v.id), stamp, tries, height_mm: mm, printer: kitPrinter, seed: randomSeed }) }));
+      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, session: newJobId(), keep: sameObject(used.map((v) => v.id), known), photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known), car: isCar(known), drawn: drawnPlan({ look: known, used: used.map((v) => v.id), stamp, tries, height_mm: mm, printer: kitPrinter, seed: randomSeed }) }));
       setQueued((q) => [job, ...q.filter((x) => x.id !== job.id)]);
     } catch (e) {
       setError((e as Error).message);
