@@ -40,6 +40,8 @@ describe("sending a print to the Pocket", () => {
     expect(b.drawn.photos.map((p) => p.file)).not.toContain("og-print-abcd-front.png"); // the photo itself never shapes the doll
     expect(dollPrompt("front")).not.toMatch(/glasses/); // naming them put glasses on someone without any (test, 2026-12-25)
     expect(dollPrompt("front")).toContain("fully dressed");
+    expect(dollPrompt("front")).toContain("never lighter");
+    expect(dollPrompt("front", "deep brown skin, red coat.")).toContain("This person has: deep brown skin, red coat. The doll");
   });
   it("makes pictures one from another", () => {
     const b = buildPictures({ title: "P", photos: [{ id: "front", png: "x" }], draw: [{ name: "one", from: "front", text: "a" }, { name: "two", from: "one", text: "b" }] }, "abcd", () => 1);
