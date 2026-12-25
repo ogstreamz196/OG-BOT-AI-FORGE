@@ -9,7 +9,6 @@ P1 = next, P2 = soon, P3 = polish.
 ---
 
 ## In progress
-- **dot/shared-vault-gallery (2026-12-25)**: D.EV Shared Gallery navigation in the Tools and Workspace & data surfaces (`src/routes/index.tsx`, `src/components/studio/Settings.tsx`, `src/components/studio/SharedGallery.tsx`, `tests/browser/verify-appearance.mjs`). Owner-authorized presentation-only link to existing OG Vault Admin Apps; no gallery storage, authentication, API, upload or drive changes. Shared ledger claim recorded; isolated local TypeScript, 497 unit tests (75 files), and production build pass with outbound network blocked. Browser CI verifies customer hiding and both Dev entry points at 390×844, 844×390 and 1440×900 without opening Vault. Root reviews/merges after checks.
 - **claude/pensive-brown-rwwwns (2026-12-25)**: sending the owner's test car (Smart, 11 cm) through the new private inbox (kit 1.9.51, AGENTS.md "Private job inbox") and judging the result against Meshy. Code is merged, so files are free to edit.
 - **claude/pensive-brown-rwwwns (2026-12-25, for PRINTME3D)**: the one-time print test (`scripts/og_printtest.py`, kit 1.9.49) is out. It makes five example prints on the idle RTX 5080 and reports in `drive_endpoints.hardware.diag.print_test`. Next: read the results. Code is merged, so files are free to edit.
 
@@ -29,6 +28,8 @@ P1 = next, P2 = soon, P3 = polish.
 - **[dev] P1 Car Forge challenge:** queued through the new inbox (issue labelled `forge-video`); score the results against Meshy + LTX in OG-BOT `shared/dot-claude` `docs/agent-share/2026-12-25-ogstreamz-car/07-forge-challenge/`. **[you]** keep the Intel on with Forge ON and dock the Pocket.
 
 ## Recent visual handover (2026-12-24)
+
+- **PR #62 (2026-12-25)**: existing Vault Admin Apps navigation in D.EV Tools and Settings → Workspace & data; original colours, customer-preview gate and existing Vault access checks unchanged. 497 unit tests, typecheck/build, 245 executed Python tests (21 skipped), and 3 responsive Chromium profiles passed. Merge `9afd8e5f`; [deploy 51765915645](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51765915645) and [appearance 51765915488](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51765915488) green. Independently verified live exact SharedGallery, routes and Settings bundles; no actual Vault account, private catalog/file, storage or hardware operations. Gallery file import and Vault explorer are separate follow-ups.
 
 - **PR #45 (claim #43)**: accurate installed app icons from existing original OG BOT mascot (`public/og-bot-logo.png`, verified existing 256px source blob). Opaque 192/512 any and separate 192/512 maskable PNGs, 180px Apple touch, truthful existing 64px favicon. Maskable artwork stays wholly inside the central 40%-radius safe circle; original icon SVG fallback, app metadata/identity and all install/runtime behavior unchanged. Initial [51628154412](https://github.com/ogstreamz196/OG-BOT-AI-FORGE/actions/runs/51628154412) 462 Vitest, TypeScript, build, all three Chromium sizes and actual decoded pixel dimension/opacity/safe-zone checks passed; artifact `17785856548` three launcher contact sheets reviewed (64/32px and circle masks). Final exact CI and live release evidence tracked in PR #45. No AI generation, native build, account, hardware or paid actions.
 
