@@ -11,7 +11,8 @@ import { useJobs } from "@/lib/jobs";
 import { openTool } from "@/lib/open-tool";
 import { useDriveLink } from "@/lib/drive-link";
 import type { RenderStatus } from "@/lib/comfy-progress";
-import { parseLyrics, streamOllama } from "@/lib/mv-pipeline";
+import { parseLyrics } from "@/lib/mv-pipeline";
+import { streamOllamaAnyModel } from "@/lib/drive-link";
 import { clock, DEFAULT_SECONDS, isAudio, nearest, secondsIn, SONG_LENGTHS, songPrompt, songStyle, type OutFile } from "@/lib/media-gen";
 import { cn } from "@/lib/utils";
 
@@ -107,7 +108,7 @@ function SongDesk({ chat }: { chat: LiveChat }) {
   const write = async (signal: AbortSignal): Promise<Words> => {
     if (!writer.model) throw new Error("The writing model isn't answering. Write the lyrics yourself below, or pick Instrumental.");
     let raw = "";
-    const text = await streamOllama({
+    const text = await streamOllamaAnyModel({
       baseUrl: writer.url, model: writer.model, signal, temperature: 0.85,
       messages: [{ role: "user", content: songPrompt({ idea: prompt.trim() || "a feel-good song", style, language, seconds }) }],
       onToken: (t) => {

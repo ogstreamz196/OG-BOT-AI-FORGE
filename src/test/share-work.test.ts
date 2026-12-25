@@ -44,4 +44,20 @@ describe("no machine is relied on", () => {
     expect(swapModel("mistral-nemo:12b", ["llama3.2:3b", "nomic-embed-text"])).toBe("llama3.2:3b"); // never an embeddings model
     expect(swapModel("qwen2.5:14b", ["nomic-embed-text"])).toBeNull();
   });
+
+  it("writes the song with the answering computer's own model when the chosen one isn't there", async () => {
+    const { streamOllamaAnyModel } = await import("@/lib/drive-link");
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/tags")) return Response.json({ models: [{ name: "qwen2.5:7b" }, { name: "gpt-oss:20b" }] });
+      const model = (JSON.parse(String(init?.body)) as { model: string }).model;
+      asked.push(model);
+      if (model === "qwen2.5:14b") return Response.json({ error: "model 'qwen2.5:14b' not found" }, { status: 404 });
+      return new Response(JSON.stringify({ message: { content: "la la" }, done: true }) + "\n");
+    }));
+    const text = await streamOllamaAnyModel({ baseUrl: "http://pc/ollama", model: "qwen2.5:14b", messages: [], onToken: () => {} });
+    expect(text).toBe("la la");
+    expect(asked).toEqual(["qwen2.5:14b", "qwen2.5:7b"]);
+    vi.unstubAllGlobals();
+  });
 });

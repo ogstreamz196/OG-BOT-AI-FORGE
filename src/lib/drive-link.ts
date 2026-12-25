@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { connectors } from "./connectors";
 import { pickModel, setAutoCap } from "./orchestrator";
+import { listOllama, streamOllama } from "./mv-pipeline";
 
 /**
  * Drive link: the website is only the front end; the AI runs on the drive.
@@ -715,6 +716,21 @@ async function backupInit(backup: { url: string; remote: boolean }, init?: Reque
     return { ...init, body: JSON.stringify({ ...(JSON.parse(init!.body as string) as object), model: swap }) };
   } catch {
     return init;
+  }
+}
+
+/**
+ * A chat call that still works when the computer that answers doesn't have the chosen model (the Pocket and the Intel PC
+ * keep different models): it asks that computer which models it has and tries once more with the closest one.
+ */
+export async function streamOllamaAnyModel(o: Parameters<typeof streamOllama>[0]): Promise<string> {
+  try {
+    return await streamOllama(o);
+  } catch (e) {
+    if (!(e instanceof Error) || !e.message.includes("isn't on the computer that answered")) throw e;
+    const swap = swapModel(o.model, await listOllama(o.baseUrl, AbortSignal.timeout(8000)).catch(() => []));
+    if (!swap || swap === o.model) throw e;
+    return streamOllama({ ...o, model: swap });
   }
 }
 
