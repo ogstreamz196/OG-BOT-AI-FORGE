@@ -28,6 +28,7 @@ import { useDriveLink } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
 import { openTool } from "@/lib/open-tool";
 import { DriveSetupButton } from "./DriveSetupButton";
+import { SharedGalleryLink } from "./SharedGallery";
 import { ForgeSwitches, KitUpdates, MachineList, OgBotAppsPanel, PairThisComputer, SelfRepairKey } from "./Machines";
 import { overLimit } from "@/lib/orchestrator";
 import {
@@ -59,7 +60,7 @@ const SECTIONS = [
   ["workspace", "Workspace & data"],
 ] as const;
 
-export function Settings() {
+export function Settings({ dev = false }: { dev?: boolean }) {
   const m = useModels();
   const lic = useLicense();
   const u = useUsage();
@@ -372,6 +373,7 @@ export function Settings() {
               Your projects, chat and settings are kept in this browser. These reset only what they
               say.
             </p>
+            {dev && <SharedGalleryLink />}
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
               <Btn variant="ghost" className="flex min-h-11 w-full min-w-0 items-center gap-2 p-3 text-left text-sm font-medium normal-case leading-relaxed focus-visible:ring-2 focus-visible:ring-primary [overflow-wrap:anywhere]" onClick={() => workspace.reset()}>
                 <RefreshCw className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />

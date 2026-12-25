@@ -289,6 +289,9 @@ try {
       }
       let settingsTabs = await verifySettings();
       await shot("original-settings");
+      await settingsTabs.getByRole("tab", { name: "Workspace & data", exact: true }).click();
+      assert.equal(await page.getByRole("link", { name: /Shared Gallery/ }).count(), 0,
+        "customer settings must not show the Dev gallery shortcut");
       await page.keyboard.press("Escape");
       await settingsTabs.waitFor({ state: "hidden" });
 
@@ -328,6 +331,10 @@ try {
       await settingsTabs.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Tools", exact: true }).click();
       const find = page.getByRole("searchbox", { name: "Find a tool" });
+      await find.fill("Shared Gallery");
+      assert.equal(await page.getByRole("link", { name: /Shared Gallery/ }).count(), 0,
+        "customer tools must not show the Dev gallery shortcut");
+      await page.getByText(/No tool matches/).waitFor();
       await find.fill("Setup Guide");
       await page.getByRole("button", { name: /Setup Guide Drive kit and pairing/ }).waitFor();
       assert.equal(await page.getByRole("button", { name: "Setup Guide", exact: true }).count(), 0,
@@ -636,6 +643,34 @@ try {
           })));
           await page.reload({ waitUntil: "domcontentloaded" });
           await page.getByRole("button", { name: "Dev workbench", exact: true }).waitFor({ timeout: 30_000 });
+          // Native external navigation only; intercept activation inside the fixture.
+          async function checkSharedGallery(label) {
+            const link = page.getByRole("link", { name: /Shared Gallery/ });
+            await link.waitFor();
+            await targetBox(link, label);
+            assert.equal(await link.getAttribute("href"), "https://vault.ogstreamz.co.uk/category/admin-apps");
+            assert.equal(await link.getAttribute("target"), "_blank");
+            assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+            assert.match(await link.innerText(), /Admin\/Boss sign-in required/);
+            assert.match(await link.innerText(), /internet required/);
+            await link.focus();
+            assert.equal(await link.evaluate(el => document.activeElement === el), true);
+            await link.evaluate(el => {
+              window.__galleryActivation = 0;
+              el.addEventListener("click", e => { e.preventDefault(); window.__galleryActivation++; }, { once: true });
+            });
+            await page.keyboard.press("Enter");
+            assert.equal(await page.evaluate(() => window.__galleryActivation), 1,
+              "keyboard activation uses the existing link without opening Vault in the test");
+            await checkLayout(page, name + " " + label);
+            await shot(label);
+          }
+          await page.getByRole("button", { name: "Tools", exact: true }).click();
+          const gallerySearch = page.getByRole("searchbox", { name: "Find a tool" });
+          await gallerySearch.fill("Shared Gallery");
+          await checkSharedGallery("shared-gallery-tools");
+          await page.keyboard.press("Escape");
+          await gallerySearch.waitFor({ state: "hidden" });
           await page.getByRole("button", { name: "Settings", exact: true }).click();
           const modelSettingsTabs = page.getByRole("tablist", { name: "Settings sections", exact: true });
           await modelSettingsTabs.getByRole("tab", { name: "AI models", exact: true }).click();
@@ -697,6 +732,7 @@ try {
           await shot("settings-device");
 
           await modelSettingsTabs.getByRole("tab", { name: "Workspace & data", exact: true }).click();
+          await checkSharedGallery("shared-gallery-workspace");
           const workspaceActions = [
             page.getByRole("button", { name: "Reset current project to its template (undo brings it back)", exact: true }),
             page.getByRole("button", { name: /^Reset activity counts/ }),

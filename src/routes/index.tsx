@@ -68,6 +68,7 @@ const {
 import { ChatSidebar } from "@/components/studio/ChatSidebar";
 import { JobsButton } from "@/components/studio/JobHistory";
 import { DevSignIn } from "@/components/studio/DevSignIn";
+import { SharedGalleryLink } from "@/components/studio/SharedGallery";
 import { useDevAuth } from "@/lib/dev-auth";
 import { useDriveLink } from "@/lib/drive-link";
 import { connectors } from "@/lib/connectors";
@@ -419,7 +420,7 @@ function Studio() {
   const tool = TOOLS.find((t) => t.id === overlay);
   const OverlayBody =
     overlay === "settings" ? (
-      <Settings />
+      <Settings dev={effectiveDev} />
     ) : overlay === "dash" ? (
       <Dashboard
         onOpen={(id: string) => TOOLS.some((t) => t.id === id) && setOverlay(id as ToolId)}
@@ -763,6 +764,7 @@ function ToolsGrid({ onPick, dev }: { onPick: (o: Overlay) => void; dev: boolean
   const matches = q
     ? visible.filter((t) => `${t.id} ${t.label} ${t.hint} ${t.group}`.toLowerCase().includes(q))
     : visible;
+  const galleryMatches = dev && (!q || "shared gallery og vault admin apps files".includes(q));
   const recentTools = q
     ? []
     : recent
@@ -828,7 +830,8 @@ function ToolsGrid({ onPick, dev }: { onPick: (o: Overlay) => void; dev: boolean
       )}
       {TOOL_GROUPS.map((g) => {
         const items = matches.filter((t) => t.group === g);
-        if (!items.length) return null;
+        const showGallery = g === "Publish" && galleryMatches;
+        if (!items.length && !showGallery) return null;
         return (
           <section key={g}>
             <h3 className="mb-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -836,11 +839,12 @@ function ToolsGrid({ onPick, dev }: { onPick: (o: Overlay) => void; dev: boolean
             </h3>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
               {items.map(card)}
+              {showGallery && <SharedGalleryLink variant="card" />}
             </div>
           </section>
         );
       })}
-      {matches.length === 0 && (
+      {matches.length === 0 && !galleryMatches && (
         <p className="text-center text-sm text-muted-foreground">No tool matches “{find}”.</p>
       )}
       {!driveOn && (
