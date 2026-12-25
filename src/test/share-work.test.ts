@@ -34,4 +34,14 @@ describe("no machine is relied on", () => {
     expect(failoverUrl("https://pocket.trycloudflare.com/comfy/prompt", l)).toBeNull();
     expect(failoverUrl("https://pocket.trycloudflare.com/ollama/api/chat", { ...l, helper: null })).toBeNull();
   });
+
+  it("asks the other machine for a model it has (the song writer on the Intel PC)", async () => {
+    const { swapModel } = await import("@/lib/drive-link");
+    const intel = ["qwen2.5:7b", "qwen2.5:3b", "llama3.2:3b", "nomic-embed-text:latest"];
+    expect(swapModel("qwen2.5:14b", intel)).toBe("qwen2.5:7b"); // same family, biggest it has
+    expect(swapModel("qwen2.5:7b", intel)).toBe("qwen2.5:7b"); // already there: unchanged
+    expect(swapModel("dolphin3", ["dolphin3:latest"])).toBe("dolphin3:latest");
+    expect(swapModel("mistral-nemo:12b", ["llama3.2:3b", "nomic-embed-text"])).toBe("llama3.2:3b"); // never an embeddings model
+    expect(swapModel("qwen2.5:14b", ["nomic-embed-text"])).toBeNull();
+  });
 });

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { connectors } from "./connectors";
-import { setAutoCap } from "./orchestrator";
+import { pickModel, setAutoCap } from "./orchestrator";
 
 /**
  * Drive link: the website is only the front end; the AI runs on the drive.
@@ -688,8 +688,48 @@ export function installDriveFetch() {
       if (!backup || (e instanceof DOMException && e.name === "AbortError")) throw e;
     }
     void resolveDrive();
-    return fetchWithAuth(backup.url, init, backup.remote);
+    return fetchWithAuth(backup.url, await backupInit(backup, init), backup.remote);
   };
+}
+
+/**
+ * The other machine may not have the model the call asked for (the Intel PC keeps only small models), so a call that moves
+ * there asks for that machine's closest model instead of failing with "model not found". Only when it moves.
+ */
+async function backupInit(backup: { url: string; remote: boolean }, init?: RequestInit): Promise<RequestInit | undefined> {
+  const model = modelOf(init);
+  if (!model || !/\/api\/(chat|generate)(\?|$)/.test(backup.url)) return init;
+  let there = link.helperModels;
+  if (!there?.length) {
+    try {
+      const tags = backup.url.replace(/\/api\/(chat|generate).*$/, "/api/tags");
+      const r = await fetchWithAuth(tags, { signal: AbortSignal.timeout(4000) }, backup.remote);
+      there = r.ok ? ((await r.json()) as { models?: { name?: string }[] }).models?.map((m) => String(m.name ?? "")).filter(Boolean) : [];
+    } catch {
+      return init;
+    }
+  }
+  const swap = swapModel(model, there ?? []);
+  if (!swap || swap === model) return init;
+  try {
+    return { ...init, body: JSON.stringify({ ...(JSON.parse(init!.body as string) as object), model: swap }) };
+  } catch {
+    return init;
+  }
+}
+
+/**
+ * The model to ask a machine for when it may not have `model`: the same one if it's there, else the biggest installed model
+ * of the same family (qwen2.5:14b → qwen2.5:7b), else its best general model; null when it has none. Pure + tested.
+ */
+export function swapModel(model: string, installed: string[]): string | null {
+  const chat = installed.filter((m) => !/embed/i.test(m));
+  if (!chat.length) return null;
+  const hit = chat.find((m) => norm(m) === norm(model));
+  if (hit) return hit;
+  const family = model.split(":")[0]!;
+  const kin = chat.filter((m) => m.split(":")[0] === family).sort((a, b) => (paramsB(b) ?? 0) - (paramsB(a) ?? 0));
+  return kin[0] ?? pickModel("flagship", chat) ?? chat[0]!;
 }
 
 async function sendMain(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

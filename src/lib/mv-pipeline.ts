@@ -350,7 +350,7 @@ export async function streamOllama(o: {
     }
     throw new Error(
       /not found/i.test(msg)
-        ? `${o.model} isn't installed: run  ollama pull ${o.model}`
+        ? `${o.model} isn't on the computer that answered. Try again in a minute, or pick another model.`
         : msg || `Ollama HTTP ${res.status}`,
     );
   }

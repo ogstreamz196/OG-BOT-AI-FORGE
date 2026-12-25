@@ -151,7 +151,7 @@ describe("Ollama NDJSON streaming", () => {
     );
     await expect(
       streamOllama({ baseUrl: "http://x", model: "phi4:14b", messages: [], onToken: () => {} }),
-    ).rejects.toThrow("ollama pull phi4:14b");
+    ).rejects.toThrow("phi4:14b isn't on the computer that answered");
   });
 });
 
