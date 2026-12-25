@@ -15,6 +15,7 @@ describe("drive kit (plug in and go)", () => {
       "og_media.py",
       "og_plan.py",
       "og_print.py",
+      "og_printtest.py",
       "og_queue.py",
       "og_self_repair.py",
       "start_ollama.bat",

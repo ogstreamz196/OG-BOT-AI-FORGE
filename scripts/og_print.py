@@ -191,7 +191,31 @@ def to_manifold(v, f):
 
 
 def meshfix(v, f):
-    """MeshFix (Marco Attene's): closes holes, removes self-crossings and edges shared by more than two faces."""
+    """MeshFix (Marco Attene's): closes holes, removes self-crossings and edges shared by more than two faces.
+    It keeps only the biggest piece it is given, which took all four wheels off a car (kit 1.9.49), so each piece is
+    mended by itself and then they are put together again."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+    whole = trimesh.Trimesh(v, f, process=False)
+    parts = [p for p in whole.split(only_watertight=False) if len(p.faces) >= max(8, JUNK_SHARE * len(whole.faces))]
+    if len(parts) < 2 or len(parts) > 40:
+        return _meshfix(v, f)
+    solids = []
+    for p in parts:
+        try:
+            one = to_manifold(p.vertices, p.faces) or to_manifold(*_meshfix(p.vertices, p.faces))
+        except Exception:  # noqa: BLE001 — a scrap too small to mend
+            one = None
+        if one is not None:
+            solids.append(one)
+    if not solids:
+        return _meshfix(v, f)
+    out = manifold3d.Manifold.batch_boolean(solids, manifold3d.OpType.Add)
+    return from_manifold(out) if out.status() == manifold3d.Error.NoError and not out.is_empty() else _meshfix(v, f)
+
+
+def _meshfix(v, f):
     import numpy as np
     import pymeshfix
     fx = pymeshfix.MeshFix(np.asarray(v, dtype=np.float64), np.asarray(f, dtype=np.int32))
@@ -322,6 +346,55 @@ def thicken(mesh, solid, min_wall: float, samples: int = 120_000):
         bead = bead.simplify(min_wall * 0.04)
     out = (solid + bead).trim_by_plane((0, 0, 1), 0.0)           # still flat on the bed
     return out if out.status() == manifold3d.Error.NoError and not out.is_empty() else None
+
+
+def join_parts(solid, min_wall: float, size: float):
+    """Pin pieces that float just off the model onto it (kit 1.9.49: a car's back wheel printed loose, 0.65 mm from its axle,
+    and still counted as ready). Returns (solid, joined, loose): `loose` pieces were too far away to be part of it."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+    from scipy.spatial import cKDTree
+    parts = sorted(solid.decompose(), key=lambda m: -m.volume())
+    if not 1 < len(parts) <= 40:
+        return solid, 0, max(0, len(parts) - 1) if len(parts) > 40 else 0
+    reach, r = max(2.0, 0.03 * size), max(0.9, min_wall * 0.9)
+
+    def points(m):
+        t = trimesh.Trimesh(*from_manifold(m), process=False)
+        return np.asarray(trimesh.sample.sample_surface(t, 20_000, seed=5)[0])
+
+    done, waiting, joined = [parts[0]], [(p, points(p)) for p in parts[1:]], 0
+    body = points(parts[0])
+    while waiting:
+        tree = cKDTree(body)
+        gaps = [tree.query(pts) for _, pts in waiting]
+        k = int(np.argmin([d.min() for d, _ in gaps]))        # nearest first: a hub cap joins the wheel, not the car
+        d, at = gaps[k]
+        if d.min() > reach:
+            break
+        piece, pts = waiting.pop(k)
+        close = np.argsort(d)
+        close = close[d[close] <= d.min() + 0.6]
+        pins: list = []
+        for i in close:                                        # a few pins, spread out, so it can't snap off or turn
+            if len(pins) >= 8:
+                break
+            if all(np.linalg.norm(pts[i] - pts[j]) > 2.5 * r for j in pins):
+                pins.append(int(i))
+        ball = manifold3d.Manifold.sphere(r, 16)
+        for i in pins:
+            a, b = body[at[i]], pts[i]
+            way = (b - a) / max(float(np.linalg.norm(b - a)), 1e-6)
+            done.append(manifold3d.Manifold.batch_hull([ball.translate(tuple(a - way * r)), ball.translate(tuple(b + way * r))]))
+        done.append(piece)
+        body = np.vstack([body, pts])
+        joined += 1
+    out = manifold3d.Manifold.batch_boolean(done + [p for p, _ in waiting], manifold3d.OpType.Add)
+    out = out.trim_by_plane((0, 0, 1), 0.0)                    # still flat on the bed
+    if out.status() != manifold3d.Error.NoError or out.is_empty():
+        return solid, 0, len(parts) - 1
+    return out, joined, len(waiting)
 
 
 def slicer_ok(stl_path: str) -> bool:
@@ -538,8 +611,6 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
         if dropped:
             rep["notes"].append(f"Removed {dropped} loose speck{'s' if dropped > 1 else ''} the AI left floating.")
         mesh = trimesh.util.concatenate(keep) if len(keep) > 1 else keep[0]
-        if len(keep) > 1:
-            rep["notes"].append(f"{len(keep)} separate parts: they print as separate pieces.")
 
     # Slim to a size slicers handle well. Detail kept far below what a printer can show.
     if len(mesh.faces) > max_faces:
@@ -598,6 +669,15 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
         return block("The model is flat.")
     s = height_mm / h
     solid = solid.translate((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2])).scale((s, s, s))
+
+    # Pieces floating just off the model (a wheel, a mirror) would print loose: pin them on.
+    solid, joined, loose = join_parts(solid, min_wall, float(max(np.subtract(solid.bounding_box()[3:], solid.bounding_box()[:3]))))
+    if joined:
+        rep["joined"] = joined
+        rep["notes"].append(f"Joined {joined} loose part{'s' if joined > 1 else ''} to the model, so nothing prints separately.")
+    if loose:
+        rep["loose_parts"] = loose
+        rep["notes"].append(f"{loose} part{'s stand' if loose > 1 else ' stands'} apart from the rest and will print separately. Check that's right.")
 
     # Flat base: if almost nothing touches the bed, cut a thin slice off the bottom (never more than 3%).
     v, f = from_manifold(solid)
