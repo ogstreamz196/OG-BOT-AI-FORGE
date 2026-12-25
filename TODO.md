@@ -9,6 +9,7 @@ P1 = next, P2 = soon, P3 = polish.
 ---
 
 ## In progress
+- **dot/shared-vault-gallery (2026-12-25)**: D.EV Shared Gallery navigation in the Tools and Workspace & data surfaces (`src/routes/index.tsx`, `src/components/studio/Settings.tsx`, `src/components/studio/SharedGallery.tsx`, `tests/browser/verify-appearance.mjs`). Owner-authorized presentation-only link to existing OG Vault Admin Apps; no gallery storage, authentication, API, upload or drive changes. Shared ledger claim recorded; isolated local TypeScript, 497 unit tests (75 files), and production build pass with outbound network blocked. Browser CI verifies customer hiding and both Dev entry points at 390×844, 844×390 and 1440×900 without opening Vault. Root reviews/merges after checks.
 - **claude/pensive-brown-rwwwns (2026-12-25)**: sending the owner's test car (Smart, 11 cm) through the new private inbox (kit 1.9.51, AGENTS.md "Private job inbox") and judging the result against Meshy. Code is merged, so files are free to edit.
 - **claude/pensive-brown-rwwwns (2026-12-25, for PRINTME3D)**: the one-time print test (`scripts/og_printtest.py`, kit 1.9.49) is out. It makes five example prints on the idle RTX 5080 and reports in `drive_endpoints.hardware.diag.print_test`. Next: read the results. Code is merged, so files are free to edit.
 
