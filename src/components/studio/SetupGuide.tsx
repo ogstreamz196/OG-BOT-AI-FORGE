@@ -23,6 +23,7 @@ import jobBook from "../../../scripts/og_jobs.py?raw";
 import jobInbox from "../../../scripts/og_queue.py?raw";
 import planner from "../../../scripts/og_plan.py?raw";
 import mediaDesk from "../../../scripts/og_media.py?raw";
+import privateInbox from "../../../scripts/og_inbox.py?raw";
 import printTest from "../../../scripts/og_printtest.py?raw";
 import clearUp from "../../../scripts/og_clear.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
@@ -85,6 +86,11 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_printtest.py",
     content: printTest,
     what: "Print test: makes five example prints once while the RTX 5080 is idle and reports how they turned out.",
+  },
+  {
+    name: "og_inbox.py",
+    content: privateInbox,
+    what: "Private inbox: makes the 3D prints and videos Claude sends for you while the RTX 5080 is docked, and reports back.",
   },
   {
     name: "og_clear.py",
