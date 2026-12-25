@@ -1,4 +1,4 @@
-import { editWorkflow, type ViewId } from "./print3d";
+import { cutoutWorkflow, editWorkflow, queuePhotoName, shapeWorkflow, VIEWS, type MakeBody, type PrinterId, type ViewId } from "./print3d";
 
 /**
  * Print 3D looks before it builds (the owner, 2026-12-24: "Use some ai to determine what the object is and also reason with
@@ -320,4 +320,34 @@ export function drawSteps(o: { look: ObjectLook; plan: SidePlan; from: (v: ViewI
       graphs: [0, 1].map(() => editWorkflow(main!, other ?? null, sidePrompt(o.look, v, other ? 2 : 1), o.seed())),
     };
   });
+}
+
+/** Cars, vans and trucks: their sides are always drawn, and the print must stand on four wheels. Pure + tested. */
+export const isCar = (l: Pick<ObjectLook, "kind"> | null | undefined) => /\b(car|van|suv|truck|lorry|pickup|jeep|taxi|hatchback|saloon|sedan|coupe|convertible|automobile|vehicle)s?\b/i.test(l?.kind ?? "") && !/toy|bike|cycle/i.test(l?.kind ?? "");
+
+/** Is it known well enough to draw the sides nobody photographed? A car always is: one angled photo came out twisted (2026-12-25). */
+export const canDraw = (l: ObjectLook | null): l is ObjectLook => !!l && (isCar(l) || (l.sure !== "low" && !!sizesFor(l)));
+
+/** The plan with the missing sides drawn first, for photos named by queuePhotoName. Null when there's nothing to draw. Pure + tested. */
+export function drawnPlan(o: { look: ObjectLook | null; used: ViewId[]; stamp: string; tries: number; height_mm: number; printer: PrinterId; seed: () => number }): MakeBody | null {
+  const { look, used, stamp, seed } = o;
+  if (!canDraw(look)) return null;
+  const label = (id: ViewId) => VIEWS.find((v) => v.id === id)!.label;
+  const fileOf = (id: ViewId) => queuePhotoName(stamp, id);
+  const plan = planSides(used, look);
+  const draw = drawSteps({ look, plan, from: (v) => drawFrom(used, look, v).map(fileOf), stamp, label, seed });
+  if (!draw.length) return null;
+  const twin = plan.mirror === "left" ? "right" : "left";
+  const photos: MakeBody["photos"] = VIEWS.map(({ id }) => {
+    const from = plan.mirror === id ? twin : id;
+    const drawn = draw.find((d) => d.id === from);
+    return { id, file: drawn?.file ?? fileOf(plan.keep[from]!), cut: `og-print-${stamp}-${id}-cut.png`, label: label(id), ...(drawn || plan.mirror === id ? { drawn: true } : {}), ...(plan.mirror === id ? { mirror: true } : {}) };
+  });
+  const cuts = photos.map((p) => ({ id: p.id, file: p.cut }));
+  const real = sizesFor(look);
+  const shapes = Array.from({ length: o.tries }, () => {
+    const s = seed();
+    return [shapeWorkflow(cuts, s, 1536, true), shapeWorkflow(cuts, s, 1024, true)];
+  });
+  return { photos, draw, ...(real ? { real } : {}), ...(isCar(look) ? { car: true } : {}), cutout: cutoutWorkflow(photos.map((p) => p.file)), shapes, height_mm: o.height_mm, printer: o.printer };
 }

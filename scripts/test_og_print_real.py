@@ -20,6 +20,38 @@ except ImportError:
 REAL = [1663, 2695, 1555]  # a smart car: width, length, height
 
 
+def car_points(skip=(), long=4.6, wide=1.9, nose=0.0):
+    """Points of a simple car: a body off the ground on four wheels. `nose`: how far the front end dips (radians)."""
+    import numpy as np
+    pts = [(x, y, z) for x in (-long / 2, 0, long / 2) for y in (-wide / 2, wide / 2) for z in (0.3, 1.3)]
+    pts += [(a * long * 0.32, b * wide * 0.42, 0.0) for a in (-1, 1) for b in (-1, 1) if (a, b) not in skip]
+    v = np.array(pts, float)
+    c, s = np.cos(nose), np.sin(nose)
+    return v @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]]).T
+
+
+@unittest.skipUnless(MESH, "needs the 3D tools")
+class Cars(unittest.TestCase):
+    """Kit 1.9.52: the print test passed a car that stood twisted with its back wheels in the air."""
+    def test_good_cars_pass(self):
+        self.assertEqual(o.car_faults(car_points()), [])
+        self.assertEqual(o.car_faults(car_points(long=2.7, wide=1.66)), [])     # a Smart
+        self.assertEqual(o.car_faults(car_points()[:, [1, 0, 2]]), [])          # nose along y
+
+    def test_missing_wheel_tilt_and_twist_fail(self):
+        self.assertIn("1 of the car's 4 wheels is", o.car_faults(car_points(skip=((1, 1),)))[0])
+        self.assertIn("2 of the car's 4 wheels are", o.car_faults(car_points(nose=0.15))[0])
+        self.assertIn("twisted", o.car_faults(car_points(long=2.0, wide=1.9))[0])
+
+    def test_a_queued_job_uses_the_drawn_plan_only_where_it_can(self):
+        plain = {"photos": [{"id": "front"}], "shapes": [[{}]], "cutout": {}, "car": True}
+        for edit, answer in ((True, "send 1 to 5 photos, the cut-out and 1 to 5 tries"), (False, "unexpected photo names")):
+            d = o.PrintDesk.__new__(o.PrintDesk)
+            d.status = lambda edit=edit: {"edit": edit}
+            code, got = d.start_make({**plain, "drawn": {"photos": []}})   # which plan it read shows in what it complains about
+            self.assertEqual((code, got["error"]), (400, answer))
+
+
 class Rules(unittest.TestCase):
     def test_real_size_is_checked(self):
         self.assertEqual(o.read_real(REAL), [1663.0, 2695.0, 1555.0])

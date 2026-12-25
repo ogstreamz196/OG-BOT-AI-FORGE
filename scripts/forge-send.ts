@@ -12,8 +12,8 @@
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { drawFrom, drawSteps, planSides, sizesFor, type ObjectLook } from "../src/lib/object-look";
-import { cutoutWorkflow, queueBody, shapeWorkflow, VIEWS, type ViewId } from "../src/lib/print3d";
+import { drawnPlan, isCar, sizesFor, type ObjectLook } from "../src/lib/object-look";
+import { queueBody, VIEWS, type PrinterId, type ViewId } from "../src/lib/print3d";
 
 export type SendSpec = { title: string; height_mm: number; printer: string; tries?: number; photos: { id: ViewId; png: string }[]; look?: ObjectLook };
 
@@ -21,26 +21,10 @@ export type SendSpec = { title: string; height_mm: number; printer: string; trie
 export function buildPrint(spec: SendSpec, stamp: string, seed = () => Math.floor(Math.random() * 2 ** 31)) {
   const label = (id: ViewId) => VIEWS.find((v) => v.id === id)!.label;
   const tries = Math.min(5, Math.max(1, spec.tries ?? 2));
-  const real = spec.look ? sizesFor(spec.look) : null;
-  const plain = queueBody({ title: spec.title, stamp, photos: spec.photos.map((p) => ({ ...p, label: label(p.id) })), tries, height_mm: spec.height_mm, printer: spec.printer, real, seed });
-  if (!spec.look || !real || spec.look.sure === "low") return plain;
-  const look = spec.look, used = spec.photos.map((p) => p.id);
-  const fileOf = (id: ViewId) => `og-print-${stamp}-${id}.png`, cutOf = (id: ViewId) => `og-print-${stamp}-${id}-cut.png`;
-  const sides = planSides(used, look);
-  const draw = drawSteps({ look, plan: sides, from: (v) => drawFrom(used, look, v).map(fileOf), stamp, label, seed });
-  if (!draw.length) return plain;
-  const twin = sides.mirror === "left" ? "right" : "left";
-  const shots = VIEWS.map(({ id }) => {
-    const from = sides.mirror === id ? twin : id;
-    const drawn = draw.find((d) => d.id === from);
-    return { id, file: drawn?.file ?? fileOf(sides.keep[from]!), cut: cutOf(id), label: label(id), ...(drawn || sides.mirror === id ? { drawn: true } : {}), ...(sides.mirror === id ? { mirror: true } : {}) };
-  });
-  const cuts = shots.map((p) => ({ id: p.id, file: p.cut }));
-  const shapes = Array.from({ length: tries }, () => {
-    const s = seed();
-    return [shapeWorkflow(cuts, s, 1536, true), shapeWorkflow(cuts, s, 1024, true)];
-  });
-  return { ...plain, drawn: { photos: shots, draw, real, cutout: cutoutWorkflow(shots.map((p) => p.file)), shapes, height_mm: spec.height_mm, printer: spec.printer } };
+  const look = spec.look ?? null, printer = spec.printer as PrinterId;
+  const plain = queueBody({ title: spec.title, stamp, photos: spec.photos.map((p) => ({ ...p, label: label(p.id) })), tries, height_mm: spec.height_mm, printer, real: sizesFor(look), car: isCar(look), seed });
+  const drawn = drawnPlan({ look, used: spec.photos.map((p) => p.id), stamp, tries, height_mm: spec.height_mm, printer, seed });
+  return drawn ? { ...plain, drawn } : plain;
 }
 
 if (import.meta.main) {

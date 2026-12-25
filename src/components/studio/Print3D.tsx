@@ -46,7 +46,7 @@ import {
   type PrintSetup,
   type ViewId,
 } from "@/lib/print3d";
-import { drawFrom, drawSteps, lookAt, planSides, sameObject, sizesFor, type ObjectLook } from "@/lib/object-look";
+import { canDraw, drawFrom, drawnPlan, drawSteps, isCar, lookAt, planSides, sameObject, sizesFor, type ObjectLook } from "@/lib/object-look";
 import { crop, trimBars, zoomTo } from "@/lib/photo-tidy";
 import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type Shape } from "@/lib/print-style";
 import { beastVerified } from "./BeastMode";
@@ -314,7 +314,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           return { id: v.id, label: v.label, png: url.slice(url.indexOf(",") + 1) };
         }),
       );
-      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known) }));
+      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known), car: isCar(known), drawn: drawnPlan({ look: known, used: used.map((v) => v.id), stamp, tries, height_mm: mm, printer: kitPrinter, seed: randomSeed }) }));
       setQueued((q) => [job, ...q.filter((x) => x.id !== job.id)]);
     } catch (e) {
       setError((e as Error).message);
@@ -552,7 +552,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
         // Known object: every side the photos don't show straight on is drawn first, so its depth isn't a guess.
         const real = setup?.real ? sizesFor(seen) : null;
         const same = sameObject(used.map((v) => v.id), seen);
-        const plan = real && seen && seen.sure !== "low" && setup?.edit ? planSides(used.map((v) => v.id), seen) : null;
+        const plan = setup?.real && canDraw(seen) && setup.edit ? planSides(used.map((v) => v.id), seen) : null;
         const fileOf = Object.fromEntries(used.map((v, i) => [v.id, files[i]!])) as Record<ViewId, string>;
         const label = (id: ViewId) => VIEWS.find((v) => v.id === id)!.label;
         const cutName = (id: ViewId) => `og-print-${stamp}-${id}-cut.png`;
@@ -575,6 +575,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           photos: shots,
           ...(draw.length ? { draw } : {}),
           ...(real ? { real } : {}),
+          ...(isCar(seen) ? { car: true } : {}),
           cutout: cutoutWorkflow(shots.map((p) => p.file)),
           shapes,
           height_mm: mm,

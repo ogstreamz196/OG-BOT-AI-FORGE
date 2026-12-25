@@ -444,3 +444,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   by the box they were added to, and `drawFrom` gives the photo editor the two best photos of each missing side.
   Angles come from yes/no questions about one photo at a time (`lookAngles`, `angleFrom`): asked about four at once, the model called an
   angled front "rear". A photo counts as straight on only when a single face shows; any doubt means the side is drawn.
+- **Cars (kit 1.9.52, PRINTME3D `experiments/2026-12-25-beast-mode.md`)**: `isCar(look)` marks the plan `car: true`. A car's missing sides are
+  always drawn (`canDraw`), also in queued jobs: `make.drawn` carries the better plan and `start_make` uses it when the photo editor is there.
+  `og_print.py --car` squares it with the bed, then `car_faults` blocks one that isn't car shaped or has a wheel missing or off the ground. A
+  queued job sent without a look first has no `kind`, so it gets no car check.
