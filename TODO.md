@@ -1,7 +1,7 @@
 # OGSTREAMZ presentz OFFLINE FORGE · to-do list
 
 _Powered by OG BOT._ Live at **https://offline.ogbot.co.uk**. Everything runs from the drive
-(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-24.
+(`<drive>:\OFFLINE AI\`); the website is only the front end. Last updated 2026-12-25.
 
 Legend: **[you]** = needs you (hardware, accounts, settings) · **[dev]** = code work Claude can do ·
 P1 = next, P2 = soon, P3 = polish.
@@ -19,6 +19,11 @@ P1 = next, P2 = soon, P3 = polish.
 
 
 (Infrastructure directive: Phases A, B and C part 1 done; the rest below are not started. Any Claude may take the next one: put your line here first.)
+
+## Open for any Claude (2026-12-25)
+
+- **[dev] P2 Let Claude queue Video jobs on the Forge (the owner, 2026-12-25: "Let my offline forge take on the challenge too").** The Intel job inbox (`scripts/og_queue.py`, `KINDS`) only takes `print`, so a cloud Claude can't hand the Forge a video. Add a `video` kind (picture + prompt + engine + seconds) and a sender, then run the car challenge: stills and prompts in OG-BOT branch `shared/dot-claude`, `docs/agent-share/2026-12-25-ogstreamz-car/07-forge-challenge/` (scorecard there, results named `TEST__forge-wan22__...`).
+- **[you] P1 Run the car Forge challenge yourself meanwhile:** Video → From a picture, one still per run, the prompts in that README.
 
 ## Recent visual handover (2026-12-24)
 
