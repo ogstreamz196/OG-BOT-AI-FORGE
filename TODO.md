@@ -9,6 +9,7 @@ P1 = next, P2 = soon, P3 = polish.
 ---
 
 ## In progress
+- **claude/pensive-brown-rwwwns (2026-12-25, for PRINTME3D)**: the one-time print test (`scripts/og_printtest.py`, kit 1.9.49) is out. It makes five example prints on the idle RTX 5080 and reports in `drive_endpoints.hardware.diag.print_test`. Next: read the results. Code is merged, so files are free to edit.
 
 
 
@@ -22,7 +23,7 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## Open for any Claude (2026-12-25)
 
-- **Done (kit 1.9.49): Claude can queue Video jobs on the Forge** (`forge-video` issues → Intel job inbox → Pocket film desk; AGENTS.md "Video job inbox"). Needs the self-repair key saved on the Intel.
+- **Done (kit 1.9.50): Claude can queue Video jobs on the Forge** (`forge-video` issues → Intel job inbox → Pocket film desk; AGENTS.md "Video job inbox"). Needs the self-repair key saved on the Intel.
 - **[dev] P1 Car Forge challenge:** queued through the new inbox (issue labelled `forge-video`); score the results against Meshy + LTX in OG-BOT `shared/dot-claude` `docs/agent-share/2026-12-25-ogstreamz-car/07-forge-challenge/`. **[you]** keep the Intel on with Forge ON and dock the Pocket.
 
 ## Recent visual handover (2026-12-24)
@@ -65,6 +66,7 @@ ChatGPT owns the visual redesign: don't restyle screens; give new controls a typ
   later Claude can delete the `_lovable.offline` TXT record (kept for now so rollback stays easy).
 - [x] **Print 3D runs on the Pocket 4 by itself (kit 1.9.29)**: the phone only sends the photos; close it and open the model on the laptop from Job history. Left: photo changes ("change the photos with words") and the outline match still need the studio open.
 - [x] **Print 3D works out what the object is first (kit 1.9.42)**: real proportions, missing sides drawn, best try kept, colours from every side.
+- [x] **Print 3D keeps every part (kit 1.9.49)**: parts just off the model (a car's wheels) are pinned on, and mending no longer drops them. Before this a car came out without its four wheels and was marked ready.
 - [x] **Print 3D no longer stops on thin or broken shapes, and copes with phone screenshots (kit 1.9.44)**. Left: the owner remakes the Smart on the docked Pocket.
 - [ ] **[you] Make the Smart car again** on the docked Pocket once the 6 GB vision model is in: check "OG BOT sees", then "Make it on my GPU".
 - [ ] **[you] Try Print 3D from the phone**: start it, lock the phone, open the studio on the laptop: Job history shows it running on the Pocket, then the model opens.

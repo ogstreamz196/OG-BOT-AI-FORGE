@@ -2713,7 +2713,7 @@ class ClearTests(unittest.TestCase):
 
 
 class VideoInboxTests(unittest.TestCase):
-    """Kit 1.9.49: the owner's `forge-video` issues join the Intel's job inbox, and queued videos go to the film desk."""
+    """Kit 1.9.50: the owner's `forge-video` issues join the Intel's job inbox, and queued videos go to the film desk."""
     def setUp(self):
         import base64, json
         self.mod = ogds.kit_module("og_queue")

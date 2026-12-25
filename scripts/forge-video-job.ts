@@ -1,5 +1,5 @@
 /**
- * Build a Forge video job for the Intel's job inbox (kit 1.9.49), with the studio's own clip graphs (media-gen.ts), so
+ * Build a Forge video job for the Intel's job inbox (kit 1.9.50), with the studio's own clip graphs (media-gen.ts), so
  * a cloud Claude makes exactly what the Video studio would. Not part of the drive kit: it runs where the job is written.
  *
  *   bun scripts/forge-video-job.ts spec.json out-folder

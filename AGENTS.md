@@ -393,7 +393,7 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured
   seconds per clip for each engine, size and clip length; never show a time estimate from anything else. Tests:
   `scripts/test_og_media.py`, `src/test/media-gen.test.ts`.
-- **Video job inbox (kit 1.9.49; the owner, 2026-12-25: "Build the Forge video job inbox now").** A cloud Claude can give
+- **Video job inbox (kit 1.9.50; the owner, 2026-12-25: "Build the Forge video job inbox now").** A cloud Claude can give
   the Forge a picture-to-video job. Steps: (1) `bun scripts/forge-video-job.ts spec.json out/` builds `job.json` with the
   studio's own clip graphs (`filmBody` in media-gen.ts) and names the PNG pictures `og-video-<id>-<n>.png`; (2) commit the
   folder as `inbox/<name>/` on the `forge-inbox` branch, or a `claude/...` branch named in a `Ref: claude/...` line

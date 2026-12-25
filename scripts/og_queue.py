@@ -11,7 +11,7 @@ The drive server loads this file. Jobs live in logs/queue/<id>.json; the photos 
 (a job that couldn't be handed over keeps them, for Retry). Every hand-over carries the job's id as `request`, so the
 GPU machine starts it only once even when its answer is lost and the same job is sent again (Forge #46).
 
-Kit 1.9.49 (the owner, 2026-12-25: "Build the Forge video job inbox now"): a second kind, `video`, so a cloud Claude can
+Kit 1.9.50 (the owner, 2026-12-25: "Build the Forge video job inbox now"): a second kind, `video`, so a cloud Claude can
 hand the Forge a picture-to-video job. Claude puts the pictures and a job.json on the repo's `forge-inbox` branch and opens
 an issue labelled `forge-video`; the Intel reads the owner's open ones (`video_from_issue`, `video_job`), queues them here
 and the docked Pocket makes them with its own film desk (POST /og/media/film), so they show in Jobs like any video.

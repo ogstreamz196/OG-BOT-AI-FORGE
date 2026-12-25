@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.49"
+VERSION = "1.9.50"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2188,7 +2188,7 @@ def register(cfg: dict) -> None:
     diag = {"kit": VERSION, "move_home": state.get("move_home"), "tunnel_ok": state.get("tunnel_ok"), "tunnel_restarts": state.get("tunnel_restarts", 0),
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
-            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"), "media": media_status(),
+            "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"), "media": media_status(), "print_test": print_test_status(),
             # Whether this computer could still update itself with the repo private (true/false only, never the key).
             "update_key": bool(str(cfg.get("github_token") or "").strip()),
             "at": int(time.time())}
@@ -2769,7 +2769,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -2965,6 +2965,70 @@ def media_status() -> dict | None:
         return None
 
 
+_print_test: dict = {"it": None}
+
+
+def print_test_status() -> dict | None:
+    try:
+        return _print_test["it"].status() if _print_test["it"] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def print_test_gate(now: float, docked: bool, forge_off: bool, online: bool, comfy_up: bool, rendering: bool, used: dict,
+                    quiet_s: float, gpu_pct: float = 0) -> str:
+    """Whether the print test may use the RTX 5080: only when nothing and nobody else needs it. Pure + tested."""
+    if not docked:
+        return "waiting for the RTX 5080 (beast mode)"
+    if forge_off:
+        return "waiting: the Forge is off (game mode)"
+    if not online:
+        return "waiting for the internet"
+    if not comfy_up:
+        return "waiting for ComfyUI"
+    if rendering or now - max(used.get("ollama", 0.0), used.get("comfy", 0.0)) < quiet_s:
+        return "waiting until the AI is free"
+    if gpu_pct > 15:
+        return "waiting: something else (a game?) is using the RTX 5080"
+    return "go"
+
+
+def print_test_loop(cfg: dict) -> None:
+    """Kit 1.9.49 (og_printtest.py): five example prints made once while the RTX 5080 is idle. Never on the Intel."""
+    if cfg.get("print_test") is False:
+        return
+    time.sleep(120)
+    while not beast_on():
+        time.sleep(60)
+    mod = None
+    while mod is None:
+        try:
+            mod = kit_module("og_printtest")
+        except Exception as e:  # noqa: BLE001
+            log(f"The print test isn't available: {e}")
+            time.sleep(900)
+
+    def ready() -> None:
+        before_engine(COMFY_PORT, "POST", "/prompt")
+        note_use(COMFY_PORT)
+
+    mine = {"until": 0.0}                                     # its own last render doesn't count as somebody using the AI
+
+    def gate() -> str:
+        used = {**last_use, "comfy": 0.0 if last_use["comfy"] <= mine["until"] else last_use["comfy"]}
+        return print_test_gate(time.time(), beast_on(), forge_is_off(), bool(state["online"]), port_open(COMFY_PORT),
+                               comfy_working(), used, mod.QUIET_S,
+                               max(float((live_stats()["gpu"] or {}).get("gpu_pct", 0)) for _ in range(3) if not time.sleep(1)))
+
+    test = _print_test["it"] = mod.PrintTest(HERE, print_desk, fetch_bytes, gate, ready, forge_is_off, log)
+    while not test.finished():
+        tried = test.step()
+        if tried:
+            mine["until"] = max(mine["until"], last_use["comfy"])
+            register(load_config())                           # send the result now, not at the next heartbeat
+        time.sleep(20 if tried else 60)
+
+
 def media_loop() -> None:
     """The song and video models, and any film a restart cut off. Only where the RTX 5080 docks (never the Intel)."""
     while not beast_on():
@@ -3129,7 +3193,7 @@ def github_api(method: str, path: str, token: str, body: dict | None = None):
 
 
 def video_pull(q, token: str | None, api=None, fetch=None) -> int:
-    """Kit 1.9.49: the owner's open `forge-video` issues become queued videos (Intel only, every 10 minutes). Each is
+    """Kit 1.9.50: the owner's open `forge-video` issues become queued videos (Intel only, every 10 minutes). Each is
     answered and closed, so it's taken once. Returns how many were queued."""
     if not token:
         return 0
@@ -3169,7 +3233,7 @@ def video_pull(q, token: str | None, api=None, fetch=None) -> int:
 
 def inbox_loop() -> None:
     """Every 20 s: hand the oldest waiting GPU job to the RTX 5080 once it's ready. Only asks around while jobs wait.
-    On the Intel, every 10 minutes: the owner's `forge-video` GitHub issues join the queue (kit 1.9.49)."""
+    On the Intel, every 10 minutes: the owner's `forge-video` GitHub issues join the queue (kit 1.9.50)."""
     while True:
         time.sleep(20)
         try:
@@ -5204,6 +5268,7 @@ def main() -> None:
     threading.Thread(target=smooth_loop, daemon=True).start()
     threading.Thread(target=beast_loop, daemon=True).start()
     threading.Thread(target=media_loop, daemon=True).start()
+    threading.Thread(target=print_test_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=pull_pending, daemon=True).start()
     threading.Thread(target=nodes_loop, daemon=True).start()
     threading.Thread(target=intel_cleanup, daemon=True).start()

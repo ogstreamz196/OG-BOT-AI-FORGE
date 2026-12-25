@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildJob } from "../../scripts/forge-video-job";
 
-// Kit 1.9.49 video job inbox: a cloud Claude builds the job with the studio's own graphs (scripts/og_queue.py checks it).
+// Kit 1.9.50 video job inbox: a cloud Claude builds the job with the studio's own graphs (scripts/og_queue.py checks it).
 describe("forge video job", () => {
   const spec = {
     name: "car-challenge", title: "Car", engine: "wan22" as const, shape: "wide" as const, seconds: 5, seed: 1,
