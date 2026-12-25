@@ -984,6 +984,8 @@ def download(url: str, path: str, size: int, sha: str, progress=lambda n: None, 
 # laptop to be processed"). The studio uploads the photos and sends the recipe; nothing more is asked of the phone.
 COMFY = "http://127.0.0.1:8188"
 MAKE_NAME = re.compile(r"^og-print-[0-9a-z]{4,16}-(front|right|back|left|top)(-cut)?\.png$")
+REQUEST_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")  # the Intel's queue job id (og_queue.JOB_ID)
+REQUESTS_KEPT = 200
 
 
 def mask_box(on, w: int, h: int):
@@ -1150,6 +1152,27 @@ class PrintDesk:
         self.setting_up = False
         self.progress: dict = {}
         self.poll_s = 1.5  # how often a make looks at ComfyUI
+        # Request id (the Intel's queue job id) -> the print it started, so a hand-over sent again after its answer was
+        # lost gets the same print instead of a second one (Forge #46). Kept on disk across restarts.
+        self.requests_file = os.path.join(root, "logs", "print-requests.json")
+        try:
+            with open(self.requests_file, encoding="utf-8") as f:
+                self.requests: dict[str, str] = {str(k): str(v) for k, v in json.load(f).items()}
+        except (OSError, ValueError, AttributeError):
+            self.requests = {}
+
+    def _remember(self, request: str, jid: str) -> None:
+        """Note which print a request started (call with the lock held)."""
+        self.requests[request] = jid
+        self.requests = dict(list(self.requests.items())[-REQUESTS_KEPT:])
+        try:
+            os.makedirs(os.path.dirname(self.requests_file), exist_ok=True)
+            tmp = self.requests_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.requests, f)
+            os.replace(tmp, self.requests_file)
+        except OSError as e:
+            self.log(f"Print desk: couldn't save the request list ({e})")
 
     # one-time setup
     def missing(self) -> list[tuple]:
@@ -1290,13 +1313,20 @@ class PrintDesk:
                 "ok": False, "status": "blocked", "reasons": [f"It stopped: {str(e)[:200]}"], "notes": []}}
 
     def start(self, b: dict, stopped=lambda: False) -> tuple[int, dict]:
+        request = str(b.get("request") or "")
+        request = request if REQUEST_ID.fullmatch(request) else ""
+        if request:
+            with self.lock:
+                jid = self.requests.get(request)
+                if jid:  # the same job again: its answer was lost on the way back (Forge #46)
+                    return 200, {"id": jid, "state": self.jobs.get(jid, {}).get("state", "running"), "repeat": True}
         if isinstance(b.get("style"), dict):
             return self.start_style(b["style"])
         if isinstance(b.get("make"), dict):
-            return self.start_make(b["make"], stopped)
+            return self.start_make(b["make"], stopped, request)
         if isinstance(b.get("shapes"), list) and isinstance(b.get("cutout"), dict):
             # A make plan sent without its "make" wrapper (the Intel's job inbox before kit 1.9.35).
-            return self.start_make(b, stopped)
+            return self.start_make(b, stopped, request)
         if not b.get("url") and not isinstance(b.get("comfy"), dict):
             # Owner, 24 Dec: "printer must be..." showed for a request that arrived with nothing in it.
             return 400, {"error": "The request reached this computer empty, so there was nothing to make. "
@@ -1321,7 +1351,7 @@ class PrintDesk:
         threading.Thread(target=self._check, args=(jid, url, src, height, printer, read_sizes(b.get("real"))), daemon=True).start()
         return 200, {"id": jid, "state": "running"}
 
-    def start_make(self, m: dict, stopped=lambda: False) -> tuple[int, dict]:
+    def start_make(self, m: dict, stopped=lambda: False, request: str = "") -> tuple[int, dict]:
         """The whole model on this computer: cut-out, shape tries, check. `m`: photos [{id, file, cut, label}],
         cutout (graph), shapes ([[full, medium], ...] one pair per try), height_mm, printer."""
         printer, height = print_settings(m)
@@ -1345,8 +1375,13 @@ class PrintDesk:
         with self.lock:
             if any(j["state"] == "running" for j in self.jobs.values()):
                 return 409, {"error": "Another model is being made or checked. Try again when it's finished."}
+            if request and request in self.requests:  # sent twice at once
+                jid = self.requests[request]
+                return 200, {"id": jid, "state": self.jobs.get(jid, {}).get("state", "running"), "repeat": True}
             jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
             self.jobs[jid] = {"state": "running", "step": "Starting on the Pocket 4"}
+            if request:
+                self._remember(request, jid)
         threading.Thread(target=self._make, args=(jid, m, photos, shapes, height, printer, stopped), daemon=True).start()
         return 200, {"id": jid, "state": "running"}
 

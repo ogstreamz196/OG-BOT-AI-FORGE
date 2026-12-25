@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.46"
+VERSION = "1.9.47"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -1842,7 +1842,7 @@ def make_handler(cfg: dict, lan: bool = False):
 
         def queue_route(self, path: str):
             """Job inbox (kit 1.9.31): GET /og/queue, POST /og/queue {kind, title, session, photos, make},
-            DELETE /og/queue/<id>. GPU jobs wait here for the RTX 5080 (og_queue.py)."""
+            DELETE /og/queue/<id>, POST /og/queue/<id>/retry. GPU jobs wait here for the RTX 5080 (og_queue.py)."""
             q = job_queue()
             if q is None:
                 self.reply(503, {"error": "The job inbox isn't on this computer yet"})
@@ -1852,6 +1852,8 @@ def make_handler(cfg: dict, lan: bool = False):
                 self.reply(*q.add(self.body_json(BODY_MAX)))
             elif self.command == "DELETE" and path.count("/") == 3:
                 self.reply(*q.cancel(path.rsplit("/", 1)[1]))
+            elif self.command == "POST" and path.count("/") == 4 and path.endswith("/retry"):
+                self.reply(*q.retry(path.split("/")[3]))
             else:
                 self.reply(404, {"error": "not found"})
 
@@ -3070,7 +3072,9 @@ def inbox_send(job: dict, pid: str) -> str:
         conn.close()
         if r.status != 200:
             raise RuntimeError(f"a photo didn't upload ({r.status})")
-    plan = json.dumps({"make": job["make"], **({"session": job["session"]} if job.get("session") else {})}).encode()
+    # `request`: the Pocket starts each queued job once, even when its answer was lost and it's sent again (Forge #46).
+    plan = json.dumps({"make": job["make"], "request": job["id"],
+                       **({"session": job["session"]} if job.get("session") else {})}).encode()
     conn, r = lan_request(peer, key, "POST", "/og/print", plan, timeout=120)
     said = r.read()
     conn.close()

@@ -7,7 +7,9 @@ docked machine over the home Wi-Fi as soon as it can take them: oldest first, on
 service. Once handed over, the GPU machine's own job history follows the job to the end (og_jobs.py), so it shows in
 Jobs on every device like any other.
 
-The drive server loads this file. Jobs live in logs/queue/<id>.json; the photos are dropped once a job is handed over.
+The drive server loads this file. Jobs live in logs/queue/<id>.json; the photos are dropped once a job is handed over
+(a job that couldn't be handed over keeps them, for Retry). Every hand-over carries the job's id as `request`, so the
+GPU machine starts it only once even when its answer is lost and the same job is sent again (Forge #46).
 """
 import base64
 import json
@@ -158,6 +160,24 @@ class JobQueue:
             self._save(job)
         return 200, public(job)
 
+    def retry(self, jid: str) -> tuple:
+        """A job that couldn't be handed over goes back in line, last, with its photos (Forge #46)."""
+        with self.lock:
+            job = self._load(jid)
+            if not job:
+                return 404, {"error": "not found"}
+            if job.get("state") != "failed":
+                return 409, {"error": "Only a job that couldn't be handed over can be tried again."}
+            if not job.get("photos"):
+                return 409, {"error": "This job's photos are gone (it failed on an older kit). Make it again from Print 3D."}
+            last = max((float(j.get("created") or 0) for j in self._waiting()), default=0.0)
+            job.update(state="waiting", note="Waiting for the RTX 5080", tries=0, error=None,
+                       created=max(time.time(), last + 1e-6))
+            self._save(job)
+            position = len(self._waiting())
+        self.log(f"Job inbox: {job['title']} is waiting again ({position} in line)")
+        return 200, public(job, position)
+
     # ── the hand-over, called every few seconds by the drive server ──
     def tick(self, gpu, send) -> str:
         """`gpu()` -> where to send (or None while the RTX 5080 isn't ready); `send(job, where)` -> the print id there.
@@ -181,11 +201,10 @@ class JobQueue:
             tries = int(job.get("tries") or 0) + 1
             failed = tries >= TRIES_MAX
             with self.lock:
+                # The photos stay with a failed job (Forge #46), so Retry can send it again; _tidy drops old ones.
                 job.update(tries=tries, state="failed" if failed else "waiting",
                            note="Couldn't hand it over" if failed else "Waiting for the RTX 5080",
                            error=str(e)[:300] if failed else None)
-                if failed:
-                    job["photos"] = []
                 self._save(job)
             self.log(f"Job inbox: handing over {job['title']} failed ({e})" + ("; gave up" if failed else "; will try again"))
             return "failed" if failed else "retry"

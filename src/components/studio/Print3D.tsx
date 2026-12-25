@@ -16,6 +16,7 @@ import {
   sendToQueue,
   listQueue,
   cancelQueued,
+  retryQueued,
   queueLine,
   type QueuedJob,
   cutoutWorkflow,
@@ -923,6 +924,11 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
                 {j.state === "waiting" && (
                   <Btn variant="ghost" onClick={() => intel && void cancelQueued(intel, j.id).then(() => setQueued((q) => q.map((x) => (x.id === j.id ? { ...x, state: "cancelled" } : x)))).catch((e: Error) => setError(e.message))}>
                     Cancel
+                  </Btn>
+                )}
+                {j.state === "failed" && (
+                  <Btn variant="ghost" onClick={() => intel && void retryQueued(intel, j.id).then((d) => setQueued((q) => q.map((x) => (x.id === j.id ? { ...x, ...d } : x)))).catch((e: Error) => setError(e.message))}>
+                    Try again
                   </Btn>
                 )}
                 {j.state === "sent" && j.print_id && (

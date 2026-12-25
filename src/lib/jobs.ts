@@ -159,15 +159,19 @@ export function leadJob(base: string, job: { kind: JobKind; title: string; meta?
   let step = "";
   let shown = "";
   let over = false;
+  // Every message is numbered so the computer can ignore one that arrives late: a 30 s check-in sent before "done"
+  // must never open a finished job again (Forge #46).
+  let seq = 0;
   const send = async (more: Lead = {}, tries = 1): Promise<void> => {
     const { project, ...rest } = more;
+    const n = ++seq;
     // Too big to keep a copy of: the entry is still worth having.
     const files = project && JSON.stringify(project).length < 1_500_000 ? { project } : {};
     try {
       const r = await fetch(`${base}/og/jobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job: { ...job, title, id, step, ...rest, ...(rest.meta ? { meta: { ...job.meta, ...rest.meta } } : {}) }, ...files }),
+        body: JSON.stringify({ job: { ...job, title, id, step, seq: n, ...rest, ...(rest.meta ? { meta: { ...job.meta, ...rest.meta } } : {}) }, ...files }),
         signal: AbortSignal.timeout(6000),
       });
       if (r.ok && ((await r.json()) as { state?: string }).state === "stopped" && !over) onStop();

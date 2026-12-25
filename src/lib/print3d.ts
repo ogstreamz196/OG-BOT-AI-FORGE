@@ -518,6 +518,14 @@ export async function cancelQueued(intel: string, id: string, fetchFn: typeof fe
   if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || "It couldn't be cancelled.");
 }
 
+/** A job the Intel couldn't hand over goes back in line, with its photos (Forge #46). */
+export async function retryQueued(intel: string, id: string, fetchFn: typeof fetch = fetch): Promise<QueuedJob> {
+  const r = await fetchFn(`${intel}/og/queue/${encodeURIComponent(id)}/retry`, { method: "POST" });
+  const d = (await r.json().catch(() => ({}))) as QueuedJob & { error?: string };
+  if (!r.ok) throw new Error(d.error || "It couldn't be tried again.");
+  return d;
+}
+
 /** One line about a queued job, in plain words. */
 export function queueLine(j: QueuedJob): string {
   if (j.state === "waiting") return `Waiting for the RTX 5080${j.position ? ` (number ${j.position} in line)` : ""}`;

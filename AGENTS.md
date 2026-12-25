@@ -377,6 +377,12 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `ogbot/autofix-gh-<n>`, never main, and back on the issue (`task_comment`). Review it, add a test of the outcome, merge or
   reject, and log it in `docs/OGBOT_RELIABILITY.md`. Give it small single-file tasks with an exact expected result.
   Kit 1.9.46: owner tasks go before website error reports in the self-repair queue (`next_jobs`).
+  Kit 1.9.47 (Forge #46, jobs never lost, made twice or brought back): every Intel hand-over sends the queue job's id as
+  `request` and the Pocket's `PrintDesk` remembers which print each request started (`logs/print-requests.json`), so a
+  hand-over sent again after a lost answer gets the same print. A job that couldn't be handed over keeps its photos and has
+  Try again (`POST /og/queue/<id>/retry`, `retryQueued`). In the job book a stopped job stays stopped (a render ComfyUI accepts
+  for it later is cancelled) and `leadJob` numbers every message (`seq`): an older one never opens a finished job. Tests:
+  `scripts/test_og_job_order.py`.
   Kit 1.9.41 (songs and videos): `scripts/og_media.py` (`MediaDesk`, loaded by `media_desk`) holds the pinned model downloads
   (`PACKS`), the films (`logs/films/<id>.json`) and the join (PyAV from ComfyUI's own Python). Graphs are built in
   `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured

@@ -118,16 +118,26 @@ class JobBook:
                           str(tag.get("kind") or "other"), str(tag.get("title") or "Render"), False)
             if j["machine"] != self.me():
                 return
-            j["runs"][pid] = {"state": "running", "lost": None}
-            try:
-                j["total"] = max(j["total"], min(500, int(tag.get("total") or 1)))
-            except (TypeError, ValueError):
-                pass
-            if JOB_SID.fullmatch(str(tag.get("chat") or "")):
-                j["meta"]["chat"] = tag["chat"]
-            j["touched"] = self._ms()
-            self._to(j, "running")
+            late = j["state"] == "stopped"
+            if late:
+                # Accepted after the job was stopped (Forge #46): it stays stopped and the late render is cancelled.
+                j["runs"][pid] = {"state": "stopped", "lost": None}
+            else:
+                j["runs"][pid] = {"state": "running", "lost": None}
+                try:
+                    j["total"] = max(j["total"], min(500, int(tag.get("total") or 1)))
+                except (TypeError, ValueError):
+                    pass
+                if JOB_SID.fullmatch(str(tag.get("chat") or "")):
+                    j["meta"]["chat"] = tag["chat"]
+                j["touched"] = self._ms()
+                self._to(j, "running")
             self.save()
+        if late:
+            try:
+                self.comfy("/queue", {"delete": [pid]})
+            except Exception as e:  # noqa: BLE001
+                self.log(f"Job history: ComfyUI didn't take the stop: {e}")
 
     def update(self, b: dict, project=None) -> dict | None:
         """The studio opens, moves on or closes a job it leads. Returns the job as it stands here."""
@@ -143,6 +153,16 @@ class JobBook:
                     j["print"] = b["print"]
                     self.save()
                 return dict(j)
+            # Messages can arrive out of order (Forge #46): a 30 s "still running" sent before "done" must not open it
+            # again. Pages since kit 1.9.47 number every message (`seq`); older pages can't reopen a finished job.
+            seq = b.get("seq")
+            seq = seq if isinstance(seq, int) and not isinstance(seq, bool) and 0 < seq < 2**53 else None
+            if seq is not None and seq <= int(j.get("seq") or 0):
+                return dict(j)
+            if seq is None and j["state"] in ("done", "failed") and b.get("state") not in ("done", "failed"):
+                return dict(j)
+            if seq is not None:
+                j["seq"] = seq
             before = (j["state"], j["print"], j["error"])
             j["led"], j["touched"] = True, self._ms()
             if isinstance(b.get("meta"), dict):

@@ -11,7 +11,7 @@ import og_print  # noqa: E402
 def desk():
     d = og_print.PrintDesk(tempfile.mkdtemp(), tempfile.mkdtemp(), lambda *_: None)
     seen = {}
-    d.start_make = lambda m, stopped=None: (seen.setdefault("make", m), (200, {"id": "x"}))[1]
+    d.start_make = lambda m, stopped=None, request="": (seen.setdefault("make", m), (200, {"id": "x"}))[1]
     return d, seen
 
 
