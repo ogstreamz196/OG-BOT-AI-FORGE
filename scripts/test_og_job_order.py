@@ -112,6 +112,9 @@ class PrintDeskRequests(unittest.TestCase):
         p = FakePocket()
         root = p.desk.root
         first = p.desk.start({"make": print_job()["make"], "request": "20261225-070000-abcdef"})
+        os.makedirs(os.path.join(p.desk.out, first[1]["id"]))
+        with open(os.path.join(p.desk.out, first[1]["id"], "report.json"), "w") as f:
+            f.write("{}")  # it finished before the restart
         d2 = og_print.PrintDesk(tempfile.mkdtemp(), root, lambda *_: None)
         d2.python = __file__
         d2._make = lambda jid, *a: self.fail("started twice")
@@ -125,6 +128,44 @@ class PrintDeskRequests(unittest.TestCase):
         p.desk.jobs = {}  # first one finished
         p.desk.start({"make": print_job()["make"], "request": "not-a-queue-id"})
         self.assertEqual(len(p.started), 2)
+
+
+class PrintDeskReceiptFailures(unittest.TestCase):
+    """Forge #54: no receipt without work, no work without a receipt (failure injection, synthetic only)."""
+    REQ = "20261225-080000-abcdef"
+
+    def test_a_receipt_that_cannot_be_saved_refuses_the_job(self):
+        p = FakePocket()
+        def broken():
+            raise OSError("disk full")
+        p.desk._save_requests = broken
+        code, _ = p.desk.start({"make": print_job()["make"], "request": self.REQ})
+        self.assertEqual(code, 503)
+        self.assertEqual((p.started, p.desk.jobs, p.desk.requests), ([], {}, {}))
+
+    def test_work_that_cannot_start_leaves_no_receipt(self):
+        p = FakePocket()
+        def no_thread(t):
+            raise RuntimeError("can't start new thread")
+        p.desk._start_worker = no_thread
+        self.assertEqual(p.desk.start({"make": print_job()["make"], "request": self.REQ})[0], 503)
+        self.assertEqual((p.desk.jobs, p.desk.requests), ({}, {}))
+        p.desk._start_worker = lambda t: t.start()
+        code, ans = p.desk.start({"make": print_job()["make"], "request": self.REQ})  # the Intel sends it again
+        self.assertEqual((code, ans.get("repeat")), (200, None))
+        self.assertEqual(len(p.started), 1)
+
+    def test_a_receipt_for_work_lost_in_a_restart_is_taken_again(self):
+        p = FakePocket()
+        first = p.desk.start({"make": print_job()["make"], "request": self.REQ})[1]["id"]
+        d2 = og_print.PrintDesk(tempfile.mkdtemp(), p.desk.root, lambda *_: None)
+        d2.python, started = __file__, []
+        d2._make = lambda jid, *a: started.append(jid)
+        code, ans = d2.start({"make": print_job()["make"], "request": self.REQ})
+        self.assertEqual(code, 200)
+        self.assertNotEqual(ans["id"], first)
+        self.assertEqual(len(started), 1)
+        self.assertEqual(d2.requests[self.REQ], ans["id"])
 
 
 class JobBookOrder(unittest.TestCase):
@@ -168,6 +209,47 @@ class JobBookOrder(unittest.TestCase):
         self.assertEqual(self.state("job-dddd"), "stopped")
         self.assertEqual(self.book.jobs["job-dddd"]["runs"]["p2"]["state"], "stopped")
         self.assertIn(("/queue", {"delete": ["p2"]}), self.asked)
+
+    def test_a_newer_numbered_update_cannot_reopen_a_finished_job(self):
+        self.book.update({"id": "job-ffff", "kind": "print", "title": "car", "seq": 1})
+        self.book.update({"id": "job-ffff", "state": "failed", "error": "x", "seq": 2})
+        self.book.update({"id": "job-ffff", "step": "again", "seq": 3})
+        self.assertEqual(self.state("job-ffff"), "failed")
+        self.book.update({"id": "job-ffff", "print": "20261225-080000-abcdef", "seq": 4})
+        self.assertEqual(self.book.jobs["job-ffff"]["print"], "20261225-080000-abcdef")  # it can still name the model
+
+    def test_a_late_render_after_done_or_failed_is_cancelled(self):
+        for end in ("done", "failed"):
+            sid = "job-late-" + end
+            self.book.update({"id": sid, "kind": "image", "title": "fox", "seq": 1})
+            self.book.update({"id": sid, "state": end, "seq": 2})
+            self.asked.clear()
+            self.book.queued({"id": sid, "kind": "image", "title": "fox"}, "p-" + end)
+            self.assertEqual(self.state(sid), end)
+            self.assertIn(("/queue", {"delete": ["p-" + end]}), self.asked)
+
+    def test_checks_open_a_job_only_as_a_new_attempt(self):
+        sid = "job-gggg"
+        self.book.update({"id": sid, "kind": "print", "title": "car", "seq": 1})
+        self.book.checking(sid, "20261225-080000-aaaaaa", "print")
+        self.book.jobs[sid]["checking"] = None
+        self.book.update({"id": sid, "state": "done", "seq": 2})
+        self.book.checking(sid, "20261225-080000-aaaaaa", "print")  # the same check, late
+        self.assertEqual(self.state(sid), "done")
+        self.book.checking(sid, "20261225-080000-bbbbbb", "print")  # not a colours step
+        self.assertEqual(self.state(sid), "done")
+        self.book.checking(sid, "20261225-080000-cccccc", "styled")  # colours later: a new attempt
+        self.assertEqual(self.state(sid), "running")
+
+    def test_nothing_opens_a_stopped_job_and_interrupted_can_resume(self):
+        self.book.update({"id": "job-hhhh", "kind": "print", "title": "car", "seq": 1})
+        self.book.stop("job-hhhh")
+        self.book.checking("job-hhhh", "20261225-080000-dddddd", "styled")
+        self.assertEqual(self.state("job-hhhh"), "stopped")
+        self.book.update({"id": "job-iiii", "kind": "build", "title": "site", "seq": 1})
+        self.book.update({"id": "job-iiii", "state": "interrupted", "seq": 2})
+        self.book.checking("job-iiii", "20261225-080000-eeeeee", "print")
+        self.assertEqual(self.state("job-iiii"), "running")
 
     def test_a_stop_is_never_undone_by_a_late_update(self):
         self.book.update({"id": "job-eeee", "kind": "print", "title": "car", "seq": 1})

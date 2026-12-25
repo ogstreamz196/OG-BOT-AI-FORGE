@@ -18,6 +18,9 @@ JOB_SILENT_S = 180   # a job the studio leads (3D, builds) counts as left alone 
 RUN_LOST_S = 90      # a render that's in neither ComfyUI's queue nor its history
 JOB_KINDS = ("image", "song", "video", "print", "build", "other")
 JOB_STATES = ("running", "done", "failed", "stopped", "interrupted")
+# Over: only a new, separately identified attempt (a new print-desk check) opens a finished or failed job again, and
+# nothing opens a stopped one. "interrupted" is not over: the studio or the computer can still pick it back up (Forge #54).
+JOB_OVER = ("done", "failed", "stopped")
 JOB_SID = re.compile(r"[A-Za-z0-9-]{6,64}")
 PRINT_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 
@@ -118,9 +121,9 @@ class JobBook:
                           str(tag.get("kind") or "other"), str(tag.get("title") or "Render"), False)
             if j["machine"] != self.me():
                 return
-            late = j["state"] == "stopped"
+            late = j["state"] in JOB_OVER
             if late:
-                # Accepted after the job was stopped (Forge #46): it stays stopped and the late render is cancelled.
+                # Accepted after the job was over (Forge #46, #54): it stays as it is and the late render is cancelled.
                 j["runs"][pid] = {"state": "stopped", "lost": None}
             else:
                 j["runs"][pid] = {"state": "running", "lost": None}
@@ -159,10 +162,14 @@ class JobBook:
             seq = seq if isinstance(seq, int) and not isinstance(seq, bool) and 0 < seq < 2**53 else None
             if seq is not None and seq <= int(j.get("seq") or 0):
                 return dict(j)
-            if seq is None and j["state"] in ("done", "failed") and b.get("state") not in ("done", "failed"):
-                return dict(j)
             if seq is not None:
                 j["seq"] = seq
+            if j["state"] in JOB_OVER:
+                # Over is final (Forge #54): a later message can still name the model that passed, nothing else.
+                if PRINT_ID.fullmatch(str(b.get("print") or "")) and j["print"] != b["print"]:
+                    j["print"] = b["print"]
+                self.save()
+                return dict(j)
             before = (j["state"], j["print"], j["error"])
             j["led"], j["touched"] = True, self._ms()
             if isinstance(b.get("meta"), dict):
@@ -197,11 +204,19 @@ class JobBook:
         """A 3D model went to the print desk for this job (`what`: print or styled)."""
         with self.lock:
             j = self._mine(sid)
-            if j:
-                j.pop("blocked", None)
-                j["checking"], j["touched"] = {"id": jid, "what": what}, self._ms()
-                self._to(j, "running")
-                self.save()
+            if not j or j["state"] == "stopped":
+                return  # nothing opens a stopped job (Forge #54)
+            seen = j.setdefault("checks", [])
+            if jid in seen:
+                return  # the same check again, arriving late: not a new attempt
+            if j["state"] in JOB_OVER and what != "styled":
+                return  # only a new colours/base check (its own print id) opens a finished job again
+            seen.append(jid)
+            j["checks"] = seen[-20:]
+            j.pop("blocked", None)
+            j["checking"], j["touched"] = {"id": jid, "what": what}, self._ms()
+            self._to(j, "running")
+            self.save()
 
     def project(self, sid: str) -> dict | None:
         if not JOB_SID.fullmatch(sid):

@@ -383,6 +383,11 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   Try again (`POST /og/queue/<id>/retry`, `retryQueued`). In the job book a stopped job stays stopped (a render ComfyUI accepts
   for it later is cancelled) and `leadJob` numbers every message (`seq`): an older one never opens a finished job. Tests:
   `scripts/test_og_job_order.py`.
+  Kit 1.9.48 (Forge #54): done, failed and stopped are over (`JOB_OVER`). A later numbered update can only name the model; a late
+  queued render is cancelled; `checking` opens a finished job only for a new colours/base check (`styled`, a print id it hasn't seen,
+  `checks`), never a stopped one; "interrupted" can still resume. Print desk receipts fail closed: a receipt that can't be saved, or
+  work that can't start, refuses the job (503) and leaves neither behind, and a receipt counts only while its work runs here or its
+  `report.json` exists (`_receipt`), otherwise the job is taken again.
   Kit 1.9.41 (songs and videos): `scripts/og_media.py` (`MediaDesk`, loaded by `media_desk`) holds the pinned model downloads
   (`PACKS`), the films (`logs/films/<id>.json`) and the join (PyAV from ComfyUI's own Python). Graphs are built in
   `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured

@@ -1161,18 +1161,47 @@ class PrintDesk:
         except (OSError, ValueError, AttributeError):
             self.requests = {}
 
+    def _save_requests(self) -> None:
+        """Write the receipts to disk; raises OSError when it can't (call with the lock held)."""
+        os.makedirs(os.path.dirname(self.requests_file), exist_ok=True)
+        tmp = self.requests_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.requests, f)
+        os.replace(tmp, self.requests_file)
+
     def _remember(self, request: str, jid: str) -> None:
-        """Note which print a request started (call with the lock held)."""
+        """Note which print a request started (call with the lock held). Raises OSError if the note can't be kept:
+        the caller then refuses the job, so a later resend can't start a second one (Forge #54)."""
+        before = dict(self.requests)
         self.requests[request] = jid
         self.requests = dict(list(self.requests.items())[-REQUESTS_KEPT:])
         try:
-            os.makedirs(os.path.dirname(self.requests_file), exist_ok=True)
-            tmp = self.requests_file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.requests, f)
-            os.replace(tmp, self.requests_file)
-        except OSError as e:
-            self.log(f"Print desk: couldn't save the request list ({e})")
+            self._save_requests()
+        except OSError:
+            self.requests = before
+            raise
+
+    def _forget(self, request: str) -> None:
+        """Drop a receipt whose work never started or no longer exists (call with the lock held)."""
+        if self.requests.pop(request, None) is not None:
+            try:
+                self._save_requests()
+            except OSError as e:
+                self.log(f"Print desk: couldn't save the request list ({e})")
+
+    def _receipt(self, request: str) -> dict | None:
+        """The answer for a request already taken, or None to take it as new. A receipt only counts while its work is
+        running here or its result is on disk; one left by a restart mid-make is dropped so the job can run again."""
+        jid = self.requests.get(request)
+        if not jid:
+            return None
+        if jid in self.jobs:
+            return {"id": jid, "state": self.jobs[jid]["state"], "repeat": True}
+        if os.path.isfile(os.path.join(self.out, jid, "report.json")):
+            return {"id": jid, "state": "done", "repeat": True}
+        self.log(f"Print desk: request {request} had started {jid}, which isn't running or finished here; taking it again")
+        self._forget(request)
+        return None
 
     # one-time setup
     def missing(self) -> list[tuple]:
@@ -1317,9 +1346,9 @@ class PrintDesk:
         request = request if REQUEST_ID.fullmatch(request) else ""
         if request:
             with self.lock:
-                jid = self.requests.get(request)
-                if jid:  # the same job again: its answer was lost on the way back (Forge #46)
-                    return 200, {"id": jid, "state": self.jobs.get(jid, {}).get("state", "running"), "repeat": True}
+                seen = self._receipt(request)
+            if seen:  # the same job again: its answer was lost on the way back (Forge #46)
+                return 200, seen
         if isinstance(b.get("style"), dict):
             return self.start_style(b["style"])
         if isinstance(b.get("make"), dict):
@@ -1375,15 +1404,27 @@ class PrintDesk:
         with self.lock:
             if any(j["state"] == "running" for j in self.jobs.values()):
                 return 409, {"error": "Another model is being made or checked. Try again when it's finished."}
-            if request and request in self.requests:  # sent twice at once
-                jid = self.requests[request]
-                return 200, {"id": jid, "state": self.jobs.get(jid, {}).get("state", "running"), "repeat": True}
+            seen = self._receipt(request) if request else None
+            if seen:  # sent twice at once
+                return 200, seen
             jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
             self.jobs[jid] = {"state": "running", "step": "Starting on the Pocket 4"}
-            if request:
-                self._remember(request, jid)
-        threading.Thread(target=self._make, args=(jid, m, photos, shapes, height, printer, stopped), daemon=True).start()
+            try:
+                if request:
+                    self._remember(request, jid)
+                self._start_worker(threading.Thread(target=self._make, args=(jid, m, photos, shapes, height, printer, stopped),
+                                                    daemon=True))
+            except (OSError, RuntimeError) as e:
+                # Fail closed (Forge #54): no receipt without work and no work without a receipt. The Intel tries again.
+                self.jobs.pop(jid, None)
+                if request:
+                    self._forget(request)
+                self.log(f"Print desk: couldn't start the job ({e})")
+                return 503, {"error": "This computer couldn't start the job just now. It will be sent again."}
         return 200, {"id": jid, "state": "running"}
+
+    def _start_worker(self, t: threading.Thread) -> None:
+        t.start()
 
     def _comfy_run(self, jid: str, graph: dict, label: str, stopped) -> dict:
         pid = comfy_json("/prompt", {"prompt": graph, "client_id": "og-print-make"})["prompt_id"]
