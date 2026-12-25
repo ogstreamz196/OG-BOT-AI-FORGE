@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { driveLink, peerFetch, type MachineId, type Peer } from "./drive-link";
-import type { PrinterId } from "./print3d";
+import { PRINTERS, type PrinterId } from "./print3d";
 
 /**
  * Job history, the same on every signed-in device. Each computer's drive server keeps its own book (og_jobs.py)
@@ -62,12 +62,27 @@ export function cleanJob(raw: unknown): Job | null {
     created: num(r.created),
     updated: num(r.updated),
     files,
-    meta: r.meta && typeof r.meta === "object" && !Array.isArray(r.meta) ? (r.meta as Job["meta"]) : {},
+    meta: cleanMeta(r.meta),
     print: str(r.print, 64),
     styled: str(r.styled, 64),
     total: Math.max(1, num(r.total) || 1),
     finished: num(r.finished),
   };
+}
+
+/** Each meta field to its own type and size; anything else is left out, so a screen can show it as is (Forge #55). Pure + tested. */
+export function cleanMeta(raw: unknown): Job["meta"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const m = raw as Partial<Record<keyof Job["meta"], unknown>>;
+  const out: Job["meta"] = {};
+  if (typeof m.height_mm === "number" && Number.isFinite(m.height_mm) && m.height_mm > 0) out.height_mm = m.height_mm;
+  if (typeof m.printer === "string" && PRINTERS.some((p) => p.id === m.printer)) out.printer = m.printer as PrinterId;
+  for (const k of ["reply", "project", "chat"] as const) {
+    const v = m[k];
+    if (typeof v === "string" && v) out[k] = v.slice(0, 2000);
+  }
+  if (typeof m.thumb === "string" && m.thumb.startsWith("data:image/jpeg;base64,") && m.thumb.length <= 6000) out.thumb = m.thumb;
+  return out;
 }
 
 /** Every good row of a list (from a computer or this browser's copy); bad rows are dropped, never the list. Pure + tested. */

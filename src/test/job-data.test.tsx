@@ -13,7 +13,7 @@ vi.mock("@/lib/drive-link", async (orig) => ({
   peerFetch: async (p: { id: string }) => (h.books[p.id] !== undefined ? new Response(JSON.stringify(h.books[p.id])) : Promise.reject(new Error("off"))),
 }));
 
-import { cleanJob, cleanJobs, refreshJobs } from "@/lib/jobs";
+import { cleanJob, cleanJobs, cleanMeta, refreshJobs } from "@/lib/jobs";
 import { JobHistory, RecentJobs } from "@/components/studio/JobHistory";
 
 const row = (more: Record<string, unknown> = {}) => ({
@@ -41,6 +41,18 @@ describe("checking job rows", () => {
   });
 });
 
+describe("checking job meta (Forge #55)", () => {
+  it("keeps good fields and drops wrong types", () => {
+    const thumb = "data:image/jpeg;base64,AAAA";
+    expect(cleanMeta({ reply: "Made it", height_mm: 120, printer: "h3c", chat: "chat-1", project: "cafe", thumb })).toEqual(
+      { reply: "Made it", height_mm: 120, printer: "h3c", chat: "chat-1", project: "cafe", thumb });
+    expect(cleanMeta({ reply: { text: "x" }, height_mm: "tall", printer: "laser-9000", chat: 5, project: [], thumb: "http://x/y.png" })).toEqual({});
+    expect(cleanMeta({ height_mm: -3, reply: "" })).toEqual({});
+    expect(cleanMeta("x")).toEqual({});
+    expect(cleanMeta({ reply: "a".repeat(5000) }).reply).toHaveLength(2000);
+  });
+});
+
 describe("Job History and Create with odd data", () => {
   beforeEach(() => {
     cleanup();
@@ -55,6 +67,19 @@ describe("Job History and Create with odd data", () => {
     expect(screen.getByText("Kept here")).toBeTruthy(); // the good row from this browser's copy, read on first open
     expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
     });
+  it("renders a job whose reply is an object, and a good reply next to it", async () => {
+    h.books = { pocket: { machine: "pocket", removed: [], items: [
+      row({ id: "job-bad1", kind: "build", title: "Odd reply", meta: { reply: { text: "boom" }, chat: { x: 1 } } }),
+      row({ id: "job-good", kind: "build", title: "Good reply", meta: { reply: "Made the cafe site" } }),
+    ] } };
+    await act(() => refreshJobs());
+    render(<JobHistory />);
+    expect(screen.getByText("Odd reply")).toBeTruthy();
+    expect(screen.getByText("Made the cafe site")).toBeTruthy();
+    cleanup();
+    render(<RecentJobs />);
+    expect(screen.getByText("Odd reply")).toBeTruthy();
+  });
   it("renders a future state, a corrupt row and good rows without crashing", async () => {
     h.books = { pocket: { machine: "pocket", removed: [5, "x"], items: [row({ title: "Good one" }), row({ id: "job-new1", title: "From a newer kit", state: "queued" }), { broken: true }] } };
     await act(() => refreshJobs());
