@@ -27,7 +27,10 @@ const STATE: Record<JobState, { label: string; cls: string }> = {
   failed: { label: "Failed", cls: "border-destructive/60 text-destructive" },
   stopped: { label: "Stopped", cls: "border-border text-muted-foreground" },
   interrupted: { label: "Cut off", cls: "border-warning/60 text-warning" },
+  unknown: { label: "Unknown", cls: "border-border text-muted-foreground" },
 };
+/** Never crash on a state this page doesn't know (Forge #52). */
+const look = (s: string) => STATE[s as JobState] ?? STATE.unknown;
 
 /** "Just now", "12 min ago", "3 h ago", then the date. Pure + tested. */
 export function when(ms: number, now = Date.now()): string {
@@ -94,9 +97,9 @@ function JobRow({ job: j }: { job: Job }) {
             {when(j.created)} · {owner}
           </p>
         </div>
-        <span className={cn("flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold", STATE[j.state].cls)}>
+        <span className={cn("flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold", look(j.state).cls)}>
           {j.state === "running" && here && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
-          {STATE[j.state].label}
+          {look(j.state).label}
         </span>
       </div>
       {line && <p className="mt-2 line-clamp-4 break-words text-sm tabular-nums text-muted-foreground">{line}</p>}
@@ -306,9 +309,9 @@ export function RecentJobs() {
               <button onClick={() => openTool("history")} className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition hover:bg-primary/10">
                 <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{j.title}</span>
-                <span className={cn("flex shrink-0 items-center gap-1.5 text-xs", STATE[j.state].cls.split(" ").pop())}>
+                <span className={cn("flex shrink-0 items-center gap-1.5 text-xs", look(j.state).cls.split(" ").pop())}>
                   {j.state === "running" && peerOf(j) && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
-                  {STATE[j.state].label}
+                  {look(j.state).label}
                 </span>
                 <span className="hidden w-20 shrink-0 text-right text-xs text-muted-foreground sm:block">{when(j.created)}</span>
               </button>

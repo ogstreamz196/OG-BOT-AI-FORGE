@@ -9,7 +9,8 @@ import type { PrinterId } from "./print3d";
  */
 
 export type JobKind = "image" | "song" | "video" | "print" | "build" | "other";
-export type JobState = "running" | "done" | "failed" | "stopped" | "interrupted";
+/** "unknown": a state from a newer or broken kit; shown as such, never treated as running or finished (Forge #52). */
+export type JobState = "running" | "done" | "failed" | "stopped" | "interrupted" | "unknown";
 export type Job = {
   id: string;
   kind: JobKind;
@@ -29,6 +30,50 @@ export type Job = {
   finished: number;
 };
 type View = { machine: MachineId; items: Job[]; removed: string[] };
+
+const KINDS: JobKind[] = ["image", "song", "video", "print", "build", "other"];
+const STATES: JobState[] = ["running", "done", "failed", "stopped", "interrupted", "unknown"];
+const str = (v: unknown, max = 300) => (typeof v === "string" ? v.slice(0, max) : "");
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/**
+ * One job row as a computer sent it, checked (Forge #52). Older and newer kits can send fields this page doesn't know:
+ * an unknown state shows as "unknown" (never invented as running or done), an unknown kind as "other", and a row
+ * without an id or machine is skipped so the rest of the list still shows. Pure + tested.
+ */
+export function cleanJob(raw: unknown): Job | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<Record<keyof Job, unknown>>;
+  const id = str(r.id, 64);
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return null;
+  if (r.machine !== "intel" && r.machine !== "pocket") return null;
+  const files = Array.isArray(r.files)
+    ? r.files.filter((f): f is Job["files"][number] => !!f && typeof f === "object" && typeof (f as { filename?: unknown }).filename === "string")
+        .map((f) => ({ filename: str(f.filename, 300), subfolder: str(f.subfolder, 300), type: str(f.type, 20) }))
+    : [];
+  return {
+    id,
+    kind: KINDS.includes(r.kind as JobKind) ? (r.kind as JobKind) : "other",
+    title: str(r.title) || "Job",
+    machine: r.machine,
+    state: STATES.includes(r.state as JobState) ? (r.state as JobState) : "unknown",
+    step: str(r.step, 200),
+    error: str(r.error),
+    created: num(r.created),
+    updated: num(r.updated),
+    files,
+    meta: r.meta && typeof r.meta === "object" && !Array.isArray(r.meta) ? (r.meta as Job["meta"]) : {},
+    print: str(r.print, 64),
+    styled: str(r.styled, 64),
+    total: Math.max(1, num(r.total) || 1),
+    finished: num(r.finished),
+  };
+}
+
+/** Every good row of a list (from a computer or this browser's copy); bad rows are dropped, never the list. Pure + tested. */
+export function cleanJobs(raw: unknown): Job[] {
+  return Array.isArray(raw) ? raw.map(cleanJob).filter((j): j is Job => j !== null) : [];
+}
 
 /**
  * One list from every computer's book. A computer knows its own jobs best; copies fill in for one that's off.
@@ -80,7 +125,9 @@ let asked = 0;
 let shownAsk = 0;
 export async function refreshJobs(): Promise<void> {
   const mine = ++asked;
-  const views = (await Promise.all(peers().map((p) => call<View>(p)))).filter((v): v is View => Array.isArray(v?.items) && Array.isArray(v?.removed));
+  const views = (await Promise.all(peers().map((p) => call<View>(p))))
+    .filter((v): v is View => Array.isArray(v?.items) && Array.isArray(v?.removed))
+    .map((v) => ({ ...v, items: cleanJobs(v.items), removed: v.removed.filter((x): x is string => typeof x === "string") }));
   if (mine < shownAsk) return; // a newer answer came first
   shownAsk = mine;
   on = new Set(views.map((v) => v.machine));
@@ -108,7 +155,7 @@ function subscribe(l: () => void) {
   if (!loaded) {
     loaded = true;
     try {
-      const old = JSON.parse(localStorage.getItem(KEY) ?? "[]") as Job[];
+      const old = cleanJobs(JSON.parse(localStorage.getItem(KEY) ?? "[]"));
       if (Array.isArray(old) && old.length) (jobs = old), queueMicrotask(() => listeners.forEach((x) => x()));
     } catch {
       // nothing kept here yet
