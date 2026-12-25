@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isCar } from "@/lib/object-look";
 import { buildPrint } from "../../scripts/forge-send";
 
 // Kit 1.9.51 private inbox: a cloud Claude builds the studio's own print plan (scripts/og_inbox.py runs it).
@@ -15,5 +16,18 @@ describe("sending a print to the Pocket", () => {
   });
   it("works from the photo alone without a look", () => {
     expect(buildPrint(spec, "abcd", () => 1)).not.toHaveProperty("drawn");
+  });
+  it("always draws a car's sides, even when the AI isn't sure, and asks for four wheels", () => {
+    const b = buildPrint({ ...spec, look: { ...look, sure: "low", width_mm: 0 } }, "abcd", () => 1) as ReturnType<typeof buildPrint> & { drawn?: { car?: boolean; draw?: unknown[] } };
+    expect(b.make.car).toBe(true);
+    expect(b.drawn?.car).toBe(true);
+    expect(b.drawn?.draw).toHaveLength(3);
+    const dog = buildPrint({ ...spec, look: { ...look, kind: "dog", sure: "low" } }, "abcd", () => 1);
+    expect(dog).not.toHaveProperty("drawn");
+    expect(dog.make).not.toHaveProperty("car");
+  });
+  it("knows a car from other things", () => {
+    for (const kind of ["car", "Sports car", "van", "pickup truck"]) expect(isCar({ kind })).toBe(true);
+    for (const kind of ["dog", "carving", "scarf", "motorcycle", "toy car", ""]) expect(isCar({ kind })).toBe(false);
   });
 });

@@ -72,7 +72,7 @@ RECIPE = json.loads(r"""
 """)
 
 
-def plan(stamp: str, height_mm: float, printer: str = "h3c", seeds=SEEDS) -> dict:
+def plan(stamp: str, height_mm: float, printer: str = "h3c", seeds=SEEDS, car: bool = False) -> dict:
     """What PrintDesk.start_make wants, for one front photo saved as og-print-<stamp>-front.png. Pure + tested."""
     photo, cut = f"og-print-{stamp}-front.png", f"og-print-{stamp}-front-cut.png"
 
@@ -89,7 +89,7 @@ def plan(stamp: str, height_mm: float, printer: str = "h3c", seeds=SEEDS) -> dic
         return g
 
     return {"photos": [{"id": "front", "file": photo, "cut": cut, "label": "Front"}], "cutout": graph("cutout"),
-            "shapes": [[graph("shape", s), graph("shape", s, 1024)] for s in seeds], "height_mm": height_mm, "printer": printer}
+            "shapes": [[graph("shape", s), graph("shape", s, 1024)] for s in seeds], "height_mm": height_mm, "printer": printer, **({"car": True} if car else {})}
 
 
 def next_item(done: dict) -> tuple | None:
@@ -159,7 +159,7 @@ class PrintTest:
             with open(os.path.join(desk.comfy, "input", f"og-print-{stamp}-front.png"), "wb") as f:
                 f.write(data)                                 # ComfyUI reads the picture by what's in it, not its name
             self.ready()
-            code, got = desk.start_make(plan(stamp, height), self.stopped)
+            code, got = desk.start_make(plan(stamp, height, car=name == "car"), self.stopped)
             if code != 200:
                 raise RuntimeError(got.get("error") or f"answer {code}")
             jid = got["id"]
@@ -192,7 +192,7 @@ def picture(stl: str, size: int = 200) -> bytes:
     import trimesh
     from PIL import Image
     m = trimesh.load(stl, force="mesh")
-    pts, face = trimesh.sample.sample_surface(m, 500_000, seed=1)
+    pts, face = trimesh.sample.sample_surface(m, 3_000_000, seed=1)   # enough that no dot of the far side shows through
     pts, n = pts - (m.bounds[0] + m.bounds[1]) / 2, m.face_normals[face]
     sheet = np.full((size, size * 3), 255.0)
     k = size * 0.48 / float(np.linalg.norm(pts, axis=1).max())

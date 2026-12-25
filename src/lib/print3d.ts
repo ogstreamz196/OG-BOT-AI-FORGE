@@ -283,6 +283,10 @@ export type MakeBody = {
   draw?: { id: ViewId; label: string; file: string; graphs: Graph[] }[];
   /** The real object's width, length and height in mm: one typed size, or the AI's answers to weigh. */
   real?: RealSize | null;
+  /** The print must be car shaped and stand on four wheels (kit 1.9.52). */
+  car?: boolean;
+  /** The better plan for a queued job: missing sides drawn first, when that computer has the photo editor (kit 1.9.52). */
+  drawn?: MakeBody;
   cutout: Graph;
   shapes: Graph[][];
   height_mm: number;
@@ -475,6 +479,8 @@ export function queueBody(o: {
   printer: string;
   real?: RealSize | null;
   seed?: () => number;
+  car?: boolean;
+  drawn?: MakeBody | null;
 }) {
   const seed = o.seed ?? (() => Math.floor(Math.random() * 2 ** 31));
   const files = o.photos.map((p) => queuePhotoName(o.stamp, p.id));
@@ -494,6 +500,8 @@ export function queueBody(o: {
       height_mm: o.height_mm,
       printer: o.printer,
       ...(o.real ? { real: o.real } : {}),
+      ...(o.car ? { car: true } : {}),
+      ...(o.drawn ? { drawn: o.drawn } : {}),
     },
   };
 }

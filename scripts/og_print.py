@@ -528,6 +528,27 @@ def square_up(v):
     return best[1] if best[0] < 0.93 * was else 0.0
 
 
+CAR_SHAPE = (1.35, 3.6)      # length / width of real cars runs from about 1.6 (Smart) to 3; mirrors and rough edges need room
+WHEEL_GAP = 0.05             # a wheel this share of the car's height off the ground isn't standing on it
+
+
+def car_faults(v) -> list:
+    """Why this doesn't look like a car standing on its wheels: [] when it does. `v`: points, z up, sides square with the bed.
+    The print test (2026-12-25) passed a muscle car that stood diagonally, nose down, its back wheels in the air. Pure + tested."""
+    import numpy as np
+    v = np.asarray(v)
+    size = np.ptp(v, axis=0)
+    long, wide = (0, 1) if size[0] >= size[1] else (1, 0)
+    share = float(size[long] / max(size[wide], 1e-9))
+    if not CAR_SHAPE[0] <= share <= CAR_SHAPE[1]:
+        return [f"The car came out twisted: it's {share:.1f} times as long as it is wide, and real cars are about 1.6 to 3 times."]
+    low = v[v[:, 2] < v[:, 2].min() + WHEEL_GAP * size[2]]
+    mid = (v.max(0) + v.min(0)) / 2
+    off = sum(1 for a in (-1, 1) for b in (-1, 1)
+              if not ((np.sign(low[:, long] - mid[long]) == a) & (np.sign(low[:, wide] - mid[wide]) == b)).any())
+    return [f"{off} of the car's 4 wheels {'is' if off == 1 else 'are'} missing or off the ground."] if off else []
+
+
 def outline(v, f, turn: int, n: int = 64):
     """(n x n grid of where the shape is, width / height) seen from one side (`turn` as in SIDES)."""
     import numpy as np
@@ -576,7 +597,7 @@ def photo_match(v, f, folder: str) -> float | None:
 
 
 def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", max_faces: int = 900_000,
-            real: list | None = None, posed: bool = False, views: str = "") -> dict:
+            real: list | None = None, posed: bool = False, views: str = "", car: bool = False) -> dict:
     import numpy as np
     import trimesh
     t0 = time.time()
@@ -645,13 +666,13 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
 
     # The real object's proportions, when the studio knows what it is.
     sizes = read_sizes(real)
-    if sizes:
+    if (sizes or car) and not posed:
         import math
-        if not posed:
-            turn = square_up(mesh.vertices)
-            if turn:
-                solid = solid.rotate((0, 0, math.degrees(turn)))
-                rep["notes"].append("Turned it to face straight on.")
+        turn = square_up(mesh.vertices)
+        if turn:
+            solid = solid.rotate((0, 0, math.degrees(turn)))
+            rep["notes"].append("Turned it to face straight on.")
+    if sizes:
         b = solid.bounding_box()
         (fx, fy), wrong = fit_real([b[3] - b[0], b[4] - b[1], b[5] - b[2]], sizes, posed)
         if (fx, fy) != (1.0, 1.0):
@@ -718,6 +739,12 @@ def prepare(src: str, out: str, height_mm: float, printer: str, up: str = "y", m
     rep["faces_out"] = int(len(mesh.faces))
     if not mesh.is_watertight or not mesh.is_winding_consistent:
         return block("The final shape didn't pass the closed-solid check.")
+
+    if car:
+        faults = car_faults(mesh.vertices)
+        if faults:
+            rep["wrong_shape"] = True
+            return block(faults[0] + " Add a photo of its side or back, then make it again.")
 
     big = too_big(mesh.extents, printer)
     if big:
@@ -1464,6 +1491,8 @@ class PrintDesk:
         """The whole model on this computer: cut-out, shape tries, check. `m`: photos [{id, file, cut, label}],
         cutout (graph), shapes ([[full, medium], ...] one pair per try), height_mm, printer."""
         printer, height = print_settings(m)
+        if isinstance(m.get("drawn"), dict):                 # kit 1.9.52: a queued job carries both plans
+            m = {**m["drawn"], "car": m.get("car")} if self.status()["edit"] else {**m, "undrawn": True}
         m = {**m, "printer": printer, "height_mm": height}
         photos = m.get("photos") if isinstance(m.get("photos"), list) else []
         shapes = m.get("shapes") if isinstance(m.get("shapes"), list) else []
@@ -1590,6 +1619,8 @@ class PrintDesk:
                 raise RuntimeError(got.get("error") or "The cut-out step stopped.")
             if got.get("real"):
                 sizes = [got["real"]]  # settled from the sides and the AI's answers together
+            if m.get("undrawn"):
+                notes.append("Made from your photos alone: the photo editor that draws the missing sides isn't on this computer yet.")
             if draw:
                 notes.append("The sides you didn't photograph were drawn by AI from your photo, so small details there are a guess.")
             notes += got.get("notes") or []
@@ -1613,7 +1644,7 @@ class PrintDesk:
                 tdir = os.path.join(out, f"try{n}")
                 os.makedirs(tdir, exist_ok=True)
                 self._run(["--src", glb, "--out", tdir, "--height-mm", str(height), "--printer", printer, "--views", out,
-                           *real_arg(sizes), *(["--posed"] if posed else [])], JOB_TIMEOUT_S)
+                           *real_arg(sizes), *(["--posed"] if posed else []), *(["--car"] if m.get("car") is True else [])], JOB_TIMEOUT_S)
                 with open(os.path.join(tdir, "report.json"), encoding="utf-8") as fh:
                     rep = json.load(fh)
                 score = try_score(rep)
@@ -1699,6 +1730,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--real", default="", help="the real object's width,length,height; several answers split by ;")
     ap.add_argument("--posed", action="store_true", help="its front is known to face -y")
     ap.add_argument("--views", default="", help="folder with view-<side>.png cut-outs to compare with")
+    ap.add_argument("--car", action="store_true", help="it's a car: it must be car shaped and stand on four wheels")
     a = ap.parse_args(argv)
     if a.setup:
         return setup()
@@ -1720,7 +1752,7 @@ def main(argv: list[str] | None = None) -> int:
                 rep = apply_style(a.src, json.load(fh), a.out, a.printer)
         else:
             rep = prepare(a.src, a.out, a.height_mm, a.printer, a.up, a.max_faces,
-                          [x.split(",") for x in a.real.split(";")] if a.real else None, a.posed, a.views)
+                          [x.split(",") for x in a.real.split(";")] if a.real else None, a.posed, a.views, a.car)
     except Exception as e:  # noqa: BLE001
         rep = {"ok": False, "status": "blocked", "reasons": [f"The print check stopped: {e}"], "notes": []}
     os.makedirs(a.out, exist_ok=True)
