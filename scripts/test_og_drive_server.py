@@ -1095,6 +1095,41 @@ class OgBotAppsTests(unittest.TestCase):
         self.assertFalse(step(540)); self.assertFalse(step(600))
         self.assertFalse(ogds.apps_keeper_step("engine", False, False, True, 0, keep))  # not installed here
 
+    def test_an_engine_windows_wont_talk_about_is_not_called_missing(self):
+        # The Intel, 2026-12-25: "ERROR: Access is denied." showed a healthy engine as not installed.
+        import types
+        answer = lambda code, out="", err="": mock.patch.object(  # noqa: E731
+            ogds.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=code, stdout=out, stderr=err))
+        with mock.patch.object(ogds, "IS_WIN", True):
+            with answer(1, err="ERROR: Access is denied.\n"):
+                self.assertEqual(ogds.engine_task_state(), "blocked")
+                res = ogds.start_app("engine")
+                self.assertFalse(res["ok"])
+                self.assertIn("administrator", res["error"])
+            with answer(1, err="ERROR: The system cannot find the file specified.\n"):
+                self.assertEqual(ogds.engine_task_state(), "missing")
+            with answer(0, out='"\\OG SIGNAL ENGINE","N/A","Running"\n'):
+                self.assertEqual(ogds.engine_task_state(), "running")
+            with answer(0, out='"\\OG SIGNAL ENGINE","N/A","Ready"\n'):
+                self.assertEqual(ogds.engine_task_state(), "ready")
+
+    def test_the_engines_own_status_decides_when_windows_refuses(self):
+        at = "2026-12-25T14:52:35.356Z"
+        t = ogds.engine_seen({"at": at})
+        self.assertEqual(ogds.engine_seen({"at": t * 1000}), t)  # milliseconds
+        for bad in (None, {}, {"at": None}, {"at": "soon"}):
+            self.assertIsNone(ogds.engine_seen(bad))
+        view = lambda task, live, now=t + 30: tuple(ogds.engine_view(task, live, now).values())  # noqa: E731
+        # (installed, running, needs_permission)
+        self.assertEqual(view("blocked", {"at": at}), (True, True, True))
+        self.assertEqual(view("blocked", {"at": at}, t + 600), (True, False, True))  # went quiet
+        self.assertEqual(view("blocked", None), (True, False, True))
+        self.assertEqual(view("missing", None), (False, False, False))
+        self.assertEqual(view("missing", {"at": at}, t + 600), (False, False, False))  # an old file left behind
+        self.assertEqual(view("missing", {"at": at}), (True, True, False))
+        self.assertEqual(view("running", None), (True, True, False))  # Windows answered: its word counts
+        self.assertEqual(view("ready", {"at": at}), (True, False, False))
+
 
 class WatcherRefreshTests(unittest.TestCase):
     def test_updates_the_installed_watcher_only_when_it_changed(self):

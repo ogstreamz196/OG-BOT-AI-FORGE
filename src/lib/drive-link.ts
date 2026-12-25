@@ -74,7 +74,8 @@ export type EngineLive = {
   gpu?: { url?: string; model?: string; ok?: boolean } | null;
   host?: string;
 };
-export type OgBotApp = { installed: boolean; running: boolean; keep_on: boolean; live?: EngineLive | null };
+/** needs_permission (kit 1.9.55+): Windows only lets an administrator see or start it on that PC. */
+export type OgBotApp = { installed: boolean; running: boolean; keep_on: boolean; needs_permission?: boolean; live?: EngineLive | null };
 export type OgBotApps = { supported: boolean; copier: OgBotApp; engine: OgBotApp };
 export type DriveMode = "checking" | "local" | "remote" | "direct" | "none";
 /** One of the owner's computers, reported on its own. */

@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.54"
+VERSION = "1.9.55"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -840,6 +840,17 @@ def kit_owns_ollama_port(run=subprocess.run, win: bool = IS_WIN) -> bool | None:
 ENGINE_SHARE_FRESH_S = 600  # the signal engine writes its status every 30 s; older than this, it isn't running
 
 
+def engine_seen(live: dict | None) -> float | None:
+    """When the OG SIGNAL ENGINE last wrote its status (seconds since 1970), or None. Pure + tested."""
+    at = live.get("at") if isinstance(live, dict) else None
+    try:
+        import datetime
+        seen = datetime.datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp() if isinstance(at, str) else float(at)
+    except (TypeError, ValueError):
+        return None
+    return seen / 1000 if seen > 1e12 else seen  # milliseconds
+
+
 def engine_shared_model(live: dict | None, now: float | None = None) -> str | None:
     """The model the OG SIGNAL ENGINE is using from the Forge's own Ollama (its status says ai.source "forge", seen in
     the last 10 minutes), else None. FORGE OFF keeps that Ollama and model running for it. Pure + tested."""
@@ -848,15 +859,8 @@ def engine_shared_model(live: dict | None, now: float | None = None) -> str | No
     ai = live.get("ai")
     if not isinstance(ai, dict) or ai.get("source") != "forge" or not ai.get("model"):
         return None
-    at = live.get("at")
-    try:
-        import datetime
-        seen = datetime.datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp() if isinstance(at, str) else float(at)
-    except (TypeError, ValueError):
-        return None
-    if seen > 1e12:
-        seen /= 1000  # milliseconds
-    return str(ai["model"]) if (now or time.time()) - seen <= ENGINE_SHARE_FRESH_S else None
+    seen = engine_seen(live)
+    return str(ai["model"]) if seen is not None and (now or time.time()) - seen <= ENGINE_SHARE_FRESH_S else None
 
 
 def free_ollama_vram(why: str = "the render", keep: tuple[str, ...] = ()) -> list[str]:
@@ -1178,7 +1182,8 @@ def copier_processes() -> list[dict]:
 
 
 def engine_task_state() -> str:
-    """'running', 'ready' (installed, not running), 'missing', or 'unknown' (not Windows)."""
+    """'running', 'ready' (installed, not running), 'blocked' (Windows shows its task to administrators only),
+    'missing', or 'unknown' (not Windows)."""
     if not IS_WIN:
         return "unknown"
     try:
@@ -1187,8 +1192,22 @@ def engine_task_state() -> str:
     except Exception:  # noqa: BLE001
         return "unknown"
     if out.returncode != 0:
-        return "missing"
+        return "blocked" if "denied" in f"{out.stderr}{out.stdout}".lower() else "missing"
     return "running" if "running" in out.stdout.lower() else "ready"
+
+
+ENGINE_FRESH_S = 180  # its status file is written every 30 s: quiet for longer than this counts as off
+
+
+def engine_view(task: str, live: dict | None, now: float) -> dict:
+    """Is the OG SIGNAL ENGINE installed and running? Windows' own answer when it gives one. Its task belongs to the
+    system account, so Windows may refuse to say ("blocked", kit 1.9.55): then the engine's status file decides, and
+    `needs_permission` says this server can't start it either. Pure + tested."""
+    if task in ("running", "ready"):
+        return {"installed": True, "running": task == "running", "needs_permission": False}
+    seen = engine_seen(live)
+    fresh = seen is not None and now - seen <= ENGINE_FRESH_S
+    return {"installed": fresh or task == "blocked", "running": fresh, "needs_permission": task == "blocked"}
 
 
 def apps_status() -> dict:
@@ -1201,13 +1220,13 @@ def apps_status() -> dict:
             save_apps_settings(s)
     starter = s.get("copier_starter") if s.get("copier_starter") and os.path.exists(s["copier_starter"]) else None
     copier_ok = bool(procs)
-    engine = engine_task_state()
+    live = engine_live()
     return {
         "supported": IS_WIN,
         "copier": {"installed": bool(copier_ok or starter or os.path.exists(COPIER_LINK)), "running": copier_ok,
                    "keep_on": s.get("copier_keep", True)},
-        "engine": {"installed": engine in ("running", "ready"), "running": engine == "running",
-                   "keep_on": s.get("engine_keep", True), "live": engine_live()},
+        "engine": {**engine_view(engine_task_state(), live, time.time()),
+                   "keep_on": s.get("engine_keep", True), "live": live},
     }
 
 
@@ -1237,7 +1256,10 @@ def start_app(app: str) -> dict:
                            creationflags=0x08000000)
         ok = r.returncode == 0
         log("Started the OG SIGNAL ENGINE" if ok else f"Couldn't start the OG SIGNAL ENGINE: {(r.stderr or r.stdout).strip()[:160]}")
-        return {"ok": ok, **({} if ok else {"error": (r.stderr or r.stdout).strip()[:200] or "Windows refused"})}
+        said = (r.stderr or r.stdout).strip()[:200]
+        if "denied" in said.lower():
+            said = "Windows only lets an administrator start it on that PC"
+        return {"ok": ok, **({} if ok else {"error": said or "Windows refused"})}
     if app == "copier":
         if copier_processes():
             return {"ok": True, "already": True}
@@ -1358,7 +1380,8 @@ def apps_keeper_loop() -> None:
             state["apps"] = st
             for app in ("engine", "copier"):
                 a = st[app]
-                if apps_keeper_step(app, a["running"], a["installed"], a["keep_on"], time.time(), apps_keep):
+                can = a["installed"] and not a.get("needs_permission")  # Windows would refuse the start too
+                if apps_keeper_step(app, a["running"], can, a["keep_on"], time.time(), apps_keep):
                     log(f"{'OG SIGNAL ENGINE' if app == 'engine' else 'Copy bot'} was off: turning it back on")
                     start_app(app)
         except Exception as e:  # noqa: BLE001

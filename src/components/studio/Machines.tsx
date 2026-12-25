@@ -16,6 +16,7 @@ import {
   useGpuBusy,
   visibilityProblem,
   type Machine,
+  type OgBotApp,
   type OgBotApps,
   type EngineLive,
   type Peer,
@@ -399,6 +400,13 @@ export function ForgeSwitches() {
   );
 }
 
+/** What one of OG BOT's apps is doing, in a few words. Never promises a restart that Windows would refuse. */
+export function appStateText(s: Pick<OgBotApp, "running" | "keep_on" | "needs_permission">): string {
+  if (s.needs_permission) return s.running ? "running · the Forge needs permission to restart it" : "off · the Forge needs permission to start it";
+  if (s.running) return s.keep_on ? "running · kept on" : "running";
+  return s.keep_on ? "off · turning back on by itself" : "off";
+}
+
 export function OgBotAppsPanel() {
   const d = useDriveLink();
   const [apps, setApps] = useState<Record<string, OgBotApps>>({});
@@ -467,7 +475,7 @@ export function OgBotAppsPanel() {
                 {APP_LABEL[app]} · {MACHINE_LABEL[p.id]}
               </span>
               <span className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                {msg[k] ?? (s.running ? (s.keep_on ? "running · kept on" : "running") : s.keep_on ? "off · turning back on by itself" : "off")}
+                {msg[k] ?? appStateText(s)}
                 {!s.running && (
                   <Btn variant="ghost" onClick={() => void send(p, app, "start")}>
                     Turn on

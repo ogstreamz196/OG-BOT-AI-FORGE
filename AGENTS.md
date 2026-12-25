@@ -298,6 +298,10 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `GET/POST /og/apps` (D.EV only, `{app, action: start|stop|keep}`; starting also sets keep-on, stopping the
   copier turns keep-on off). UI: Settings → Machines → "OG BOT on your PCs" (`OgBotAppsPanel`). Both apps
   belong to the OG BOT repo; this kit only checks, starts and stops them. Members' bots never use this route.
+  Kit 1.9.55 (2026-12-25): the engine's task belongs to the system account, so `schtasks` can answer "Access is denied" to the drive
+  server. That is `blocked`, never "missing": `engine_view` then goes by the engine's own status file (fresh = under 3 minutes) and
+  sets `needs_permission`, which the keeper skips and the panel shows (`appStateText`). Running its installer again
+  registers the task afresh, which removes any start permission given to the owner's account.
 - Gallery pictures over the internet: the tunnel refuses requests without the D.EV token and a plain
   `<img src>` can't send one, so show creations with `CreationImage` / `CreationDownload`
   (`useCreationSrc` loads them signed in and shows them from memory). Never put a drive URL straight in

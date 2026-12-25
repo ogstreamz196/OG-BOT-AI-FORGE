@@ -125,6 +125,15 @@ describe("OG BOT on your PCs", () => {
     expect(posts[0]).toBe('https://i.trycloudflare.com/og/apps {"app":"copier","action":"start"}');
     expect(await screen.findByText(/On its way/)).toBeInTheDocument();
   });
+
+  it("says when Windows won't let the Forge restart the signal engine, and never promises it will", async () => {
+    const { appStateText } = await import("@/components/studio/Machines");
+    expect(appStateText({ running: true, keep_on: true, needs_permission: true })).toBe("running · the Forge needs permission to restart it");
+    expect(appStateText({ running: false, keep_on: true, needs_permission: true })).toBe("off · the Forge needs permission to start it");
+    expect(appStateText({ running: true, keep_on: true, needs_permission: false })).toBe("running · kept on");
+    expect(appStateText({ running: false, keep_on: true })).toBe("off · turning back on by itself"); // older kits
+    expect(appStateText({ running: false, keep_on: false })).toBe("off");
+  });
 });
 
 describe("OG BOT self-repair key box", () => {
