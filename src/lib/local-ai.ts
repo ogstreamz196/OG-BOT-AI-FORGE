@@ -27,6 +27,15 @@ Apply the user's requested change and respond with ONLY a JSON object, no prose,
 {"files": {"<filename>": "<full new file contents>"}, "message": "<one short sentence>"}
 Include ONLY the files you changed, with their COMPLETE new contents. Keep it a single self-contained web app. Do not add build tools or frameworks.`;
 
+const EDIT_SCHEMA = {
+  type: "object",
+  properties: {
+    files: { type: "object", properties: { "index.html": { type: "string" }, "styles.css": { type: "string" }, "app.js": { type: "string" } }, additionalProperties: false },
+    message: { type: "string" },
+  },
+  required: ["files", "message"],
+};
+
 /** Parse a model response into a file edit. Tolerant of code fences and prose. Pure + tested. */
 export function parseModelEdit(text: string): ModelEdit | null {
   if (!text) return null;
@@ -168,10 +177,15 @@ export async function generateEdit(
     context?: string;
     system?: string;
     signal?: AbortSignal;
+    /** Room for the answer; a whole page needs more than a small edit. */
+    maxTokens?: number;
+    /** Hold the model to the answer's shape (index.html, styles.css and app.js only), so a slip can't waste a long answer. */
+    strict?: boolean;
     /** Called as the answer streams in (characters so far, tokens per second once known). */
     onProgress?: (p: { chars: number; tokPerSec: number | null }) => void;
   },
 ): Promise<ModelEdit> {
+  const room = thinkingFor(model, opts?.maxTokens ?? 2048);
   const context = opts?.context ? `Approach to follow:\n${opts.context}\n\n` : "";
   // Compact JSON: the same files in fewer tokens, so the model reads them faster.
   const prompt = `${context}Current files:\n${JSON.stringify(files)}\n\nRequested change: ${request}`;
@@ -182,8 +196,9 @@ export async function generateEdit(
       model,
       stream: true, // stream so the chat can show progress while it writes
       keep_alive: "24h", // keep the model warm in VRAM between edits
-      ...(thinkingFor(model, 2048).think ? { think: "low" } : {}),
-      options: { temperature: 0.2, num_predict: thinkingFor(model, 2048).num_predict },
+      ...(opts?.strict ? { format: EDIT_SCHEMA } : {}),
+      ...(room.think ? { think: room.think } : {}),
+      options: { temperature: 0.2, num_predict: room.num_predict },
       messages: [
         { role: "system", content: opts?.system || SYSTEM_PROMPT },
         { role: "user", content: prompt },

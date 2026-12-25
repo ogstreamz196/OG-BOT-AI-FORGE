@@ -111,6 +111,21 @@
   function look() {
     var b = document.body, words = b ? b.innerText.replace(/Powered by\s*OG.?BOT/i, "").replace(/\W/g, "") : "";
     if (!words && !(b && b.querySelector("img,svg,canvas,video,input"))) add("The page is blank when it opens.");
+    // Words hidden behind a picture.
+    Array.prototype.forEach.call(document.querySelectorAll("h1,h2"), function (h) {
+      var r = h.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (!r.width || !r.height || y < 0 || y > innerHeight) return;
+      var top = document.elementFromPoint(x, y);
+      if (top && /^(IMG|VIDEO)$/.test(top.tagName) && !h.contains(top)) add("The heading " + name(h) + " is hidden behind a picture. Put the text on top (position: relative or absolute, with z-index: 2).");
+    });
+    // A pop-up that covers the page before anyone asked for it.
+    var mid = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    for (var m = mid; m && m !== b; m = m.parentElement) {
+      var box = m.getBoundingClientRect();
+      if (getComputedStyle(m).position !== "fixed" || box.width < innerWidth * 0.9 || box.height < innerHeight * 0.9) continue;
+      if (/modal|dialog|pop-?up|lightbox/i.test(m.id + " " + m.className + " " + (m.getAttribute("role") || ""))) add("A pop-up" + (m.id ? ' (id="' + m.id + '")' : "") + " covers the whole page as soon as it opens. It must stay closed until its button is pressed.");
+      break;
+    }
     var w = document.documentElement.clientWidth, over = document.documentElement.scrollWidth - w;
     if (cfg.phone && over > 4) {
       var worst = null, most = w + 4;
@@ -181,7 +196,10 @@
     if (a && a.getAttribute("href").charAt(0) !== "#") e.preventDefault(); // never leave for another site
   });
   add0.call(window, "load", function () {
-    later(function () {
+    var waited = 0;
+    later(function begin() {
+      // The browser can be slow to give a hidden frame its size. Until then nothing is visible, so nothing would be tested.
+      if (!(window.innerWidth > 0 && document.documentElement.getBoundingClientRect().width > 0) && waited++ < 50) return later(begin, 100);
       try { if (!cfg.skip) look(); } catch (e) { /* a page without a body */ }
       tell();
       press();

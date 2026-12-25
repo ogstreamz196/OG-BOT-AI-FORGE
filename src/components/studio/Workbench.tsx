@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Monitor, Tablet, Smartphone } from "lucide-react";
 import { Panel, Btn } from "./ui";
 import { cn } from "@/lib/utils";
+import { codeOnly, inlineMedia, isMedia, mediaBytes } from "@/lib/site-media";
 import { buildDoc, standaloneIndex, useWorkspace, workspace, type Files } from "@/lib/workspace";
 import { frameDoc } from "@/lib/site-check";
 
@@ -22,12 +23,15 @@ function download(blob: Blob, name: string) {
  * Multi-file ZIP archive of the project: index.html (as a full document linking
  * styles.css/app.js), every other file as-is, plus bundle.html (single-file build).
  */
-export async function zipProject(project: string, files: Files) {
+export async function zipProject(project: string, all: Files) {
+  const files = inlineMedia(all, "waiting");
   const { default: JSZip } = await import("jszip");
   const zip = new JSZip();
   const dir = zip.folder(project)!;
   for (const [name, content] of Object.entries(files)) {
-    dir.file(name, name === "index.html" ? standaloneIndex(files) : content);
+    const bytes = isMedia(name) ? mediaBytes(content) : null;
+    if (bytes) dir.file(name, bytes, { base64: true });
+    else dir.file(name, name === "index.html" ? standaloneIndex(files) : content);
   }
   dir.file("bundle.html", buildDoc(files));
   return zip;
@@ -69,7 +73,7 @@ export function Workbench() {
       >
         <div className="flex h-full flex-col">
           <div className="mb-2 flex gap-1">
-            {Object.keys(files).map((f) => (
+            {Object.keys(codeOnly(files)).map((f) => (
               <button key={f} onClick={() => workspace.setActive(f)} className={cn("rounded-t px-3 py-1 font-mono text-xs", active === f ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>{f}</button>
             ))}
           </div>

@@ -127,7 +127,7 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
   const [siteNote, setSiteNote] = useState<string | null>(null);
   const drive = useDriveLink();
   // Opening Image Studio hands the GPU to the image engine before the first render.
-  useEffect(() => prepareEngine("image"), [drive.base]);
+  useEffect(() => void prepareEngine("image"), [drive.base]);
   const [steps, setSteps] = useChatState(chat, "steps", 32);
   const [cfg, setCfg] = useChatState(chat, "cfg", 6.5);
   const [sampler, setSampler] = useChatState(chat, "sampler", "dpmpp_2m");

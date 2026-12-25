@@ -6,6 +6,7 @@ import { mobileStubs } from "./mobile-stubs";
 import { WEB_TEMPLATES } from "./web-templates";
 import { connectors } from "./connectors";
 import { withPoweredBy } from "./powered-by";
+import { inlineMedia, orderOf } from "./site-media";
 
 /**
  * Shared workspace store: the single source of truth for the files open in the
@@ -58,7 +59,10 @@ const changedAt: Record<string, number> = {};
 const WS_KEY = "og-workspace-v1";
 let hydrated = false;
 
+/** False when the browser had no room for the last change. */
+let saved = true;
 function save() {
+  saved = false;
   try {
     // Only projects that differ from the built-in templates need saving.
     const changed: Record<string, Files> = {};
@@ -68,6 +72,7 @@ function save() {
       WS_KEY,
       JSON.stringify({ project: state.project, active: state.active, projects: changed, at: changedAt }),
     );
+    saved = true;
   } catch {
     /* storage unavailable (private mode / blocked): keep working in memory */
   }
@@ -178,6 +183,23 @@ export const workspace = {
     remember();
     set({ files: { ...state.files, ...patch } });
   },
+  /**
+   * Put a finished picture where its backdrop is, in whichever project ordered it. Undo steps get it too, so stepping
+   * back never brings the backdrop back. Nothing happens if the site no longer has it.
+   */
+  fillIn(project: string, name: string, content: string) {
+    const fill = (f: Files): Files => (orderOf(name, f[name]) ? { ...f, [name]: content } : f);
+    past[project] = (past[project] ?? []).map(fill);
+    future[project] = (future[project] ?? []).map(fill);
+    if (project === state.project) set({ files: fill(state.files) });
+    else if (projects[project]) {
+      projects[project] = fill(projects[project]);
+      changedAt[project] = Date.now();
+      save();
+    }
+  },
+  /** The last change is kept in this browser (false: it's full). */
+  isSaved: () => saved,
   canUndo: () => (past[state.project]?.length ?? 0) > 0,
   canRedo: () => (future[state.project]?.length ?? 0) > 0,
   /** Step back one change (e.g. an AI edit you don't like). */
@@ -251,7 +273,8 @@ const injectAfterBody = (doc: string, inject: string) =>
     : `${inject}${doc}`;
 
 /** Inline styles.css and app.js into a single self-contained HTML document. */
-export function buildDoc(f: Files) {
+export function buildDoc(files: Files) {
+  const f = inlineMedia(files);
   const html = f["index.html"] ?? "";
   const css = f["styles.css"] ?? "";
   const js = f["app.js"] ?? "";

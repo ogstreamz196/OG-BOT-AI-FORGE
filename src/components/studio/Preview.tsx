@@ -28,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useWorkspace, workspace } from "@/lib/workspace";
 import { frameDoc } from "@/lib/site-check";
+import { codeOnly } from "@/lib/site-media";
 import { zipProject } from "./Workbench";
 import { SECTIONS, insertSection } from "@/lib/web-sections";
 import {
@@ -330,7 +331,7 @@ export function Preview({ onPublish }: { onPublish?: () => void }) {
       ) : mode === "code" ? (
         <div className="flex min-h-0 flex-1 flex-col p-3">
           <div className="mb-2 flex flex-wrap gap-1" role="tablist" aria-label="Files">
-            {Object.keys(files).map((f) => (
+            {Object.keys(codeOnly(files)).map((f) => (
               <button
                 key={f}
                 role="tab"

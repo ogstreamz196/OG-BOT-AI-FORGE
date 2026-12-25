@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { driveLink, prepareEngine, useDriveLink } from "@/lib/drive-link";
 import { leadJob } from "@/lib/jobs";
+import { makerOf } from "@/lib/media-gen";
 import { chatRef, defineTool, findChat, newChat, openChat, showChat, LiveChat, useChatState } from "@/lib/chats";
 import { ChatFrame } from "./ChatFrame";
 import {
@@ -38,6 +39,9 @@ import {
   type EditRecord,
 } from "@/lib/chat-edits";
 import { checkSite, fixRequest, whatWasTested } from "@/lib/site-check";
+import { codeOnly, orderMissing, unembed, waiting, type Slot } from "@/lib/site-media";
+import { claudeBrief, claudePeer, countMedia, inventedContacts, isBig, leftOff, localBrief, mediaNote, settleStyles, taskFor, wantsBrief, type Brief } from "@/lib/site-manager";
+import { makeMedia } from "@/lib/site-studio";
 
 export type Msg = {
   role: "you" | "ai" | "sys";
@@ -52,6 +56,8 @@ export type Msg = {
 
 /** Quick asks: what the chip says → what OG BOT is asked. */
 const TEST_ASK = "Test the site";
+/** "make the pictures": carry on with the ones still waiting, without rewriting the page. */
+const MAKE_ASK = /^(?:please )?(?:make|finish|create|retry|try) (?:all )?(?:the |my )?(?:missing |rest of the )?(?:pictures?|images?|photos?|media|videos?)(?: again)?[.!]?$/i;
 const SUGGESTIONS: [string, string][] = [
   ["Start a landing page", "/scaffold mysite landing"],
   ["Add a hero", "Add a hero"],
@@ -207,7 +213,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
   const ws = useWorkspace();
   const driveBase = useDriveLink().base;
   // Opening the Build chat loads the chat model (and drops idle image models) before you type.
-  useEffect(() => prepareEngine("chat"), [driveBase]);
+  useEffect(() => void prepareEngine("chat"), [driveBase]);
   const m = useModels(); // re-render when the live model list / active model changes
   const activeTag = models.activeTag();
   const [msgs, setMsgs] = useChatState<Msg[]>(chat, "msgs", CHAT_GREETING);
@@ -219,6 +225,8 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     "progress",
     null,
   );
+  /** What the manager's helpers are doing right now ("Making picture 2 of 4"). */
+  const [doing, setDoing] = useChatState(chat, "doing", "");
   const [image, setImage] = useState<{ name: string; b64: string; url: string } | null>(null);
   const [newProject, setNewProject] = useState<string | null>(null);
   const abortRef = chatRef<AbortController | null>(chat, "abort", null);
@@ -336,11 +344,17 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     signal: AbortSignal,
     ai: { ollama: string; model: string; opts: NonNullable<Parameters<typeof generateEdit>[4]> } | null,
     step: (t: string) => void = () => {},
+    /** The manager's plan, and everything the owner has said or already had on the page (other contact details are made up). */
+    plan?: { brief: Brief | null; known: string },
   ) => {
     const test = async () => {
       step("Testing the site");
       setChecking(true);
       const r = await checkSite(workspace.get().files, signal).finally(() => setChecking(false));
+      const off = plan && leftOff(plan.brief, workspace.get().files);
+      if (off) r.issues.push({ kind: "missing", text: off });
+      const made = plan ? inventedContacts(workspace.get().files, plan.known) : [];
+      if (made.length) r.issues.push({ kind: "structure", text: `The page shows contact details the owner never gave (${made.join(", ")}). Take them out, with the line or link they're in.` });
       return r;
     };
     let r = await test();
@@ -351,9 +365,10 @@ function BuildChat({ chat }: { chat: LiveChat }) {
         log: r.issues.map((i) => i.text),
       });
       step(`Fixing what the test found (try ${attempt} of 2)`);
-      const fix = await generateEdit(ai.ollama, ai.model, fixRequest(r.issues, text), workspace.get().files, ai.opts);
+      const fix = await generateEdit(ai.ollama, ai.model, fixRequest(r.issues, text), codeOnly(workspace.get().files), ai.opts);
       setProgress(null);
       apply(fix.files, fix.message);
+      orderPictures(plan?.brief?.pictures ?? [], plan?.brief?.about ?? "");
       r = await test();
     }
     if (signal.aborted) return r.issues;
@@ -366,6 +381,33 @@ function BuildChat({ chat }: { chat: LiveChat }) {
         : { role: "sys", text: `✓ Tested: ${whatWasTested(r.did)}. No problems found.` },
     );
     return r.issues;
+  };
+
+  /** Tidy up after the writer. Every picture the page asks for gets a real file; a soft backdrop holds its place until it's made. */
+  const orderPictures = (planned: Slot[], about: string) => {
+    const files = workspace.get().files;
+    const patch = { ...settleStyles(files), ...orderMissing({ ...files, ...settleStyles(files) }, planned, about) };
+    if (Object.keys(patch).length) workspace.writeFiles(patch);
+  };
+
+  /** Send the waiting pictures to the RTX 5080's queue and put each into the site as it's finished. */
+  const makePictures = async (signal: AbortSignal, step: (t: string) => void = () => {}) => {
+    const { project, files } = workspace.get();
+    const slots = waiting(files);
+    if (!slots.length || signal.aborted) return;
+    push({ role: "ai", text: `Making ${countMedia(slots)} on the RTX 5080. ${slots.length === 1 ? "It goes" : "They go"} into the site as ${slots.length === 1 ? "it's" : "they're"} finished.`, log: slots.map((s) => `${s.file}: ${s.prompt}`) });
+    const r = await makeMedia(slots, {
+      chat: chat.id,
+      signal,
+      say: (t) => {
+        setDoing(t);
+        step(t.split(" · ")[0]!);
+      },
+      place: (s, url) => workspace.fillIn(project, s.file, url),
+    }).finally(() => setDoing(""));
+    if (signal.aborted) return;
+    push({ role: "ai", text: mediaNote(r.made, r.left, r.why) });
+    if (!workspace.isSaved()) push({ role: "ai", text: "This browser is out of room, so the newest changes are only here until you close the page. Export the site as a ZIP to keep them, or delete a project you don't need." });
   };
 
   const stop = () => {
@@ -382,7 +424,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     reader.readAsDataURL(f);
   };
 
-  const run = async (raw?: string) => {
+  const run = async (raw?: string, handed = false) => {
     const text = (raw ?? q).trim();
     if (!text || busy) return;
     const shot = image;
@@ -391,6 +433,22 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     setImage(null);
     setBusy(true);
     usage.record("prompts");
+
+    const tidy = unembed(workspace.get().files);
+    if (Object.keys(tidy).length) workspace.writeFiles(tidy);
+
+    if (MAKE_ASK.test(text)) {
+      orderPictures([], "");
+      if (waiting(workspace.get().files).length) {
+        const ctl = new AbortController();
+        abortRef.current = ctl;
+        await makePictures(ctl.signal);
+        if (ctl.signal.aborted) push({ role: "sys", text: "Stopped. The pictures already made stay in the site." });
+        setBusy(false);
+        if (abortRef.current === ctl) abortRef.current = null;
+        return;
+      }
+    }
 
     if (text === TEST_ASK) {
       const ctl = new AbortController();
@@ -505,31 +563,76 @@ function BuildChat({ chat }: { chat: LiveChat }) {
         }
       }
 
+      // The manager: works out what the site needs and hands out the work.
+      const now = workspace.get().files;
+      const big = isBig(text, now);
+      const known = `${Object.values(codeOnly(now)).join(" ")} ${msgs.filter((x) => x.role === "you").map((x) => x.text).join(" ")}`;
+      let brief: Brief | null = null;
+      if (wantsBrief(text, now)) {
+        const claude = handed || chat.mem["claude"] ? null : claudePeer(driveLink.get().peers, big);
+        const who = claude ? "Claude" : model;
+        setDoing(`${who} is planning the work`);
+        job?.step(`Planning the work with ${who}`);
+        if (claude) {
+          chat.mem["claude"] = true; // one look per chat: the rest is done here
+          brief = await claudeBrief({ base: claude.base, text, files: now, seen: context, signal: ctl.signal }).catch(() => null);
+        }
+        if (!brief && !ctl.signal.aborted) brief = await localBrief({ ollama, model, text, files: now, seen: context, signal: ctl.signal }).catch(() => null);
+        setDoing("");
+        if (ctl.signal.aborted) throw new Error("stopped");
+        if (brief && (brief.tasks.length > 1 || brief.pictures.length)) {
+          push({
+            role: "ai",
+            text: `The plan${claude ? " (Claude planned, your own models do the work)" : ""}:\n${[...brief.tasks.map((t) => `- ${model}: ${t.split(" The manager's notes: ").pop()}`), ...brief.pictures.map((p) => `- RTX 5080: ${p.kind === "video" ? "video" : "picture"} of ${p.alt}`)].join("\n")}`,
+          });
+        }
+      }
+
       push({ role: "ai", text: `Writing it with ${model}…` });
-      job?.step(`Writing it with ${model}`);
       setProgress(null);
       const opts: NonNullable<Parameters<typeof generateEdit>[4]> = {
         system: b.systemPrompt,
         signal: ctl.signal,
         onProgress: setProgress,
       };
+      // A whole page needs room; the Intel's small models have a small memory.
+      if (makerOf(driveLink.get().peers)) opts.maxTokens = 9000;
       if (context) opts.context = context;
-      const edit = await generateEdit(ollama, model, text, workspace.get().files, opts);
-      setProgress(null);
-      apply(edit.files, edit.message);
-      reply = edit.message || "Done.";
-      
+      const tasks = brief?.tasks.length ?? 1;
+      for (let i = 0; i < tasks; i++) {
+        job?.step(tasks > 1 ? `Writing it with ${model} (${i + 1} of ${tasks})` : `Writing it with ${model}`);
+        const t = brief ? taskFor(brief, i, text) : { request: text, context: "" };
+        const own = { ...opts, strict: Boolean(brief), ...(t.context || context ? { context: [context, t.context].filter(Boolean).join("\n\n") } : {}) };
+        const write = () => generateEdit(ollama, model, t.request, codeOnly(workspace.get().files), own);
+        try {
+          const edit = await write().catch((e: unknown) => {
+            if (ctl.signal.aborted || !/unparseable/.test(String(e))) throw e;
+            return write(); // a slip in the answer's format: ask once more
+          });
+          setProgress(null);
+          apply(edit.files, edit.message);
+          reply = edit.message || "Done.";
+        } catch (e) {
+          if (!i || ctl.signal.aborted) throw e;
+          setProgress(null);
+          push({ role: "ai", text: `Skipped task ${i + 1} (${brief!.tasks[i]}): the answer couldn't be used. Ask for it again and I'll retry.` });
+        }
+        orderPictures(brief?.pictures ?? [], brief?.about ?? "");
+      }
 
-      const issues = await testAndFix(text, ctl.signal, { ollama, model, opts }, (t) => job?.step(t));
+      const issues = await testAndFix(text, ctl.signal, { ollama, model, opts: { ...opts, strict: Boolean(brief) } }, (t) => job?.step(t), { brief, known: `${known} ${text} ${context ?? ""}` });
+      if (ctl.signal.aborted) throw new Error("stopped");
+      await makePictures(ctl.signal, (t) => job?.step(t));
       if (ctl.signal.aborted) throw new Error("stopped");
       closeJob("done", issues.length ? `${issues.length} problem${issues.length > 1 ? "s" : ""} left to fix.` : "");
       setBusy(false);
     } catch (e) {
       setProgress(null);
       setChecking(false);
+      setDoing("");
       closeJob(ctl.signal.aborted ? "stopped" : "failed", ctl.signal.aborted ? "" : "The AI engine didn't answer.");
       if (ctl.signal.aborted) {
-        push({ role: "sys", text: "Stopped. Nothing was changed." });
+        push({ role: "sys", text: reply ? "Stopped. What was finished stays; Undo takes it back." : "Stopped. Nothing was changed." });
         setBusy(false);
         return;
       }
@@ -547,10 +650,10 @@ function BuildChat({ chat }: { chat: LiveChat }) {
   runRef.current = run;
   useEffect(() => {
     const first = buildHandoff.take();
-    if (first) void runRef.current(first);
+    if (first) void runRef.current(first, true);
     return buildHandoff.onSend(() => {
       const p = buildHandoff.take();
-      if (p) void runRef.current(p);
+      if (p) void runRef.current(p, true);
     });
   }, []);
 
@@ -784,6 +887,11 @@ function BuildChat({ chat }: { chat: LiveChat }) {
                       aria-live="polite"
                     >
                       testing the site like a visitor…
+                    </span>
+                  )}
+                  {doing && !checking && !progress && (
+                    <span className="ml-2 font-mono text-[11px] text-muted-foreground" aria-live="polite">
+                      {doing}…
                     </span>
                   )}
                   {progress && progress.chars > 0 && (

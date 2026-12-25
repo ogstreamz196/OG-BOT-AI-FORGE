@@ -1,4 +1,5 @@
 import { buildDoc, type Files } from "./workspace";
+import { brokenPictures } from "./site-media";
 import probeCode from "./site-probe.js?raw";
 
 /**
@@ -50,6 +51,10 @@ export function staticIssues(files: Files): Issue[] {
   const open = (css.match(/{/g) ?? []).length;
   const close = (css.match(/}/g) ?? []).length;
   if (open !== close) out.push({ kind: "syntax", text: `styles.css has ${open} "{" but ${close} "}": a rule isn't closed.` });
+
+  // Pictures that can't show: grey boxes, made-up addresses, files that aren't there.
+  const gaps = brokenPictures(files);
+  if (gaps.length) out.push({ kind: "missing", text: `${gaps.length} picture${gaps.length > 1 ? "s are" : " is"} missing or only a grey box (${gaps.slice(0, 4).join("; ")}).` });
 
   // Pages it links to that were never made.
   for (const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["'](?:\.\/)?([\w-]+\.html)(?:#[^"']*)?["']/gi))

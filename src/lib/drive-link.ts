@@ -881,12 +881,12 @@ export function useDriveLink() {
  * "image" unloads the chat model from the docked GPU, "chat" drops idle image models and
  * loads the chat model. Older kits answer 404, which is fine: nothing changes.
  */
-export function prepareEngine(kind: "image" | "chat"): void {
+export function prepareEngine(kind: "image" | "chat"): Promise<void> {
   const l = link;
-  if ((l.mode !== "local" && l.mode !== "remote") || !l.base) return;
-  void fetch(`${l.base}/og/engine/prepare`, {
+  if ((l.mode !== "local" && l.mode !== "remote") || !l.base) return Promise.resolve();
+  return fetch(`${l.base}/og/engine/prepare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ for: kind }),
-  }).catch(() => {});
+  }).then(() => {}, () => {});
 }

@@ -29,7 +29,7 @@ owner can review and undo any change from the Dashboard, so make each one small 
 | Screen (view id) | File |
 |---|---|
 | Create (create) | `src/components/studio/Create.tsx`, its chat `CreateChat.tsx` + `src/lib/create-chat.ts` (sorting, tool list, reply check) |
-| Build / AI builder chat (build) | `src/components/studio/Chat.tsx`, `Preview.tsx`, `SplitView.tsx`, `CodeEditor.tsx` |
+| Build / AI builder chat (build) | `src/components/studio/Chat.tsx`, `Preview.tsx`, `SplitView.tsx`, `CodeEditor.tsx`; its manager `src/lib/site-manager.ts` (plans the work), `src/lib/site-media.ts` (pictures in a site), `src/lib/site-studio.ts` (makes them on the RTX 5080) |
 | Dev workbench (dev) | `src/components/studio/DevWorkbench.tsx` |
 | Music video (musicvideo) | `src/components/studio/MusicVideo.tsx`, `src/lib/mv-pipeline.ts` |
 | Image (image) | `src/components/studio/ImageGen.tsx`, `src/lib/image-gen.ts` and `src/lib/comfy-progress.ts`. It scans ComfyUI for models on open and on Refresh, ranks them with `planEngines` (Beast mode: Z-Image Turbo, Flux in 8-bit, SDXL; no RTX 5080: fast models first) and follows each render live with `watchRender` (no fixed time-out; drive kit 1.6.0 `/og/comfy/progress` gives step progress over the tunnel) |

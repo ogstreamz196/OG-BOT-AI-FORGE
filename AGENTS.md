@@ -410,6 +410,17 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `select state, note, result - 'picture' from forge_inbox where id = '...'`; `result.picture` is a JPEG (base64) of three views.
   Set `state = 'cancelled'` to stop one. A job's body (the photos) is wiped when it ends. The Forge's OFF switch pauses it.
   A failed job is a new row, never an edit. Tests: `scripts/test_og_inbox.py`, `src/test/forge-send.test.ts`.
+- **Build has a manager (kit 1.9.56; the owner, 2026-12-25: "it needs to think like a website developer but manager role so it
+  distributes task to other models in the forge ... adding jobs to the queue ... then give the media back").** `src/lib/site-manager.ts`:
+  each Build request that isn't a small tweak (`wantsBrief`) gets a brief (writing tasks, pictures, at most one clip and only when
+  asked) from the chosen local model; Claude (`/og/plan` with `site`, `site_prompt`/`parse_site` in og_plan.py) writes it at most
+  once per chat, only for a whole site (`isBig`), never for a hand-over from Create, and not at 30% usage left. The writer then does
+  the tasks in order. `src/lib/site-media.ts`: pictures are project files `media/<name>.jpg` holding a data URL; models only ever see
+  `codeOnly(files)`; `buildDoc` puts them in, ZIPs hold real files, app builds get `inlineMedia`. `orderMissing` turns every grey
+  box, made-up address or missing file into an order (a soft backdrop that carries its own prompt, so stopped or failed ones are
+  picked up by the next request or "make the pictures"). `src/lib/site-studio.ts` makes them through the normal ComfyUI/film queue,
+  after the page is tested, and `workspace.fillIn` places each one (undo steps too). Don't send `workspace.files` to a model
+  without `codeOnly`. Tests: `site-manager.test.ts`, `test_site_brief` in test_og_plan.py.
 - **Video job inbox (kit 1.9.50; the owner, 2026-12-25: "Build the Forge video job inbox now").** A cloud Claude can give
   the Forge a picture-to-video job. Steps: (1) `bun scripts/forge-video-job.ts spec.json out/` builds `job.json` with the
   studio's own clip graphs (`filmBody` in media-gen.ts) and names the PNG pictures `og-video-<id>-<n>.png`; (2) commit the

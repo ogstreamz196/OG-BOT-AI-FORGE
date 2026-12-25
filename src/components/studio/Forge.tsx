@@ -13,6 +13,7 @@ import { usePersistentState } from "@/hooks/use-persistent-state";
 import { Panel, Btn, inputCls } from "./ui";
 import { useWorkspace } from "@/lib/workspace";
 import { usage } from "@/lib/usage";
+import { inlineMedia } from "@/lib/site-media";
 import { PLATFORM_LABEL, normalizeAppId, type BuildPlatform } from "@/lib/github-build";
 import {
   dispatchBuild,
@@ -127,7 +128,7 @@ export function Forge() {
           appName,
           appId: normalizeAppId(appId, appName),
           project,
-          files,
+          files: inlineMedia(files), // pictures go inside the page: the build snapshot is text
           version,
           splash,
           ...(icon ? { icon } : {}),
