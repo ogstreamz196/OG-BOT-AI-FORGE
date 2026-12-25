@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.49"
+VERSION = "1.9.50"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -3123,12 +3123,15 @@ def inbox_gpu() -> str | None:
 
 
 def inbox_send(job: dict, pid: str) -> str:
-    """Hand one waiting Print 3D job to the docked machine: its photos into ComfyUI, then the job itself."""
+    """Hand one waiting GPU job to the docked machine: its photos into ComfyUI, then the job itself (Print 3D to
+    /og/print, a queued video to the film desk, kit 1.9.49)."""
     import base64
     q = kit_module("og_queue")
     peer, key = lan_peer(pid), lan_load()["trust"].get(pid)
     if not peer or not key:
         raise RuntimeError(f"{pid} left the home Wi-Fi")
+    if job.get("kind") == "video":
+        return inbox_send_video(q, job, peer, key)
     for p in job.get("photos") or []:
         body, ctype = q.multipart(p["name"], base64.b64decode(p["png"]))
         conn, r = lan_request(peer, key, "POST", "/comfy/upload/image", body, timeout=180, ctype=ctype)
@@ -3151,11 +3154,96 @@ def inbox_send(job: dict, pid: str) -> str:
     return str(answer["id"])
 
 
+def inbox_send_video(q, job: dict, peer: dict, key: str) -> str:
+    """A queued video: its pictures into ComfyUI, then the film itself. 409 (that film already started) counts as taken,
+    so a hand-over sent again after a lost answer never makes it twice."""
+    import base64
+    for p in job.get("photos") or []:
+        body, ctype = q.multipart(p["name"], base64.b64decode(p["png"]))
+        conn, r = lan_request(peer, key, "POST", "/comfy/upload/image", body, timeout=180, ctype=ctype)
+        r.read()
+        conn.close()
+        if r.status != 200:
+            raise RuntimeError(f"a picture didn't upload ({r.status})")
+    film = q.film_body(job)
+    conn, r = lan_request(peer, key, "POST", "/og/media/film", json.dumps(film).encode(), timeout=120)
+    said = r.read()
+    conn.close()
+    if r.status in (200, 409):
+        return film["id"]
+    try:
+        answer = json.loads(said or b"{}")
+    except ValueError:
+        answer = {}
+    raise RuntimeError(str(answer.get("error") or f"the video wasn't taken ({r.status})"))
+
+
+VIDEO_PULL_EVERY_S = 600
+_video_pull = {"at": 0.0}
+FORGE_REPO = "ogstreamz196/OG-BOT-AI-FORGE"
+
+
+def github_api(method: str, path: str, token: str, body: dict | None = None):
+    req = urllib.request.Request(f"https://api.github.com/repos/{FORGE_REPO}{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                          "User-Agent": "og-forge-kit", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or b"null")
+
+
+def video_pull(q, token: str | None, api=None, fetch=None) -> int:
+    """Kit 1.9.50: the owner's open `forge-video` issues become queued videos (Intel only, every 10 minutes). Each is
+    answered and closed, so it's taken once. Returns how many were queued."""
+    if not token:
+        return 0
+    mod = kit_module("og_queue")
+    api = api or (lambda m, p, b=None: github_api(m, p, token, b))
+    owner = FORGE_REPO.split("/")[0]
+    added = 0
+    for issue in api("GET", f"/issues?labels={mod.VIDEO_LABEL}&state=open&per_page=20") or []:
+        path = mod.video_from_issue(issue, owner)
+        if not path:
+            continue
+        n = int(issue["number"])
+        ref = mod.video_ref(issue)
+        get = fetch or (lambda p, _r=ref: fetch_bytes(f"https://raw.githubusercontent.com/{FORGE_REPO}/{_r}/{p}"))
+        if q.has_source(f"gh-{n}"):
+            said, code = None, 200
+        else:
+            try:
+                bundle = json.loads(get(path))
+            except Exception as e:  # noqa: BLE001
+                bundle, said = None, f"job.json couldn't be read ({type(e).__name__})"
+            body, err = mod.video_job(bundle, path.rsplit("/", 1)[0], get, n) if bundle is not None else (None, said)
+            code, said = (q.add(body) if body else (400, {"error": err}))
+            if code == 200:
+                added += 1
+        text = ("QUEUED: the Intel has this video in its job inbox. It's made on the RTX 5080 once it's docked and shows in Jobs."
+                if code == 200 else f"REFUSED: {(said or {}).get('error') if isinstance(said, dict) else said}")
+        try:
+            api("POST", f"/issues/{n}/comments", {"body": text})
+            api("PATCH", f"/issues/{n}", {"state": "closed"})
+        except Exception as e:  # noqa: BLE001
+            log(f"Video inbox: couldn't answer issue #{n} ({type(e).__name__})")
+    if added:
+        log(f"Video inbox: {added} video job(s) from GitHub")
+    return added
+
+
 def inbox_loop() -> None:
-    """Every 20 s: hand the oldest waiting GPU job to the RTX 5080 once it's ready. Only asks around while jobs wait."""
+    """Every 20 s: hand the oldest waiting GPU job to the RTX 5080 once it's ready. Only asks around while jobs wait.
+    On the Intel, every 10 minutes: the owner's `forge-video` GitHub issues join the queue (kit 1.9.50)."""
     while True:
         time.sleep(20)
         try:
+            if (machine_id(state["hardware"]) == "intel" and not forge_is_off()
+                    and time.time() - _video_pull["at"] >= VIDEO_PULL_EVERY_S):
+                _video_pull["at"] = time.time()
+                token = str(load_config().get("github_token") or "").strip() or None
+                q = job_queue() if token else None
+                if q:
+                    video_pull(q, token)
             q = _inbox["it"] or (job_queue() if os.path.isdir(os.path.join(HERE, "logs", "queue")) else None)
             if q:
                 q.tick(inbox_gpu, inbox_send)

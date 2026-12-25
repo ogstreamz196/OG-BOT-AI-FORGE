@@ -23,8 +23,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## Open for any Claude (2026-12-25)
 
-- **[dev] P2 Let Claude queue Video jobs on the Forge (the owner, 2026-12-25: "Let my offline forge take on the challenge too").** The Intel job inbox (`scripts/og_queue.py`, `KINDS`) only takes `print`, so a cloud Claude can't hand the Forge a video. Add a `video` kind (picture + prompt + engine + seconds) and a sender, then run the car challenge: stills and prompts in OG-BOT branch `shared/dot-claude`, `docs/agent-share/2026-12-25-ogstreamz-car/07-forge-challenge/` (scorecard there, results named `TEST__forge-wan22__...`).
-- **[you] P1 Run the car Forge challenge yourself meanwhile:** Video → From a picture, one still per run, the prompts in that README.
+- **Done (kit 1.9.50): Claude can queue Video jobs on the Forge** (`forge-video` issues → Intel job inbox → Pocket film desk; AGENTS.md "Video job inbox"). Needs the self-repair key saved on the Intel.
+- **[dev] P1 Car Forge challenge:** queued through the new inbox (issue labelled `forge-video`); score the results against Meshy + LTX in OG-BOT `shared/dot-claude` `docs/agent-share/2026-12-25-ogstreamz-car/07-forge-challenge/`. **[you]** keep the Intel on with Forge ON and dock the Pocket.
 
 ## Recent visual handover (2026-12-24)
 
