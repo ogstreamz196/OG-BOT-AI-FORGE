@@ -259,8 +259,9 @@ class WarmUpTests(unittest.TestCase):
         self.assertNotIn("gpt-oss:20b", ogds.SMOOTH)  # never on the Intel
 
     def test_beast_downloads_only_when_ready(self):
-        self.assertEqual(ogds.beast_missing(["qwen2.5-coder:14b"]), ["qwen3-vl:8b-instruct", "gpt-oss:20b"])
-        self.assertEqual(ogds.beast_missing(["gpt-oss:20b", "qwen3-vl:8b-instruct"]), [])
+        self.assertEqual(ogds.beast_missing(["qwen2.5-coder:14b"]), ["qwen2.5:14b", "qwen3-vl:8b-instruct", "gpt-oss:20b"])
+        self.assertEqual(ogds.beast_missing(["gpt-oss:20b", "qwen3-vl:8b-instruct"]), ["qwen2.5:14b"])
+        self.assertEqual(ogds.beast_missing(["gpt-oss:20b", "qwen3-vl:8b-instruct", "qwen2.5:14b"]), [])
         go = dict(online=True, beast=True, forge_off=False, ollama_up=True, rendering=False, free_gb=200.0)
         self.assertEqual(ogds.beast_pull_ready(**go), "go")
         self.assertIn("RTX 5080", ogds.beast_pull_ready(**{**go, "beast": False}))

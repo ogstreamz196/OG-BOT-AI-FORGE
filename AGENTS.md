@@ -396,6 +396,9 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   black bars off when a photo is added (`trimBars`) and zooms in on the object with the vision model's box (`zoomTo`) before the
   cut-out, so a car parked next to it stays out. In `og_print.py`, walls that are too thin are thickened where they are thin (`thicken`)
   and a surface nothing can close is filled in on a grid (`rebuild`) instead of stopping. Only stop when those fail too.
+  Kit 1.9.45 (the owner, 2026-12-25: "Download the model it wants if my beast mode can handle it"): `WRITES` (qwen2.5:14b, the Song
+  card's lyric writer) is downloaded by `beast_loop` with the beast models. A chat call that moves to the other PC asks for that PC's closest
+  model (`swapModel`, `backupInit` in drive-link.ts), and the Song card retries once with the answering PC's own model (`streamOllamaAnyModel`).
   Kit 1.9.43: never trust one size from the AI. Measured on a Smart ForTwo: looking gave a car 15% too narrow, recalling by name one 10-30%
   too long, while the drawn sides were within 4% (the side view had been told the real proportions; not yet measured without). `lookAt` asks both ways (`sizes`), and `settle_size` takes the middle vote of those two
   and what the sides (or, with none, the shape itself) show. A size the owner types is one `real` size and is believed. Don't put the

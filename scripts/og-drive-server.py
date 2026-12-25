@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.44"
+VERSION = "1.9.45"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -69,6 +69,10 @@ BEAST = ["gpt-oss:20b"]
 # Kit 1.9.42: the model that looks at Print 3D's photos and says what the object is and how big (Apache 2.0, 6.2 GB).
 # Same tag as VISION_MODEL in src/lib/object-look.ts. Never the chat or warm model.
 SEES = ["qwen3-vl:8b-instruct"]
+# Kit 1.9.45 (the owner, 2026-12-25: "Download the model it wants if my beast mode can handle it"): the Song card's lyric
+# writer (LYRIC_ENGINES[0] in src/lib/mv-pipeline.ts, about 9 GB). It's in CORE, but a home whose first download didn't
+# finish never got it, so beast mode makes sure of it too.
+WRITES = ["qwen2.5:14b"]
 FITS_LIKE_B = {"gpt-oss:20b": 14}  # tag -> the size it behaves like on the 16 GB card
 BEAST_FREE_GB = 25  # never start a beast download with less free space than this on the models drive
 ROSTER = {
@@ -2414,7 +2418,7 @@ def beast_missing(installed: list[str]) -> list[str]:
     """The beast-mode models this computer doesn't have yet. Pure + tested."""
     norm = lambda t: t if ":" in t else f"{t}:latest"  # noqa: E731
     have = {norm(i) for i in installed}
-    return [m for m in SEES + BEAST if norm(m) not in have]
+    return [m for m in WRITES + SEES + BEAST if norm(m) not in have]
 
 
 def beast_pull_ready(online: bool, beast: bool, forge_off: bool, ollama_up: bool, rendering: bool, free_gb: float | None) -> str:
@@ -2446,7 +2450,7 @@ def beast_loop() -> None:
             if port_open(OLLAMA_PORT):
                 with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
                     installed = [m["name"] for m in json.load(r).get("models", [])]
-            todo = beast_missing(installed) if installed is not None else SEES + BEAST
+            todo = beast_missing(installed) if installed is not None else WRITES + SEES + BEAST
             if installed is not None and not todo:
                 state["beast_pull"] = {"model": None, "ok": True, "note": "ready", "have": list(BEAST)}
                 return
