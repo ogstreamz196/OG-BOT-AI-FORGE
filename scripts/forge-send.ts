@@ -10,6 +10,7 @@
  * height_mm is the standing height, not the longest side. Photos are PNG with bars and strangers already cut away.
  * `look` (what the vision model answers in the studio) is optional: with it, the sides nobody photographed are drawn first.
  * `doll: true` makes one person into a PrintCess doll (doll-look.ts). It needs the photo editor: without it the plain figurine is made.
+ * Always send `who` with it: "deep brown skin, black curly hair, red coat, ...".
  *
  * Pictures only (kit 1.9.53), with the photo editor: { "title": "...", "photos": [{ "id": "front", "png": "car.png" }],
  *   "draw": [{ "name": "one", "from": "front", "text": "what to change" }] }. `from` is a photo or an earlier picture's name (letters only).
@@ -20,7 +21,7 @@ import { dollPlan } from "../src/lib/doll-look";
 import { drawnPlan, isCar, sizesFor, type ObjectLook } from "../src/lib/object-look";
 import { editWorkflow, queueBody, queuePhotoName, VIEWS, type PrinterId, type ViewId } from "../src/lib/print3d";
 
-export type SendSpec = { title: string; height_mm: number; printer: string; tries?: number; photos: { id: ViewId; png: string }[]; look?: ObjectLook; doll?: boolean };
+export type SendSpec = { title: string; height_mm: number; printer: string; tries?: number; photos: { id: ViewId; png: string }[]; look?: ObjectLook; doll?: boolean; who?: string };
 
 export type PictureSpec = { title: string; photos: { id: ViewId; png: string }[]; draw: { name: string; from: string; text: string }[] };
 
@@ -38,7 +39,7 @@ export function buildPrint(spec: SendSpec, stamp: string, seed = () => Math.floo
   const tries = Math.min(5, Math.max(1, spec.tries ?? 2));
   const look = spec.look ?? null, printer = spec.printer as PrinterId;
   const plain = queueBody({ title: spec.title, stamp, photos: spec.photos.map((p) => ({ ...p, label: label(p.id) })), tries, height_mm: spec.height_mm, printer, real: sizesFor(look), car: isCar(look), seed });
-  if (spec.doll) return { ...plain, drawn: dollPlan({ photo: spec.photos[0]!.id, stamp, tries, height_mm: spec.height_mm, printer, seed }) };
+  if (spec.doll) return { ...plain, drawn: dollPlan({ photo: spec.photos[0]!.id, stamp, tries, height_mm: spec.height_mm, printer, seed, who: spec.who ?? "" }) };
   const drawn = drawnPlan({ look, used: spec.photos.map((p) => p.id), stamp, tries, height_mm: spec.height_mm, printer, seed });
   return drawn ? { ...plain, drawn } : plain;
 }
