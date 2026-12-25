@@ -166,6 +166,13 @@ def task_from_issue(issue: dict, owner: str) -> dict | None:
             "first_seen": int(time.time()), "last_seen": int(time.time())}
 
 
+def next_jobs(errors: dict) -> list[dict]:
+    """What to work on, in order: the owner's GitHub tasks first, then error reports, oldest first in each (kit 1.9.46: tasks
+    used to wait behind days of website error reports, an hour or more each). Pure + tested."""
+    new = [e for e in errors.values() if e.get("status") == "new"]
+    return sorted(new, key=lambda e: (e.get("detail", {}).get("source") != "github", e.get("first_seen", 0)))
+
+
 def task_comment(rec: dict) -> str:
     """What OG BOT says back on the issue. Pure + tested."""
     status = rec.get("status")
@@ -544,7 +551,7 @@ class SelfRepair:
         """Called every minute by the server: repair the oldest new error, one at a time."""
         if self.busy or not self.settings.get("auto"):
             return
-        todo = sorted((e for e in self.errors.values() if e.get("status") == "new"), key=lambda e: e.get("first_seen", 0))
+        todo = next_jobs(self.errors)
         if not todo:
             return
         self.busy = True

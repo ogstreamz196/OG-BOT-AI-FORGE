@@ -38,6 +38,16 @@ class TaskTests(unittest.TestCase):
         self.assertIn("Took 5 min", posted[0][1])
         r.report_task({"fingerprint": "abc", "detail": {}}, rec, post=lambda *a: self.fail("errors aren't GitHub tasks"))
 
+    def test_owner_tasks_go_before_old_error_reports(self):
+        errors = {
+            "old": {"fingerprint": "old", "status": "new", "first_seen": 100, "detail": {}},
+            "gh-37": {"fingerprint": "gh-37", "status": "new", "first_seen": 900, "detail": {"source": "github", "issue": 37}},
+            "gh-36": {"fingerprint": "gh-36", "status": "new", "first_seen": 800, "detail": {"source": "github", "issue": 36}},
+            "done": {"fingerprint": "done", "status": "fixed", "first_seen": 1, "detail": {}},
+            "older": {"fingerprint": "older", "status": "new", "first_seen": 50, "detail": {}},
+        }
+        self.assertEqual([e["fingerprint"] for e in osr.next_jobs(errors)], ["gh-36", "gh-37", "older", "old"])
+
     def test_named_files_come_first(self):
         repo = tempfile.mkdtemp()
         os.makedirs(os.path.join(repo, "src", "lib"))
