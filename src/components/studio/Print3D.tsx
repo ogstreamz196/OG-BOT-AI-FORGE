@@ -171,11 +171,13 @@ function cutView(photo: HTMLCanvasElement, mask: HTMLCanvasElement, box: Box, tu
 type KeptPhoto = Kept & { was?: Kept };
 type KeptView = Omit<PhotoView, "rgba"> & { px: Kept };
 /** The cut-out sides the Pocket 4 used, for the colours and the outline check (kit 1.9.42). */
-async function madeViews(base: string, id: string): Promise<PhotoView[]> {
+async function madeViews(side: (file: `view-${ViewId}.png`) => Promise<Blob | null | undefined>): Promise<PhotoView[]> {
   const got = await Promise.all(
     VIEWS.map(async (v, turn): Promise<PhotoView | null> => {
       try {
-        const bmp = await createImageBitmap(await printFile(base, id, `view-${v.id}.png`));
+        const png = await side(`view-${v.id}.png`);
+        if (!png) return null; // that side wasn't used
+        const bmp = await createImageBitmap(png);
         const c = document.createElement("canvas");
         c.width = bmp.width;
         c.height = bmp.height;
@@ -184,12 +186,14 @@ async function madeViews(base: string, id: string): Promise<PhotoView[]> {
         bmp.close();
         return { turn: turn as Quarter, width: c.width, height: c.height, rgba: g.getImageData(0, 0, c.width, c.height).data, box: { x: 0, y: 0, w: c.width, h: c.height } };
       } catch {
-        return null; // that side wasn't used
+        return null; // it didn't load
       }
     }),
   );
   return got.filter((v) => v !== null);
 }
+/** The same sides for a finished model opened later, on any device. */
+const savedViews = (peers: Peer[], id: string) => madeViews(async (f) => (await findPrint(peers, id, `/${f}`))?.blob());
 
 type Open = { id: string; session?: string | undefined };
 type SavedPrint = {
@@ -278,6 +282,8 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   /** The object cut out of the photos: for the colours and the outline check. */
   const [views, setViews] = useChatState<PhotoView[]>(chat, "views", []);
   const [result, setResult] = useChatState<Result | null>(chat, "result", null);
+  const resultNow = useRef(result);
+  resultNow.current = result;
   const [look, setLook] = useChatState<SavedLook | null>(chat, "look", null);
   /** The job that's making something, so it's found again after the studio was closed. */
   const [job, setJob] = useChatState<string | null>(chat, "job", null);
@@ -589,7 +595,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
         try {
           const stl = await printFile(base!, r.id, "preview.stl");
           const shape = readShape(readStl(await stl.arrayBuffer()));
-          const seenSides = await madeViews(base!, r.id);
+          const seenSides = await madeViews((f) => printFile(base!, r.id, f));
           setViews(seenSides);
           const made = { ...out, shape, stl, views: seenSides, ...(seenSides.length ? compareOutline(shape, seenSides) : {}) };
           setResult(made);
@@ -639,7 +645,10 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           if (!peers.some((p) => p.id === "pocket")) return void (opening.current = ""); // the note on screen says it's off
           throw new Error("The finished model isn't on your computers any more. Your photos are here, so you can make it again.");
         }
-        setResult(await shown(want, report, stl, views, printer));
+        // Its own coloured sides, or it opens plain white (the owner, 25 Dec: "make the images always show in colour").
+        const own = views.length ? views : await savedViews(peers, want.id);
+        if (own !== views) setViews(own);
+        setResult(await shown(want, report, stl, own, printer));
         setWant(null);
         setError(null);
       } catch (e) {
@@ -651,6 +660,21 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reach, want]);
+
+  // A model this chat kept without its colours: they're fetched when the computer that made it is on.
+  const colouring = useRef("");
+  const white = result?.report.ok && result.shape && !result.views.length ? result.id : "";
+  useEffect(() => {
+    const key = `${white} ${reach}`;
+    if (!white || !peers.length || colouring.current === key) return;
+    colouring.current = key;
+    void savedViews(peers, white).then((own) => {
+      if (!own.length || resultNow.current?.id !== white) return;
+      setViews(own);
+      setResult((r) => (r?.id === white && r.shape ? { ...r, views: own, ...compareOutline(r.shape, own) } : r));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [white, reach]);
 
   // The job this chat was waiting for has ended without this screen.
   useEffect(() => {

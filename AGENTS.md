@@ -183,6 +183,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   whole screen. Only making or changing a model needs `beastVerified`; photos, words, settings, the finished model, recolouring and plain downloads
   always work. The chat keeps the finished view itself (`seen`: report + preview.stl), so it opens with every computer off; older chats read it
   from whichever computer has it (`findPrint`, Pocket first, also in game mode). `lockNote` says what to do. The same goes for any new tool.
+  Models always show in colour (the owner, 2026-12-25), on every printer: `savedViews` fetches the coloured sides with `findPrint` when a model is opened
+  or was kept white, and `PrintStyle` paints only a model nobody has coloured. Undocked, the STL and a 3MF without colours still download.
 - One-click files (the owner, 2026-12-22: "generate 1 click batch file for me anytime u want me to do something on
   intel", "Same for pocket 4"): never give the owner a command to type or copy on either PC. Do it in the kit; if Windows
   needs an administrator, the kit puts a `.bat` on that PC's desktop that asks for permission (UAC), does the job, says

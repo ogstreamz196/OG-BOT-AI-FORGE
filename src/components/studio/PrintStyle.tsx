@@ -33,6 +33,9 @@ const ModelView = lazy(() => import("./ModelView"));
 type Look = { palette: string[]; paint: Uint8Array; finish: Finish | null; base: BaseSettings | null; front: Quarter };
 /** The colours, texture and base of one model, as its chat keeps them. */
 export type SavedLook = Look & { of: string; many: number };
+/** The colour of a model nobody has coloured yet. */
+const BARE = "#d9dde6";
+const uncoloured = (l: Look) => l.palette.length === 1 && l.palette[0] === BARE;
 type Tool = "spin" | "brush" | "fill";
 type Name = "model.3mf" | "model.stl";
 
@@ -80,13 +83,24 @@ export function PrintStyle({ base, peers, id, report, shape, views, front, print
   };
   const kept = saved?.of === id && saved.paint.length === shape.count ? saved : null;
   const [many, setMany] = useState(kept?.many ?? 6);
-  const [look, setLook] = useState<Look>(() => kept ? { palette: kept.palette, paint: kept.paint, finish: kept.finish, base: kept.base, front: kept.front } : ({
-    ...(views.length && printer.startsWith("h3c") ? fromPhotos(front, 6) : { palette: ["#d9dde6"], paint: new Uint8Array(shape.count) }),
-    finish: null,
-    base: null,
-    front,
-  }));
+  /** Always in the photos' colours when there are any; colours the owner chose are never touched. */
+  const coloured = (l: Look): Look => {
+    if (!views.length || !uncoloured(l)) return l;
+    const next = fromPhotos(front, many);
+    return { ...l, ...next, front, base: l.base && { ...l.base, colour: nearestIn(next.palette, BARE), nameColour: nearestIn(next.palette, BARE) } };
+  };
+  const [look, setLook] = useState<Look>(() =>
+    coloured(kept ? { palette: kept.palette, paint: kept.paint, finish: kept.finish, base: kept.base, front: kept.front } : { palette: [BARE], paint: new Uint8Array(shape.count), finish: null, base: null, front }),
+  );
   const first = useRef(look);
+  // The photos' sides can arrive after the model does.
+  useEffect(() => {
+    const next = coloured(look);
+    if (next === look) return;
+    if (look === first.current) first.current = next;
+    setLook(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [views]);
   useEffect(() => {
     if (look !== first.current) onLook?.({ ...look, of: id, many });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -208,15 +222,17 @@ export function PrintStyle({ base, peers, id, report, shape, views, front, print
   const plain = worn === 1 && !look.finish && !b;
   /** The styled file has to be built on the docked laptop; what's already built only has to be fetched. */
   const locked = !base && !plain && !(built?.look === look && built.report.ok);
+  /** Only colours were added: the checked model itself is still right, and an STL has no colours anyway. */
+  const sameShape = !look.finish && !b;
 
-  const save = async (file: Name) => {
+  const save = async (file: Name, bare = file === "model.stl" && sameShape) => {
     onError(null);
     setBusy({ file, step: "Getting your file" });
     const ac = new AbortController();
     abort.current = ac;
     try {
       let from = id;
-      if (!plain) {
+      if (!plain && !bare) {
         if (built?.look === look && built.report.ok) from = built.id;
         else {
           const body: StyleBody = { from: id, palette: look.palette };
@@ -434,20 +450,31 @@ export function PrintStyle({ base, peers, id, report, shape, views, front, print
 
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
         {(["model.3mf", "model.stl"] as const).map((f) => (
-          <Btn key={f} variant={f === "model.3mf" ? "primary" : "ghost"} disabled={busy !== null || !fits || !lettersReady || locked} onClick={() => void save(f)}>
+          <Btn key={f} variant={f === "model.3mf" ? "primary" : "ghost"} disabled={busy !== null || !fits || !lettersReady || (locked && !(f === "model.stl" && sameShape))} onClick={() => void save(f)}>
             <span className="flex items-center gap-2">
               {busy?.file === f ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
               {f === "model.3mf" ? "Download 3MF" : "Download STL"}
             </span>
           </Btn>
         ))}
+        {locked && sameShape && (
+          <Btn variant="ghost" disabled={busy !== null || !fits} onClick={() => void save("model.3mf", true)}>
+            Download 3MF without colours
+          </Btn>
+        )}
         {busy && (
           <span role="status" className="text-sm text-foreground">
             {busy.step}
           </span>
         )}
       </div>
-      {locked && <p className="mt-2 text-sm text-foreground">Your colours, texture and base are saved. Building them into a file needs the RTX 5080, so downloads open when it's docked.</p>}
+      {locked && (
+        <p className="mt-2 text-sm text-foreground">
+          {sameShape
+            ? "Building the colours into a 3MF needs the RTX 5080, so that download opens when it's docked. The other downloads work now."
+            : "Your colours, texture and base are saved. Building them into a file needs the RTX 5080, so downloads open when it's docked."}
+        </p>
+      )}
       {built?.look === look && (
         <p className="mt-2 text-sm text-foreground">
           Built and checked again: closed solid, {built.report.size_mm?.join(" × ")} mm, {built.report.volume_cm3} cm³.
