@@ -78,8 +78,9 @@ class Films(unittest.TestCase):
     def wait(self, fid="film-0001"):
         for _ in range(2000):
             f = self.desk.film(fid)
-            if f and f["state"] != "running":
-                return f
+            # Wait for the worker to finish too: the film says "done" a moment before it hands the file on (`made`).
+            if f and f["state"] != "running" and fid not in self.desk.working:
+                return self.desk.film(fid)
             time.sleep(0.002)
         self.fail("the film never ended")
 
