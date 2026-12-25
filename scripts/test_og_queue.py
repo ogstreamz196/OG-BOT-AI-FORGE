@@ -85,5 +85,72 @@ class QueueTests(unittest.TestCase):
         self.assertTrue(body.endswith(b"--B--\r\n"))
 
 
+def video(**over):
+    clip = {"11": {"class_type": "LoadImage", "inputs": {"image": "og-video-abc123-1.png"}},
+            "90": {"class_type": "CreateVideo", "inputs": {}}}
+    b = {"kind": "video", "title": "Car on a shelf", "source": "gh-7",
+         "photos": [{"name": "og-video-abc123-1.png", "png": PNG}],
+         "film": {"cut": 5, "pace": "wan22-1280x720-5", "scenes": [{"id": 1, "clip": clip}]}}
+    b.update(over)
+    return b
+
+
+class VideoTests(unittest.TestCase):
+    def setUp(self):
+        self.q = ogq.JobQueue(tempfile.mkdtemp(), log=lambda *_: None)
+
+    def test_clean_video_jobs_are_taken(self):
+        code, out = self.q.add(video())
+        self.assertEqual((code, out["kind"], out["source"]), (200, "video", "gh-7"))
+        self.assertTrue(self.q.has_source("gh-7"))
+        self.assertFalse(self.q.has_source("gh-8"))
+
+    def test_bad_video_jobs_are_refused(self):
+        other = {"11": {"class_type": "LoadImage", "inputs": {"image": "og-video-zzz999-1.png"}}}
+        for bad in (video(photos=[{"name": "og-print-abc123-front.png", "png": PNG}]),
+                    video(film={"cut": 5, "scenes": [{"clip": other}]}),
+                    video(film={"cut": 5, "scenes": [{"clip": {"1": {"class_type": "KSampler", "inputs": {}}}}]}),
+                    video(film={"cut": 99, "scenes": video()["film"]["scenes"]}),
+                    video(film={"cut": 5, "scenes": [{**video()["film"]["scenes"][0], "follow": True}]})):
+            self.assertEqual(self.q.add(bad)[0], 400, bad)
+        job, _ = ogq.clean_job(video(source="evil"))
+        self.assertIsNone(job["source"])
+
+    def test_film_body_is_the_same_film_every_time(self):
+        job, _ = ogq.clean_job(video())
+        job["id"] = "20261225-120000-abcdef"
+        f = ogq.film_body(job)
+        self.assertEqual(f["id"], "q-20261225-120000-abcdef")
+        self.assertEqual((f["cut"], len(f["scenes"]), f["song"]), (5.0, 1, None))
+        self.assertNotIn("photos", f)
+
+    def test_only_the_owners_open_labelled_issues(self):
+        issue = {"number": 7, "state": "open", "user": {"login": "ogstreamz196"}, "labels": [{"name": "forge-video"}],
+                 "body": "Car challenge\nJob: `inbox/car-challenge/job.json`"}
+        self.assertEqual(ogq.video_from_issue(issue, "ogstreamz196"), "inbox/car-challenge/job.json")
+        self.assertIsNone(ogq.video_from_issue({**issue, "user": {"login": "someone"}}, "ogstreamz196"))
+        self.assertIsNone(ogq.video_from_issue({**issue, "state": "closed"}, "ogstreamz196"))
+        self.assertIsNone(ogq.video_from_issue({**issue, "labels": []}, "ogstreamz196"))
+        self.assertIsNone(ogq.video_from_issue({**issue, "pull_request": {}}, "ogstreamz196"))
+        self.assertIsNone(ogq.video_from_issue({**issue, "body": "Job: inbox/../../etc/job.json"}, "ogstreamz196"))
+
+    def test_ref_is_forge_inbox_or_a_claude_branch(self):
+        self.assertEqual(ogq.video_ref({"body": "Job: inbox/a-b/job.json"}), "forge-inbox")
+        self.assertEqual(ogq.video_ref({"body": "Ref: `claude/forge-car`"}), "claude/forge-car")
+        self.assertEqual(ogq.video_ref({"body": "Ref: main"}), "forge-inbox")
+        self.assertEqual(ogq.video_ref({"body": "Ref: claude/../main"}), "forge-inbox")
+
+    def test_job_json_becomes_a_queue_body(self):
+        raw = base64.b64decode(PNG)
+        bundle = {"title": "Car", "pictures": ["og-video-abc123-1.png"], "film": video()["film"]}
+        asked = []
+        body, err = ogq.video_job(bundle, "inbox/car", lambda p: asked.append(p) or raw, 7)
+        self.assertEqual((err, body["source"], asked), ("", "gh-7", ["inbox/car/og-video-abc123-1.png"]))
+        self.assertEqual(ogq.video_job({**bundle, "pictures": ["../x.png"]}, "inbox/car", lambda p: raw, 7)[0], None)
+        def gone(_):
+            raise OSError("404")
+        self.assertIn("couldn't be read", ogq.video_job(bundle, "inbox/car", gone, 7)[1])
+
+
 if __name__ == "__main__":
     unittest.main()

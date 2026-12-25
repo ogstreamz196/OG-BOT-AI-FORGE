@@ -393,6 +393,18 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `src/lib/media-gen.ts`: check a changed one against a real ComfyUI `/prompt` before pushing. `status()["pace"]` is the measured
   seconds per clip for each engine, size and clip length; never show a time estimate from anything else. Tests:
   `scripts/test_og_media.py`, `src/test/media-gen.test.ts`.
+- **Video job inbox (kit 1.9.49; the owner, 2026-12-25: "Build the Forge video job inbox now").** A cloud Claude can give
+  the Forge a picture-to-video job. Steps: (1) `bun scripts/forge-video-job.ts spec.json out/` builds `job.json` with the
+  studio's own clip graphs (`filmBody` in media-gen.ts) and names the PNG pictures `og-video-<id>-<n>.png`; (2) commit the
+  folder as `inbox/<name>/` on the `forge-inbox` branch, or a `claude/...` branch named in a `Ref: claude/...` line
+  (`video_ref`, never main); (3) open an issue labelled `forge-video` from the
+  owner's account with the line `Job: inbox/<name>/job.json`. The Intel (`machine_id == "intel"`, Forge on, self-repair key
+  saved) reads the owner's open ones every 10 minutes (`video_pull` in og-drive-server.py), queues each as kind `video` in
+  its job inbox (`clean_video`, `video_job` in og_queue.py; others' issues and odd paths ignored), answers QUEUED or
+  REFUSED on the issue and closes it; `has_source` stops one issue being queued twice. The hand-over (`inbox_send_video`)
+  uploads the pictures to the docked Pocket's ComfyUI and starts a film there (`film_body`, id `q-<queue id>`; a 409 from
+  a resent hand-over counts as taken), so it shows in Jobs like any video. Pull the result from the Pocket's Jobs.
+  Tests: `scripts/test_og_queue.py` (VideoTests), `VideoInboxTests` in test_og_drive_server.py, forge-video-job.test.ts.
 - **Print 3D works out what the object is first (kit 1.9.42; the owner, 2026-12-24: "It squashed the crap out of what was
   originally a smart car ... use some ai to determine what the object is ... and also add colour").** `src/lib/object-look.ts`:
   `qwen3-vl:8b-instruct` (`VISION_MODEL` = `SEES` in the kit, Apache 2.0, downloaded docked by `beast_loop`, never a chat model) names

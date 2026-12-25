@@ -2712,5 +2712,77 @@ class ClearTests(unittest.TestCase):
         self.assertTrue(ps.isascii() and self.mod.BAT_TEXT.isascii())
 
 
+class VideoInboxTests(unittest.TestCase):
+    """Kit 1.9.49: the owner's `forge-video` issues join the Intel's job inbox, and queued videos go to the film desk."""
+    def setUp(self):
+        import base64, json
+        self.mod = ogds.kit_module("og_queue")
+        self.q = self.mod.JobQueue(tempfile.mkdtemp(), log=lambda *_: None)
+        self.png = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+        clip = {"11": {"class_type": "LoadImage", "inputs": {"image": "og-video-abc123-1.png"}}}
+        self.bundle = json.dumps({"title": "Car", "pictures": ["og-video-abc123-1.png"],
+                                  "film": {"cut": 5, "scenes": [{"id": 1, "clip": clip}]}}).encode()
+        self.calls = []
+        self.issues = [{"number": 9, "state": "open", "user": {"login": "ogstreamz196"}, "labels": [{"name": "forge-video"}],
+                        "body": "Job: inbox/car-test/job.json"},
+                       {"number": 10, "state": "open", "user": {"login": "stranger"}, "labels": [{"name": "forge-video"}],
+                        "body": "Job: inbox/car-test/job.json"}]
+
+    def api(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        return self.issues if method == "GET" else {}
+
+    def fetch(self, path):
+        return self.bundle if path.endswith("job.json") else self.png
+
+    def test_owner_issue_is_queued_answered_and_closed_once(self):
+        self.assertEqual(ogds.video_pull(self.q, "tok", api=self.api, fetch=self.fetch), 1)
+        said = [c for c in self.calls if c[0] == "POST"]
+        self.assertEqual([c[1] for c in said], ["/issues/9/comments"])
+        self.assertTrue(said[0][2]["body"].startswith("QUEUED"))
+        self.assertIn(("PATCH", "/issues/9", {"state": "closed"}), self.calls)
+        self.assertNotIn("/issues/10/comments", [c[1] for c in self.calls])
+        # still open (closing failed): answered again, never queued twice
+        self.assertEqual(ogds.video_pull(self.q, "tok", api=self.api, fetch=self.fetch), 0)
+        self.assertEqual(len([j for j in self.q.list() if j["kind"] == "video"]), 1)
+
+    def test_bad_job_is_refused_on_the_issue(self):
+        self.bundle = b"{}"
+        self.assertEqual(ogds.video_pull(self.q, "tok", api=self.api, fetch=self.fetch), 0)
+        body = [c[2]["body"] for c in self.calls if c[0] == "POST"][0]
+        self.assertTrue(body.startswith("REFUSED"))
+
+    def test_no_key_no_pull(self):
+        self.assertEqual(ogds.video_pull(self.q, None, api=self.api, fetch=self.fetch), 0)
+        self.assertEqual(self.calls, [])
+
+    def test_video_hand_over_goes_to_the_film_desk(self):
+        import base64, json
+        job, _ = self.mod.clean_job({"kind": "video", "title": "Car", "photos": [{"name": "og-video-abc123-1.png",
+                                     "png": base64.b64encode(self.png).decode()}], "film": json.loads(self.bundle)["film"]})
+        job["id"] = "20261225-120000-abcdef"
+        sent = []
+
+        class R:
+            def __init__(self, status): self.status = status
+            def read(self): return b"{}"
+
+        class C:
+            def close(self): pass
+
+        for status, ok in ((200, True), (409, True), (500, False)):
+            sent.clear()
+            def req(peer, key, method, path, body=None, timeout=8, ctype=None, _s=status):
+                sent.append(path)
+                return C(), R(200 if path.startswith("/comfy") else _s)
+            with unittest.mock.patch.object(ogds, "lan_request", req):
+                if ok:
+                    self.assertEqual(ogds.inbox_send_video(self.mod, job, {}, "k"), "q-20261225-120000-abcdef")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        ogds.inbox_send_video(self.mod, job, {}, "k")
+            self.assertEqual(sent, ["/comfy/upload/image", "/og/media/film"])
+
+
 if __name__ == "__main__":
     unittest.main()
