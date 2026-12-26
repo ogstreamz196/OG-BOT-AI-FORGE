@@ -464,7 +464,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
           <span aria-hidden="true" className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning/15 font-semibold text-warning">!</span>
           <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <p className="font-semibold">Only {usage.left}% of your Claude {usage.window} limit is left.</p>
-            <p className="text-foreground/90">Claude&apos;s planning and the CoDUB auto-builds share it.</p>
+            <p className="text-foreground/90">Claude rests until it resets, so nothing costs extra. Your own models plan meanwhile.</p>
             {usage.resets_at && <p className="text-muted-foreground">It resets {new Date(usage.resets_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}.</p>}
           </div>
         </div>

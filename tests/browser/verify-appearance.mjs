@@ -928,7 +928,10 @@ try {
               payload = { ok: true, version: "1.9.33", hardware: { machine: "intel", gpu: null, rtx5080: false, vram_gb: 0, tier: "handheld" },
                 services: { ollama: false, comfyui: false }, tier: "handheld", online: true, registered: false,
                 public_url: null, forge_off: false, forge_state: "STARTING", planner: true,
-                claude_usage: { left: 30, window: "weekly", resets_at: "2030-01-01T12:00:00Z", warn: true } };
+                // At 30% Claude rests (no extra cost, ever); the second load has plenty left.
+                claude_usage: sessionStorage.getItem("plan-fixture-rested")
+                  ? { left: 70, window: "weekly", resets_at: "2030-01-01T12:00:00Z", warn: false }
+                  : { left: 30, window: "weekly", resets_at: "2030-01-01T12:00:00Z", warn: true } };
             } else if (url.pathname === "/og/lan") payload = { peers: [] };
             else if (url.pathname.endsWith("/ollama/api/tags")) payload = { models: [] };
             else return Promise.reject(new Error("Mock blocks other drive endpoints"));
@@ -946,9 +949,14 @@ try {
           await p.goto(base, { waitUntil: "domcontentloaded" });
           await p.waitForFunction(() => window.__planFixtureReads >= 1);
           const checkbox = p.getByRole("checkbox", { name: /Claude plans it/ });
-          await checkbox.waitFor();
           const warning = p.getByRole("alert").filter({ hasText: "Only 30% of your Claude weekly limit is left." });
           await warning.waitFor();
+          assert.equal(await checkbox.count(), 0, "Claude isn't offered while it rests");
+          await p.screenshot({ path: file("create-planner-warning"), animations: "disabled" });
+          await p.evaluate(() => sessionStorage.setItem("plan-fixture-rested", "1"));
+          await p.reload({ waitUntil: "domcontentloaded" });
+          await checkbox.waitFor();
+          assert.equal(await warning.count(), 0, "no warning with plenty left");
           await p.getByText("OG BOT's AI isn't answering yet.", { exact: true }).waitFor();
           const label = checkbox.locator("..");
           const labelBox = await label.boundingBox();
@@ -964,7 +972,7 @@ try {
           await modes.getByRole("radio", { name: "Auto", exact: true }).click();
           await checkbox.waitFor();
           await label.scrollIntoViewIfNeeded();
-          await p.screenshot({ path: file("create-planner-warning"), animations: "disabled" });
+          await p.screenshot({ path: file("create-planner"), animations: "disabled" });
           const input = p.getByRole("textbox", { name: "Describe what to create" });
           await input.fill(idea);
           await input.locator("..").getByRole("button", { name: "Create", exact: true }).click();
