@@ -28,7 +28,9 @@ import { connectors } from "@/lib/connectors";
 import { buildHandoff } from "@/lib/build-handoff";
 import { describeImage, generateEdit, pingOllama, quickChat } from "@/lib/local-ai";
 import { permissions } from "@/lib/permissions";
-import { brain } from "@/lib/brain";
+import { brain, CLOUD_NAME, cloudCtx, cloudRoutes, whoDoes } from "@/lib/brain";
+import { askCloud } from "@/lib/cloud-ai";
+import { plansOn } from "@/lib/planner";
 import { dispatch, overLimit } from "@/lib/orchestrator";
 import {
   diffHunks,
@@ -40,7 +42,7 @@ import {
 } from "@/lib/chat-edits";
 import { checkSite, fixRequest, whatWasTested } from "@/lib/site-check";
 import { codeOnly, orderMissing, unembed, waiting, type Slot } from "@/lib/site-media";
-import { claudeBrief, claudePeer, countMedia, inventedContacts, isBig, leftOff, localBrief, mediaNote, settleStyles, taskFor, wantsBrief, type Brief } from "@/lib/site-manager";
+import { claudePeer, cloudBrief, cloudEdit, countMedia, inventedContacts, isBig, leftOff, localBrief, mediaNote, settleStyles, taskFor, wantsBrief, type Brief } from "@/lib/site-manager";
 import { makeMedia } from "@/lib/site-studio";
 
 export type Msg = {
@@ -424,7 +426,7 @@ function BuildChat({ chat }: { chat: LiveChat }) {
     reader.readAsDataURL(f);
   };
 
-  const run = async (raw?: string, handed = false) => {
+  const run = async (raw?: string, planned = false) => {
     const text = (raw ?? q).trim();
     if (!text || busy) return;
     const shot = image;
@@ -569,21 +571,28 @@ function BuildChat({ chat }: { chat: LiveChat }) {
       const known = `${Object.values(codeOnly(now)).join(" ")} ${msgs.filter((x) => x.role === "you").map((x) => x.text).join(" ")}`;
       let brief: Brief | null = null;
       if (wantsBrief(text, now)) {
-        const claude = handed || chat.mem["claude"] ? null : claudePeer(driveLink.get().peers, big);
-        const who = claude ? "Claude" : model;
-        setDoing(`${who} is planning the work`);
-        job?.step(`Planning the work with ${who}`);
-        if (claude) {
+        const planning = (who: string) => {
+          setDoing(`${who} is planning the work`);
+          job?.step(`Planning the work with ${who}`);
+        };
+        const { peers } = driveLink.get();
+        const peer = claudePeer(peers, big);
+        const routes = planned || chat.mem["claude"] || !big || !plansOn() ? [] : cloudRoutes("plan", await cloudCtx(peers, peer !== null));
+        let by = "";
+        if (routes.length) {
           chat.mem["claude"] = true; // one look per chat: the rest is done here
-          brief = await claudeBrief({ base: claude.base, text, files: now, seen: context, signal: ctl.signal }).catch(() => null);
+          const got = await cloudBrief({ routes, peer, text, files: now, seen: context, signal: ctl.signal, ask: askCloud, onTry: (w) => planning(CLOUD_NAME[w]) });
+          ({ brief, by } = got);
+          if (!brief && !ctl.signal.aborted) push({ role: "ai", text: `${got.missed.map((w) => CLOUD_NAME[w]).join(" and ")} couldn't plan it this time, so ${model} plans it.` });
         }
+        if (!brief) planning(model);
         if (!brief && !ctl.signal.aborted) brief = await localBrief({ ollama, model, text, files: now, seen: context, signal: ctl.signal }).catch(() => null);
         setDoing("");
         if (ctl.signal.aborted) throw new Error("stopped");
         if (brief && (brief.tasks.length > 1 || brief.pictures.length)) {
           push({
             role: "ai",
-            text: `The plan${claude ? " (Claude planned, your own models do the work)" : ""}:\n${[...brief.tasks.map((t) => `- ${model}: ${t.split(" The manager's notes: ").pop()}`), ...brief.pictures.map((p) => `- RTX 5080: ${p.kind === "video" ? "video" : "picture"} of ${p.alt}`)].join("\n")}`,
+            text: `The plan (${by ? `${by} planned it, your own models do the work` : `planned by ${model}`}):\n${[...brief.tasks.map((t) => `- ${model}: ${t.split(" The manager's notes: ").pop()}`), ...brief.pictures.map((p) => `- RTX 5080: ${p.kind === "video" ? "video" : "picture"} of ${p.alt}`)].join("\n")}`,
           });
         }
       }
@@ -605,12 +614,30 @@ function BuildChat({ chat }: { chat: LiveChat }) {
         const own = { ...opts, strict: Boolean(brief), ...(t.context || context ? { context: [context, t.context].filter(Boolean).join("\n\n") } : {}) };
         const write = () => generateEdit(ollama, model, t.request, codeOnly(workspace.get().files), own);
         try {
-          const edit = await write().catch((e: unknown) => {
-            if (ctl.signal.aborted || !/unparseable/.test(String(e))) throw e;
-            return write(); // a slip in the answer's format: ask once more
-          });
+          let helper = "";
+          const edit = await write()
+            .catch((e: unknown) => {
+              if (ctl.signal.aborted) throw e;
+              return write(); // a slip in the answer, or the PC in charge just changed: ask once more
+            })
+            .catch(async (e: unknown) => {
+              if (ctl.signal.aborted) throw e;
+              // Failed twice: one try by Claude or ChatGPT, on the owner's own plan.
+              const { where } = whoDoes("local_failed", await cloudCtx(driveLink.get().peers, false));
+              if (where !== "claude" && where !== "chatgpt") throw e;
+              helper = CLOUD_NAME[where];
+              setProgress(null);
+              setDoing(`${model} couldn't do this step, so ${helper} is trying`);
+              job?.step(`Writing it with ${helper}`);
+              return cloudEdit({ who: where, request: t.request, files: workspace.get().files, context: own.context ?? "", system: b.systemPrompt, signal: ctl.signal, ask: askCloud })
+                .catch(() => {
+                  throw e;
+                })
+                .finally(() => setDoing(""));
+            });
+          if (ctl.signal.aborted) throw new Error("stopped");
           setProgress(null);
-          apply(edit.files, edit.message);
+          apply(edit.files, helper ? `${edit.message}\n\n${helper} wrote this step, because ${model} couldn't.` : edit.message);
           reply = edit.message || "Done.";
         } catch (e) {
           if (!i || ctl.signal.aborted) throw e;
@@ -650,10 +677,10 @@ function BuildChat({ chat }: { chat: LiveChat }) {
   runRef.current = run;
   useEffect(() => {
     const first = buildHandoff.take();
-    if (first) void runRef.current(first, true);
+    if (first) void runRef.current(first.prompt, first.planned);
     return buildHandoff.onSend(() => {
       const p = buildHandoff.take();
-      if (p) void runRef.current(p, true);
+      if (p) void runRef.current(p.prompt, p.planned);
     });
   }, []);
 

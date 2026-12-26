@@ -462,9 +462,9 @@ export async function waitForComfy(
 
 export type QueuedJob = {
   id: string;
-  kind: "print";
+  kind: "print" | "video" | "image";
   title: string;
-  state: "waiting" | "sending" | "sent" | "failed" | "cancelled";
+  state: "waiting" | "sending" | "sent" | "done" | "failed" | "cancelled";
   note?: string;
   created?: number;
   sent_to?: string | null;
@@ -520,10 +520,14 @@ export function queueBody(o: {
   };
 }
 
-export async function sendToQueue(intel: string, body: ReturnType<typeof queueBody>, fetchFn: typeof fetch = fetch): Promise<QueuedJob> {
+/** A picture for the job list: the ComfyUI graph as it would have been sent, and the id its result is filed under. */
+export const imageQueueBody = (o: { title: string; graph: Record<string, unknown>; session: string }) => ({ kind: "image" as const, title: o.title.slice(0, 120), session: o.session, graph: o.graph });
+
+export async function sendToQueue(intel: string, body: ReturnType<typeof queueBody> | ReturnType<typeof imageQueueBody>, fetchFn: typeof fetch = fetch): Promise<QueuedJob> {
   const r = await fetchFn(`${intel}/og/queue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const d = (await r.json().catch(() => ({}))) as QueuedJob & { error?: string };
   if (r.status === 404 || r.status === 503) throw new Error("The Intel PC hasn't got the job inbox yet. It updates itself within 30 minutes: try again then.");
+  if (/^kind must be/.test(d.error ?? "")) throw new Error("The job list can't take pictures yet. It updates itself within 30 minutes: try again then.");
   if (!r.ok) throw new Error(d.error || "The Intel PC didn't take the job. Try again.");
   return d;
 }
@@ -553,6 +557,7 @@ export function queueLine(j: QueuedJob): string {
   if (j.state === "waiting") return `Waiting for the RTX 5080${j.position ? ` (number ${j.position} in line)` : ""}`;
   if (j.state === "sending") return "Sending it to the Pocket 4";
   if (j.state === "sent") return "Being made on the Pocket 4";
+  if (j.state === "done") return "Finished";
   if (j.state === "failed") return j.error ? `Couldn't be handed over: ${j.error}` : "Couldn't be handed over";
   return "Cancelled";
 }

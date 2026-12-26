@@ -29,7 +29,7 @@ import { connectors } from "@/lib/connectors";
 import { openTool } from "@/lib/open-tool";
 import { DriveSetupButton } from "./DriveSetupButton";
 import { SharedGalleryLink } from "./SharedGallery";
-import { ForgeSwitches, KitUpdates, MachineList, OgBotAppsPanel, PairThisComputer, SelfRepairKey } from "./Machines";
+import { BrainPanel, ForgeSwitches, KitUpdates, MachineList, OgBotAppsPanel, PairThisComputer, SelfRepairKey } from "./Machines";
 import { overLimit } from "@/lib/orchestrator";
 import {
   pullModel,
@@ -110,6 +110,7 @@ export function Settings({ dev = false }: { dev?: boolean }) {
         <Panel title="Your machines">
           <div className="space-y-4 text-sm">
             <MachineList />
+            <BrainPanel />
             <PairThisComputer />
             <KitUpdates />
             <ForgeSwitches />

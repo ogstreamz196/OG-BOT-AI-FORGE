@@ -163,6 +163,10 @@ export async function quickChat(
   return data.message?.content ?? "";
 }
 
+/** The request as every writing model gets it. Compact JSON: the same files in fewer tokens, so it's read faster. */
+export const editPrompt = (request: string, files: Files, context?: string) =>
+  `${context ? `Approach to follow:\n${context}\n\n` : ""}Current files:\n${JSON.stringify(files)}\n\nRequested change: ${request}`;
+
 /**
  * Ask the local model to edit the project. `opts.context` (e.g. a reasoning
  * model's plan) is prepended, and `opts.system` overrides the system prompt so
@@ -186,9 +190,7 @@ export async function generateEdit(
   },
 ): Promise<ModelEdit> {
   const room = thinkingFor(model, opts?.maxTokens ?? 2048);
-  const context = opts?.context ? `Approach to follow:\n${opts.context}\n\n` : "";
-  // Compact JSON: the same files in fewer tokens, so the model reads them faster.
-  const prompt = `${context}Current files:\n${JSON.stringify(files)}\n\nRequested change: ${request}`;
+  const prompt = editPrompt(request, files, opts?.context);
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

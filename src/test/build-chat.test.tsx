@@ -7,6 +7,17 @@ import { diffHunks, lineDiff, makeEdit, trimEdits, undoPatch } from "@/lib/chat-
 import { workspace } from "@/lib/workspace";
 import { connectors } from "@/lib/connectors";
 
+const cloud = vi.hoisted(() => ({ ready: false, asked: [] as { who: string; prompt: string; why: string }[] }));
+vi.mock("@/lib/cloud-ai", () => ({
+  cloudStatus: async () => ({ claude: { ready: false, low: false, note: "" }, chatgpt: { ready: cloud.ready, low: false, note: "" } }),
+  cloudOn: () => true,
+  setCloudOn: () => {},
+  askCloud: async (who: string, o: { prompt: string; why: string }) => {
+    cloud.asked.push({ who, prompt: o.prompt, why: o.why });
+    return { text: JSON.stringify({ files: { "styles.css": "body{color:pink}" }, message: "Made it pink." }), who, ms: 1 };
+  },
+}));
+
 beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   workspace._reset();
@@ -95,6 +106,29 @@ describe("Build chat", () => {
       workspace.open("blank-app");
     });
     expect(screen.getByText("Add a footer please")).toBeInTheDocument();
+  });
+
+  it("asks ChatGPT once when the local model fails a step twice, and says so", async () => {
+    cloud.ready = true;
+    vi.spyOn(connectors, "isEnabled").mockReturnValue(true);
+    let writes = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (u) => {
+      if (!String(u).includes("/api/chat")) throw new Error("offline");
+      writes++;
+      return Response.json({ message: { content: "not an edit" } });
+    });
+    render(<Chat />);
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText("Message OG BOT"), { target: { value: "make it pink" } });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText("Message OG BOT"), { key: "Enter" });
+    });
+    expect(await screen.findByText(/ChatGPT wrote this step, because .* couldn't\./)).toBeInTheDocument();
+    expect(workspace.get().files["styles.css"]).toBe("body{color:pink}");
+    expect(writes).toBe(2);
+    expect(cloud.asked).toHaveLength(1);
+    expect(cloud.asked[0]).toMatchObject({ who: "chatgpt", why: "local_failed" });
+    cloud.ready = false;
   });
 
   it("Stop cancels a running AI edit and changes nothing", async () => {

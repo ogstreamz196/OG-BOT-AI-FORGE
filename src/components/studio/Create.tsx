@@ -40,7 +40,10 @@ import { secondsIn } from "@/lib/media-gen";
 import { useJobs } from "@/lib/jobs";
 import { beastVerified } from "./BeastMode";
 import { isGpuBusy, MACHINE_LABEL, useDriveLink } from "@/lib/drive-link";
-import { askPlan, plannerPeer, plansOn, setPlansOn, STUDIO_LABEL, type Plan } from "@/lib/planner";
+import { CLOUD_NAME, cloudCtx, cloudRoutes, smallJob, type CloudRoute } from "@/lib/brain";
+import type { CloudWho } from "@/lib/brain-types";
+import { askCloud, cloudOn } from "@/lib/cloud-ai";
+import { canPlan, planIdea, plannerPeer, plansOn, setPlansOn, STUDIO_LABEL, type Plan } from "@/lib/planner";
 
 const { ImageGen, Music, MusicVideo, VideoGen } = screens;
 
@@ -106,8 +109,18 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
   const [comfyOk, setComfyOk] = useState<boolean | null>(null);
   const link = useDriveLink();
   const peers = link.peers ?? [];
-  /** Claude plans the idea when the owner's online and a PC has Claude set up (kit 1.9.32). */
-  const planPeer = plannerPeer(link.peers);
+  /** Claude or ChatGPT plans the idea when a PC is signed in to it, on the plan the owner already has (kit 1.9.32). */
+  const planner = plannerPeer(link.peers);
+  const planPeer = canPlan(planner) ? planner : null;
+  const [routes, setRoutes] = useState<CloudRoute[]>([]);
+  useEffect(() => {
+    let live = true;
+    void cloudCtx(link.peers, planPeer !== null).then((c) => live && setRoutes(cloudRoutes("plan", c)));
+    return () => void (live = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link.peers]);
+  const [planning, setPlanning] = useState<CloudWho>("claude");
+  const [plannedBy, setPlannedBy] = useState<CloudWho>("claude");
   const usage = peers.map((p) => p.status.claude_usage).find((u) => u) ?? null;
   const [usePlans, setUsePlans] = useState(plansOn);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -173,7 +186,8 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
     if (ollama) {
       try {
         const model = models.activeTag() ?? "llama3.2:3b";
-        const reply = await quickChat(ollama, model, creationRouterPrompt(text));
+        const ask = creationRouterPrompt(text);
+        const reply = await smallJob(link, Boolean(rendering) || isGpuBusy(), { kind: "sort", prompt: ask, max_tokens: 400 }, () => quickChat(ollama, model, ask));
         const kind = parseCreation(reply);
         if (kind) return { kind, byAi: true };
       } catch {
@@ -192,11 +206,8 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
     setNote(null);
     try {
       const model = models.activeTag() ?? "llama3.2:3b";
-      const text = await quickChat(
-        ollama,
-        model,
-        `Rewrite this creative request into ONE vivid, detailed line (max 50 words). Output only the line, no quotes or preamble.\nRequest: ${prompt}`,
-      );
+      const ask = `Rewrite this creative request into ONE vivid, detailed line (max 50 words). Output only the line, no quotes or preamble.\nRequest: ${prompt}`;
+      const text = await smallJob(link, Boolean(rendering) || isGpuBusy(), { kind: "prompt", prompt: ask, max_tokens: 400 }, () => quickChat(ollama, model, ask));
       const line = text
         .split("\n")
         .map((l) => l.trim())
@@ -217,7 +228,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
     setRouted({ kind, prompt: text, byAi, ...(tool === "musicvideo" ? { sung: true } : {}) });
   };
 
-  /** Do what Claude planned: open the studio it chose, with its prompt and model. */
+  /** Do what Claude or ChatGPT planned: open the studio it chose, with its prompt and model. */
   const runPlan = (p: Plan, go = false) => {
     setPlan(null);
     if (p.model && liveModels.includes(p.model)) models.setActive(p.model);
@@ -228,7 +239,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
     }
     if (p.studio === "build") {
       setPrompt("");
-      buildHandoff.send(p.prompt);
+      buildHandoff.send(p.prompt, true);
       return;
     }
     start(p.studio, p.prompt, true, go);
@@ -310,22 +321,23 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
     const canMake = (sorted.tools[0] ?? "image") !== "print3d" || dev;
     const clear = sorts && sorted.intent === "create" && sorted.how === "clear" && canMake;
     const likely = Boolean(example) || (sorted.intent === "create" && canMake);
-    // No local AI to ask, but Claude can: its plan waits for Go, so nothing starts on a guess.
-    const forClaude = llmCount === 0 && Boolean(planPeer) && usePlans && !isQuestion(text) && !(sorted.intent === "chat" && sorted.how === "clear");
-    if (!skipPlan && ((mode === "chat" && !clear) || (mode === "auto" && !likely && !forClaude))) return converse(text, mode === "chat");
+    // No local AI to ask, but Claude or ChatGPT can: the plan waits for Go, so nothing starts on a guess.
+    const forCloud = llmCount === 0 && routes.length > 0 && usePlans && !isQuestion(text) && !(sorted.intent === "chat" && sorted.how === "clear");
+    if (!skipPlan && ((mode === "chat" && !clear) || (mode === "auto" && !likely && !forCloud))) return converse(text, mode === "chat");
     setRouting(true);
     setNote(null);
     setPlan(null);
-    if (!skipPlan && mode === "auto" && usePlans && planPeer) {
+    if (!skipPlan && mode === "auto" && usePlans && routes.length) {
       try {
-        const p = await askPlan(planPeer.base, text, link.peers, liveModels, clear ? AbortSignal.timeout(60_000) : undefined);
+        const { plan: p, who } = await planIdea({ routes: routes.filter((r) => cloudOn(r.who)), peer: planPeer, idea: text, peers: link.peers, models: liveModels, ask: askCloud, onTry: setPlanning, ...(clear ? { signal: AbortSignal.timeout(60_000) } : {}) });
+        setPlannedBy(who);
         setRouting(false);
         // "Make me…" is a clear request: it starts straight away. Anything looser shows the plan first.
         if (!clear) setPlan(p);
         else if (alive.current) runPlan(p, true);
         return;
       } catch (e) {
-        setNote((e as Error).name === "TimeoutError" ? "Claude took too long, so OG BOT handled it." : `${(e as Error).message}`);
+        setNote((e as Error).name === "TimeoutError" ? "The plan took too long, so OG BOT handled it." : `${(e as Error).message}`);
       }
     }
     if (sorts && !alive.current) return;
@@ -445,7 +457,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
         </Btn>
       </div>
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MODE_HINT[mode]}</p>
-      {routing && mode === "auto" && usePlans && planPeer && <p role="status" className="mt-3 text-xs text-muted-foreground">Claude is working out the best way to make this…</p>}
+      {routing && mode === "auto" && usePlans && routes.length > 0 && <p role="status" className="mt-3 text-xs text-muted-foreground">{CLOUD_NAME[planning]} is working out the best way to make this…</p>}
       {note && <div role="status" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">{note}</div>}
       {usage?.warn && (
         <div role="alert" className="mt-3 flex min-w-0 items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed text-foreground">
@@ -457,7 +469,7 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
           </div>
         </div>
       )}
-      {planPeer && mode === "auto" && (
+      {routes.length > 0 && mode === "auto" && (
         <label className="mt-3 flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/70 bg-card/70 p-3 text-xs text-foreground transition hover:border-primary focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary">
           <input
             type="checkbox"
@@ -469,19 +481,19 @@ export function Create({ dev = false }: { /** The D.EV view: plans may use D.EV 
             }}
           />
           <span className="min-w-0 space-y-1 leading-relaxed">
-            <span className="block font-semibold">Claude plans it</span>
-            <span className="block text-muted-foreground">Picks the studio, model and machine, and sharpens your prompt. Your PCs still do the work.</span>
+            <span className="block font-semibold">{routes.map((r, i) => (i ? ` (${CLOUD_NAME[r.who]} if it can't)` : `${CLOUD_NAME[r.who]} plans it`)).join("")}</span>
+            <span className="block text-muted-foreground">Picks the studio, model and machine, and sharpens your prompt. Your PCs still do the work. Uses your existing plan. No extra cost.</span>
           </span>
         </label>
       )}
       {plan && (
-        <section aria-label="Claude's plan" className="mt-3 min-w-0 space-y-3 rounded-xl border border-primary/40 bg-card/80 p-3 text-sm sm:p-4">
+        <section aria-label={`${CLOUD_NAME[plannedBy]}'s plan`} className="mt-3 min-w-0 space-y-3 rounded-xl border border-primary/40 bg-card/80 p-3 text-sm sm:p-4">
           <div role="status" className="flex min-w-0 items-start gap-3">
             <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
               <Sparkles className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Claude&apos;s plan</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{CLOUD_NAME[plannedBy]}&apos;s plan</p>
               <p className="text-base font-semibold leading-snug text-foreground">{STUDIO_LABEL[plan.studio]}</p>
               {plan.why && <p className="text-xs leading-relaxed text-muted-foreground">{plan.why}</p>}
             </div>
