@@ -477,3 +477,8 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   `newJobId`). When the Intel hands it over (`inbox_send` adds `title`), the Pocket's `/og/print` opens that job's history entry
   (`JobBook.received`, never over a job that exists) and follows the check like any print; a print nobody leads ends done as soon
   as its model passes. Tests: `QueuedPrintHistory` in `scripts/test_og_job_order.py`, `src/test/queue-plan.test.ts`.
+- **Stuck image engine (kit 1.9.57; the owner, 2026-12-26: "VBAR allocation failed")**: ComfyUI's dynamic VRAM can lose its hold on the
+  card on Windows, and then every render fails until ComfyUI restarts (Comfy-Org/ComfyUI#16225). `fix_comfy` restarts it with
+  `--disable-dynamic-vram` (`logs/comfy-steady`, for a week) once no render is running; the keeper spots it in `comfyui.log`
+  (`comfy_sick`), and Print 3D restarts it and runs the same step again (`_comfy_run`). At most 3 an hour. The kit also no longer updates
+  itself in the middle of a render or a print (`kit_must_wait`).

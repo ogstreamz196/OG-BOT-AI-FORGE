@@ -1214,6 +1214,12 @@ def out_of_memory(error: str) -> bool:
     return bool(re.search(r"out of memory", error or "", re.I))
 
 
+def engine_stuck(error: str) -> bool:
+    """ComfyUI lost its hold on the card's memory: every job fails until it's restarted (kit 1.9.57)."""
+    return bool(re.search(r"VBAR allocation failed|Could not rese\w* Virtual Address|Fault failed: \d", error or "", re.I))
+
+
+STUCK = "The graphics driver wouldn't give the image engine any memory, even after a restart. Restart the Pocket 4, then try again."
 MATCH_GOOD = 0.9  # this close to the photos: stop trying
 
 
@@ -1246,6 +1252,7 @@ def print_settings(b: dict) -> tuple:
 
 class PrintDesk:
     """Print Studio on this computer: one-time setup (downloads) and one print check at a time."""
+    fix_engine = None  # the drive server's: restarts a stuck ComfyUI, True when it's ready again
 
     def __init__(self, here: str, root: str, log=print):
         self.here, self.root, self.log = here, root, log
@@ -1536,6 +1543,19 @@ class PrintDesk:
         t.start()
 
     def _comfy_run(self, jid: str, graph: dict, label: str, stopped) -> dict:
+        """One ComfyUI job. A stuck engine is restarted and the job run once more (kit 1.9.57: "VBAR allocation failed")."""
+        made = self._comfy_go(jid, graph, label, stopped)
+        if not engine_stuck(made["error"]):
+            return made
+        self.jobs[jid]["step"] = "Restarting the image engine, then carrying on"
+        self.log("Print 3D: the image engine is stuck, restarting it")
+        if self.fix_engine and self.fix_engine(time.time()):
+            if stopped():
+                raise InterruptedError("Stopped.")
+            made = self._comfy_go(jid, graph, label, stopped)
+        return {**made, "error": STUCK} if engine_stuck(made["error"]) else made
+
+    def _comfy_go(self, jid: str, graph: dict, label: str, stopped) -> dict:
         pid = comfy_json("/prompt", {"prompt": graph, "client_id": "og-print-make"})["prompt_id"]
         t0 = time.time()
         while True:

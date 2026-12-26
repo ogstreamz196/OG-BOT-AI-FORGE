@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.56"
+VERSION = "1.9.57"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -375,6 +375,8 @@ def comfy_error_text(d: dict) -> str:
     msg = str(d.get("exception_message") or "").strip()
     if re.search(r"out of memory|OutOfMemory", msg, re.I):
         return "The GPU ran out of memory. Use the 8-bit Flux or Z-Image Turbo, a smaller size, or batch 1."
+    if COMFY_SICK.search(msg):
+        return "The image engine got stuck and is restarting itself. Try again in 2 minutes."
     if re.search(r"not in list|No such file|FileNotFound", msg, re.I):
         return f"A model file is missing: {msg[:200]}"
     node = d.get("node_type")
@@ -779,7 +781,7 @@ def start_engines(tier: str) -> None:
     # No --highvram: it pins every model on the card, and Z-Image (12 GB) or Flux plus its text encoder
     # (8 GB) don't both fit in 16 GB, so the model streamed over the dock cable every step (very slow).
     # ComfyUI's default moves the encoder off the card once the prompt is read.
-    args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*"]
+    args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*", *steady_args()]
     portable = os.path.join(ROOT, "ComfyUI_windows_portable")
     if os.path.exists(os.path.join(portable, "python_embeded", "python.exe")):
         spawn([os.path.join(portable, "python_embeded", "python.exe"), "-s", os.path.join("ComfyUI", "main.py"),
@@ -1116,10 +1118,104 @@ def comfy_installed() -> bool:
         os.path.exists(os.path.join(ROOT, "ComfyUI", "main.py"))
 
 
+# Kit 1.9.57 (the owner, 2026-12-26, two prints: "VBAR allocation failed"). ComfyUI's dynamic VRAM sets aside addresses on the
+# card for every model it loads. On Windows the driver can start refusing that, and from then on EVERY job fails until ComfyUI
+# is restarted (Comfy-Org/ComfyUI#16225, open). Its older way of loading models doesn't need it: `--disable-dynamic-vram`.
+COMFY_SICK = re.compile(r"VBAR allocation failed|Could not rese\w* Virtual Address|Fault failed: \d", re.I)
+STEADY_FLAG = "--disable-dynamic-vram"
+STEADY_S = 7 * 86400     # after a week a fresh start tries the faster way again; it switches back by itself if that fails
+COMFY_FIXES_MAX = 3      # in an hour: then leave it alone and show the error
+_comfy_fix_lock = threading.Lock()
+
+
+def comfy_log_sick(text: str) -> bool:
+    """Did the running ComfyUI (the log after its last start) lose its hold on the card's memory? Pure + tested."""
+    return bool(COMFY_SICK.search(text.rsplit("To see the GUI go to", 1)[-1]))
+
+
+def comfy_sick() -> bool:
+    try:
+        with open(os.path.join(HERE, "logs", "comfyui.log"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 200_000))
+            return comfy_log_sick(f.read().decode("utf-8", "replace"))
+    except OSError:
+        return False
+
+
+def steady_file() -> str:
+    return os.path.join(HERE, "logs", "comfy-steady")
+
+
+def steady_args() -> list[str]:
+    """The extra start setting while the steady way is on, and only if this ComfyUI knows it (an unknown one stops it starting)."""
+    try:
+        if time.time() - os.path.getmtime(steady_file()) > STEADY_S:
+            return []
+    except OSError:
+        return []
+    for base in (os.path.join(ROOT, "ComfyUI_windows_portable", "ComfyUI"), os.path.join(ROOT, "ComfyUI")):
+        try:
+            with open(os.path.join(base, "comfy", "cli_args.py"), encoding="utf-8") as f:
+                return [STEADY_FLAG] if f'"{STEADY_FLAG}"' in f.read() else []
+        except OSError:
+            continue
+    return []
+
+
+def fix_comfy(since: float | None = None, wait_s: float = 240) -> bool:
+    """Restart ComfyUI the steady way and wait until it answers. True when it's ready for the job again. `since`: when the
+    caller's job failed; a restart after that already fixed it. Never cuts off a render that's still going."""
+    since = since or time.time()
+    with _comfy_fix_lock:
+        if forge_is_off() or state["tier"] != "ultra" or not comfy_installed():
+            return False
+        if comfy_keep.get("fixed_at", 0) <= since:
+            now = time.time()
+            comfy_keep["fixes"] = [t for t in comfy_keep.get("fixes", []) if now - t < 3600]
+            if len(comfy_keep["fixes"]) >= COMFY_FIXES_MAX:
+                return False
+            while port_open(COMFY_PORT) and comfy_working():
+                if time.time() - now > wait_s:
+                    return False
+                time.sleep(2)
+            comfy_keep["fixes"].append(now)
+            log("ComfyUI lost its hold on the card's memory: restarting it the steady way")
+            os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
+            with open(steady_file(), "w", encoding="utf-8") as f:
+                f.write(str(int(now)))
+            comfy_keep["started_at"] = time.time()            # the keeper leaves it alone while this runs
+            stop_comfy()
+            for _ in range(40):
+                if not port_open(COMFY_PORT):
+                    break
+                time.sleep(0.5)
+            else:
+                return False
+            state["gpu_owner"] = None
+            free_ollama_vram("the image engine")
+            start_engines(state["tier"])
+            comfy_keep["fixed_at"] = time.time()
+        end = time.time() + wait_s
+        while time.time() < end:
+            if port_open(COMFY_PORT) and comfy_idle():
+                return True
+            time.sleep(2)
+        return False
+
+
 def comfy_keeper_tick() -> None:
     now = time.time()
     if not comfy_installed() or forge_is_off():
         return
+    if state["tier"] == "ultra" and port_open(COMFY_PORT) and not _comfy_fix_lock.locked() and comfy_sick():
+        # Seen on two looks 10 s apart or more, so a job that just failed can read why before the restart clears it.
+        first = comfy_keep.setdefault("sick_at", now)
+        if now - first >= 10:
+            comfy_keep["sick_at"] = now
+            fix_comfy(now)
+        return
+    comfy_keep.pop("sick_at", None)
     if comfy_keeper_step(now, state["tier"], port_open(COMFY_PORT), comfy_keep) == "start":
         if comfy_keep.get("started_at"):
             log(f"ComfyUI stopped: restarting it. {comfy_last_error()}".strip())
@@ -2214,6 +2310,7 @@ def register(cfg: dict) -> None:
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
             "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"), "media": media_status(), "print_test": print_test_status(),
+            "engine": {"state": comfy_state(), "steady": bool(steady_args()), "fixes": len(comfy_keep.get("fixes", []))},  # kit 1.9.57
             # Whether this computer could still update itself with the repo private (true/false only, never the key).
             "update_key": bool(str(cfg.get("github_token") or "").strip()),
             "at": int(time.time())}
@@ -2892,6 +2989,7 @@ def print_desk(fetch=fetch_bytes):
         if _print["desk"] is None:
             try:
                 _print["desk"] = kit_module("og_print", fetch).PrintDesk(HERE, ROOT, log)
+                _print["desk"].fix_engine = fix_comfy
             except Exception as e:  # noqa: BLE001
                 log(f"Print 3D isn't available: {e}")
         return _print["desk"]
@@ -3366,6 +3464,12 @@ def print_resume() -> None:
     if desk and desk.unfinished():
         log("Print 3D: carrying on with the model download")
         desk.start_setup()
+
+
+def kit_must_wait() -> bool:
+    """A print or a render is going. Only looks at a print desk that's already loaded."""
+    desk = _print["desk"]
+    return comfy_working() or bool(desk and desk.busy())
 
 
 def check_kit_update(fetch=fetch_bytes, restart=True) -> dict:
@@ -4270,7 +4374,8 @@ def online_loop(cfg: dict) -> None:
         if up and cfg.get("auto_update_models", True) and not updated and port_open(OLLAMA_PORT):
             updated = True
             threading.Thread(target=update_models, daemon=True).start()
-        if up and cfg.get("auto_update_kit", True) and time.time() >= next_kit_check:
+        # Not in the middle of a render or a print (kit 1.9.57): the restart would end it. It's looked at again next time round.
+        if up and cfg.get("auto_update_kit", True) and time.time() >= next_kit_check and not kit_must_wait():
             next_kit_check = time.time() + KIT_CHECK_S
             threading.Thread(target=check_kit_update, daemon=True).start()
         # Heartbeat: re-save this machine's live address every 5 minutes, so a stale one (another

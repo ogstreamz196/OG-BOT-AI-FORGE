@@ -937,6 +937,66 @@ class ComfyKeeperTests(unittest.TestCase):
         self.assertIsNone(step(1000, "ultra", False, {"started_at": 1, "restarts": [700, 800, 900]}))  # keeps crashing
         self.assertEqual(step(2000, "ultra", False, {"started_at": 1, "restarts": [700, 800, 900]}), "start")  # later
 
+    def test_a_stuck_engine_is_seen_only_since_its_last_start(self):
+        bad = "[ERROR] aimdo: Could not reseve Virtual Address space for VBAR\nMemoryError: VBAR allocation failed\n"
+        self.assertTrue(ogds.comfy_log_sick("To see the GUI go to: http://127.0.0.1:8188\n" + bad))
+        self.assertFalse(ogds.comfy_log_sick(bad + "To see the GUI go to: http://127.0.0.1:8188\nPrompt executed\n"))
+        self.assertFalse(ogds.comfy_log_sick("CUDA out of memory"))
+        self.assertIn("restarting itself", ogds.comfy_error_text({"exception_message": "VBAR allocation failed\n"}))
+
+    def fix(self, d, open_=True, working=(False,), **keep):
+        """fix_comfy with everything around it faked. Answers (what it said, what it did)."""
+        mock, did, up, busy = unittest.mock, [], [open_], list(working)
+        os.makedirs(os.path.join(d, "logs"), exist_ok=True)
+        os.makedirs(os.path.join(d, "ComfyUI", "comfy"), exist_ok=True)
+        with open(os.path.join(d, "ComfyUI", "comfy", "cli_args.py"), "w") as f:
+            f.write('parser.add_argument("--disable-dynamic-vram")')
+
+        def stop():
+            did.append("stop"); up[0] = False
+
+        def start(_tier):
+            did.append(ogds.steady_args()); up[0] = True
+        with mock.patch.multiple(ogds, HERE=d, ROOT=d, stop_comfy=stop, start_engines=start, port_open=lambda p: up[0],
+                                 comfy_working=lambda: busy.pop(0) if len(busy) > 1 else busy[0], comfy_idle=lambda: up[0],
+                                 comfy_installed=lambda: True, forge_is_off=lambda: False, free_ollama_vram=lambda *a: [],
+                                 comfy_keep={"started_at": 1, "restarts": [], **keep}), \
+                mock.patch.dict(ogds.state, tier="ultra"), mock.patch.object(ogds.time, "sleep", lambda s: None):
+            return ogds.fix_comfy(1000.0, wait_s=0.05), did
+
+    def test_a_stuck_engine_restarts_the_steady_way(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.fix(d), (True, ["stop", ["--disable-dynamic-vram"]]))
+            self.assertEqual(self.fix(d, working=(True, True, False))[1][0], "stop")   # waits for a render, then restarts
+            self.assertEqual(self.fix(d, working=(True,)), (False, []))                # never cuts one off
+            self.assertEqual(self.fix(d, fixed_at=1001.0), (True, []))                 # someone already did it
+            now = ogds.time.time()
+            self.assertEqual(self.fix(d, fixes=[now, now, now]), (False, []))          # no endless restarts
+            with unittest.mock.patch.multiple(ogds, HERE=d, ROOT=d):
+                with open(os.path.join(d, "ComfyUI", "comfy", "cli_args.py"), "w") as f:
+                    f.write("")
+                self.assertEqual(ogds.steady_args(), [])                               # a ComfyUI that doesn't know the setting
+                os.utime(ogds.steady_file(), (1, 1))
+                self.assertEqual(ogds.steady_args(), [])
+
+    def test_the_keeper_gives_a_failed_job_time_to_read_why(self):
+        mock, fixed, keep = unittest.mock, [], {"started_at": 1, "restarts": []}
+        with mock.patch.multiple(ogds, comfy_installed=lambda: True, forge_is_off=lambda: False, port_open=lambda p: True,
+                                 comfy_sick=lambda: True, fix_comfy=fixed.append, comfy_keep=keep), mock.patch.dict(ogds.state, tier="ultra"):
+            for t in (100.0, 105.0, 115.0):
+                with mock.patch.object(ogds.time, "time", lambda t=t: t):
+                    ogds.comfy_keeper_tick()
+        self.assertEqual(fixed, [115.0])
+
+    def test_the_kit_waits_for_a_print(self):
+        busy = unittest.mock.Mock(**{"busy.return_value": True})
+        with unittest.mock.patch.object(ogds, "comfy_working", lambda: False):
+            with unittest.mock.patch.dict(ogds._print, desk=busy):
+                self.assertTrue(ogds.kit_must_wait())
+            with unittest.mock.patch.dict(ogds._print, desk=None):
+                self.assertFalse(ogds.kit_must_wait())
+
     def test_last_error_from_log(self):
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False, encoding="utf-8") as f:

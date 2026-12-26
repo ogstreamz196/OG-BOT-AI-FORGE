@@ -25,6 +25,20 @@ class StartRouting(unittest.TestCase):
         self.assertEqual(d.start({"make": PLAN, "session": "s"})[0], 200)
         self.assertEqual(seen["make"]["printer"], "h3c")
 
+    def test_a_stuck_engine_is_restarted_and_the_job_run_again(self):
+        """The owner, 26 Dec: two prints stopped on "VBAR allocation failed"."""
+        def go(answers, fixed):
+            desk, ran = og_print.PrintDesk.__new__(og_print.PrintDesk), []
+            desk.jobs, desk.log, desk.fix_engine = {"j": {}}, lambda *_: None, lambda since: fixed
+            desk._comfy_go = lambda *a: ran.append(1) or {"history": {}, "error": answers[len(ran) - 1]}
+            return desk._comfy_run("j", {}, "Building", lambda: False)["error"], len(ran)
+        bad = "VBAR allocation failed\n"
+        self.assertEqual(go(["", ""], True), ("", 1))
+        self.assertEqual(go([bad, ""], True), ("", 2))
+        self.assertEqual(go([bad, bad], True), (og_print.STUCK, 2))
+        self.assertEqual(go([bad, ""], False), (og_print.STUCK, 1))
+        self.assertEqual(go(["CUDA out of memory", ""], True), ("CUDA out of memory", 1))
+
     def test_a_plan_without_its_wrapper_still_goes_to_the_maker(self):
         # The Intel's job inbox sent the plan's fields at the top level before kit 1.9.35.
         d, seen = desk()
