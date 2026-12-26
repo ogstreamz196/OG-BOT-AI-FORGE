@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { pickModel } from "./orchestrator";
+import { autoCapNow, MAX_PARAMS_B, overAutoCap, pickModel, smallMachine, swapModel } from "./orchestrator";
 
 /**
  * Local AI model catalog + status. The studio ships with no weights — the user
@@ -66,6 +66,8 @@ type State = {
   installed: Record<string, ModelStatus>;
   /** active model driving the chat: a catalog id OR a raw Ollama tag, or null. */
   active: string | null;
+  /** The size limit of the PC it was picked on: a big model picked for the RTX 5080 isn't forced on the Intel. */
+  cap?: number;
   /** Raw model tags actually installed on the connected Ollama server (live truth). */
   live: string[];
   /** New lead models already switched to once (PROMOTE), so a later choice by hand is never overridden. */
@@ -118,8 +120,8 @@ let hydrated = false;
 function persist() {
   try {
     // Don't persist `live` — it is re-synced from the engine on connect.
-    const { installed, active, promoted } = state;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ installed, active, promoted }));
+    const { installed, active, cap, promoted } = state;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ installed, active, cap, promoted }));
   } catch {
     /* ignore */
   }
@@ -163,7 +165,7 @@ export const models = {
     delete next[id];
     set({ installed: next, active: state.active === id ? null : state.active });
   },
-  setActive: (id: string | null) => set({ active: id }),
+  setActive: (id: string | null) => set({ active: id, cap: autoCapNow() }),
   activeDef: (): ModelDef | null => MODEL_CATALOG.find((m) => m.id === state.active) ?? null,
   installedCount: () => Object.values(state.installed).filter((s) => s === "installed").length,
 
@@ -171,16 +173,14 @@ export const models = {
   live: () => state.live,
   liveCount: () => state.live.length,
   /**
-   * Record the real model list from the engine (/api/tags). If the active model
-   * is unset or no longer installed, auto-pick the best coding model so the chat
-   * always targets something that actually exists. Idempotent/no-op if unchanged.
+   * Record the real model list from the engine (/api/tags). If no model is chosen, auto-pick the best
+   * coding model. A choice stays when this PC hasn't got it (it's back after docking); `activeTag` uses the
+   * closest one meanwhile. On the small Intel nothing is stored, so its small coder never becomes the choice
+   * for beast mode. Idempotent/no-op if unchanged.
    */
   syncLive(names: string[]) {
     const sameList = names.length === state.live.length && names.every((n, i) => state.live[i] === n);
-    const activeStillValid =
-      state.active != null &&
-      (names.includes(state.active) || MODEL_CATALOG.some((m) => m.id === state.active));
-    let active = activeStillValid ? state.active : (pickModel("code", names) ?? state.active);
+    let active = state.active ?? (smallMachine() ? null : pickModel("code", names));
     let promoted = state.promoted;
     const promo = promotion(names, state.active, state.promoted);
     if (promo) ({ active, promoted } = promo);
@@ -189,13 +189,18 @@ export const models = {
   },
   /**
    * The raw tag to send to the engine for the active model: the live tag if the
-   * active id is one, else the catalog pull tag, else the first live model.
+   * active id is one and this PC runs it smoothly, else the closest one it has.
    */
   activeTag(): string | null {
     const a = state.active;
-    if (a && state.live.includes(a)) return a;
-    const def = MODEL_CATALOG.find((m) => m.id === a);
-    if (def) return def.pull;
+    const want = MODEL_CATALOG.find((m) => m.id === a)?.pull ?? a;
+    if (want && !state.live.length) return want;
+    if (want) {
+      const near = swapModel(want, state.live);
+      const forced = near === want && overAutoCap(want) && (state.cap ?? MAX_PARAMS_B) > autoCapNow();
+      const other = forced ? swapModel(want, state.live.filter((t) => t !== want)) : near;
+      if (other ?? near) return other ?? near;
+    }
     // Nothing chosen: the coder (qwen2.5-coder:14b first) rather than whatever is listed first.
     return pickModel("code", state.live) ?? state.live[0] ?? null;
   },

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { models } from "@/lib/models";
+import { setAutoCap } from "@/lib/orchestrator";
 
 const LIVE = ["llama3.2:3b", "qwen2.5-coder:32b", "deepseek-r1:8b", "nomic-embed-text"];
 
@@ -22,10 +23,36 @@ describe("models.syncLive", () => {
     expect(models.get().active).toBe("deepseek-r1:8b");
   });
 
-  it("re-picks when the active model is no longer installed", () => {
-    models.setActive("some-old-model:7b");
+  it("uses the closest model when the chosen one isn't on this PC, and keeps the choice", () => {
+    models.setActive("qwen2.5-coder:14b");
+    models.syncLive([...LIVE, "qwen2.5-coder:7b"]);
+    expect(models.activeTag()).toBe("qwen2.5-coder:7b");
     models.syncLive([...LIVE, "qwen2.5-coder:14b"]);
-    expect(models.get().active).toBe("qwen2.5-coder:14b");
+    expect(models.activeTag()).toBe("qwen2.5-coder:14b");
+  });
+
+  it("undocking to the Intel and back never loses the beast-mode choice", () => {
+    const beast = ["gpt-oss:20b", "qwen2.5-coder:14b", "qwen2.5-coder:3b"];
+    const intel = ["qwen2.5-coder:14b", "qwen2.5-coder:3b", "qwen3:4b"];
+    models.syncLive(beast);
+    expect(models.activeTag()).toBe("gpt-oss:20b");
+    models.setActive("qwen2.5-coder:14b"); // by hand, for the RTX 5080
+    setAutoCap(4);
+    models.syncLive(intel);
+    expect(models.activeTag()).toBe("qwen2.5-coder:3b"); // the Intel has the 14B, but not the strength
+    models.setActive("qwen2.5-coder:14b"); // picked on the Intel itself: the owner's call
+    expect(models.activeTag()).toBe("qwen2.5-coder:14b");
+    setAutoCap(undefined);
+    models.syncLive(beast);
+    expect(models.activeTag()).toBe("qwen2.5-coder:14b");
+    // A device first opened while undocked doesn't get stuck on the small coder.
+    models._reset();
+    setAutoCap(4);
+    models.syncLive(intel);
+    expect(models.activeTag()).toBe("qwen2.5-coder:3b");
+    setAutoCap(undefined);
+    models.syncLive(beast);
+    expect(models.activeTag()).toBe("gpt-oss:20b");
   });
 
   it("never auto-picks an embeddings model", () => {

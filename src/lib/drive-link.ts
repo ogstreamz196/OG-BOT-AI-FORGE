@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { connectors } from "./connectors";
-import { pickModel, setAutoCap } from "./orchestrator";
+import type { BrainView, CloudStatus, WorkerView } from "./brain-types";
+import { MAX_PARAMS_B, setAutoCap, swapModel } from "./orchestrator";
 import { listOllama, streamOllama } from "./mv-pipeline";
 
 /**
@@ -55,6 +56,10 @@ export type DriveStatus = {
   planner?: boolean;
   /** Kit 1.9.33: how much of the Claude plan is left (warn at 30% left). */
   claude_usage?: { left: number; window: string; resets_at: string; warn: boolean } | null;
+  /** Who is in charge, the small jobs the Intel does, and the owner's Claude and ChatGPT sign-ins (docs/INTERFACE_CONTRACT.md). */
+  brain?: BrainView | null;
+  worker?: WorkerView | null;
+  cloud?: CloudStatus | null;
   /** Kit 1.7.0: why other machines can't see this one ("not_paired", "key_rejected", ...). */
   remote_note?: string;
   /** Kit 1.8.0+: it updates itself from the app's repo (latest = newest it found). */
@@ -204,13 +209,9 @@ export function machinesFrom(
 }
 
 /**
- * Where the AI runs when several machines answer. The RTX 5080 always wins while it's docked,
- * so every machine (and the phone) uses the same beast-mode model; then this computer, then
- * the always-on Intel PC.
- */
-/**
  * The order work goes to. With the 5080 docked: the GPU machine first, then the Pocket 4, then the
- * Intel PC (the owner, 2026-12-16). Undocked: this computer first, else the always-on Intel PC.
+ * Intel PC (the owner, 2026-12-16). Undocked: the always-on Intel PC is in charge, also when the studio is open on the
+ * Pocket, which stays the fallback (the owner, 2026-12-26: "everything goes back to being intel in charge").
  * The first takes the work; the next ones are the helpers and failover, in this order. Pure + tested.
  */
 export function offloadOrder(found: Found[]): Found[] {
@@ -219,7 +220,7 @@ export function offloadOrder(found: Found[]): Found[] {
   const score = (f: Found) =>
     docked
       ? (gpu(f) ? 1000 : 0) + (f.id === "pocket" ? 10 : 0) + (f.id === "intel" ? 1 : 0)
-      : (f.here ? 100 : 0) + (f.id === "intel" ? 1 : 0);
+      : (f.id === "intel" ? 100 : 0) + (f.here ? 1 : 0);
   return [...found].sort((a, b) => score(b) - score(a));
 }
 
@@ -282,11 +283,13 @@ export function paramsB(tag: string): number | null {
 }
 export const QUICK_MAX_B = 4;
 const norm = (t: string) => (t.includes(":") ? t : `${t}:latest`);
+export { swapModel };
 
 /**
  * Where a chat call goes when the other machine is on the home Wi-Fi: small models (routing, Enhance, short
  * chat) go to it when it has the model, and so does any call while this machine is already busy with one.
- * Heavy models stay put. Never over the internet. Pure + tested.
+ * Heavy models stay put. Only ever to the Intel PC: with it in charge, the Pocket is only the fallback. Never over the
+ * internet. Pure + tested.
  */
 export function quickShareUrl(
   url: string,
@@ -294,7 +297,7 @@ export function quickShareUrl(
   l: Pick<DriveLink, "mode" | "base" | "helper" | "helperModels">,
   mainBusy: boolean,
 ): string | null {
-  if (!(l.mode === "local" || l.mode === "remote") || !l.base || !l.helper?.lan || !l.helperModels?.length || !model)
+  if (!(l.mode === "local" || l.mode === "remote") || !l.base || !l.helper?.lan || l.helper.id !== "intel" || !l.helperModels?.length || !model)
     return null;
   if (l.helper.base === l.base) return null;
   const from = `${l.base}/ollama/`;
@@ -682,36 +685,42 @@ export function installDriveFetch() {
     if (isGen) running.set(id, Date.now());
     const done = () => running.delete(id);
     try {
-      const res = await sendMain(input, init);
+      let res = await sendMain(input, init);
+      if (isGen && res.status === 404) {
+        // The PC in charge changed and it hasn't got that model: ask for its closest one.
+        const again = await otherModel({ url, remote: link.mode === "remote" }, init, [], link.status?.hardware?.max_params_b);
+        if (again !== init) res = await sendMain(input, again);
+      }
       if (!backup || ![502, 503, 504].includes(res.status)) return isGen ? tracked(res, done) : res;
       done();
     } catch (e) {
       done();
       if (!backup || (e instanceof DOMException && e.name === "AbortError")) throw e;
     }
+    const cap = link.peers?.find((p) => p.id === link.helper?.id)?.status.hardware?.max_params_b;
+    const there = link.helperModels;
     void resolveDrive();
-    return fetchWithAuth(backup.url, await backupInit(backup, init), backup.remote);
+    return fetchWithAuth(backup.url, await otherModel(backup, init, there, cap), backup.remote);
   };
 }
 
 /**
- * The other machine may not have the model the call asked for (the Intel PC keeps only small models), so a call that moves
- * there asks for that machine's closest model instead of failing with "model not found". Only when it moves.
+ * A machine may not have the model the call asked for (the Intel PC keeps only small models), so a call that ends up there
+ * asks for its closest model instead of failing with "model not found".
  */
-async function backupInit(backup: { url: string; remote: boolean }, init?: RequestInit): Promise<RequestInit | undefined> {
+async function otherModel(to: { url: string; remote: boolean }, init: RequestInit | undefined, there?: string[], cap?: number): Promise<RequestInit | undefined> {
   const model = modelOf(init);
-  if (!model || !/\/api\/(chat|generate)(\?|$)/.test(backup.url)) return init;
-  let there = link.helperModels;
+  if (!model || !/\/api\/(chat|generate)(\?|$)/.test(to.url)) return init;
   if (!there?.length) {
     try {
-      const tags = backup.url.replace(/\/api\/(chat|generate).*$/, "/api/tags");
-      const r = await fetchWithAuth(tags, { signal: AbortSignal.timeout(4000) }, backup.remote);
+      const tags = to.url.replace(/\/api\/(chat|generate).*$/, "/api/tags");
+      const r = await fetchWithAuth(tags, { signal: AbortSignal.timeout(4000) }, to.remote);
       there = r.ok ? ((await r.json()) as { models?: { name?: string }[] }).models?.map((m) => String(m.name ?? "")).filter(Boolean) : [];
     } catch {
       return init;
     }
   }
-  const swap = swapModel(model, there ?? []);
+  const swap = swapModel(model, there ?? [], cap || MAX_PARAMS_B);
   if (!swap || swap === model) return init;
   try {
     return { ...init, body: JSON.stringify({ ...(JSON.parse(init!.body as string) as object), model: swap }) };
@@ -733,20 +742,6 @@ export async function streamOllamaAnyModel(o: Parameters<typeof streamOllama>[0]
     if (!swap || swap === o.model) throw e;
     return streamOllama({ ...o, model: swap });
   }
-}
-
-/**
- * The model to ask a machine for when it may not have `model`: the same one if it's there, else the biggest installed model
- * of the same family (qwen2.5:14b → qwen2.5:7b), else its best general model; null when it has none. Pure + tested.
- */
-export function swapModel(model: string, installed: string[]): string | null {
-  const chat = installed.filter((m) => !/embed/i.test(m));
-  if (!chat.length) return null;
-  const hit = chat.find((m) => norm(m) === norm(model));
-  if (hit) return hit;
-  const family = model.split(":")[0]!;
-  const kin = chat.filter((m) => m.split(":")[0] === family).sort((a, b) => (paramsB(b) ?? 0) - (paramsB(a) ?? 0));
-  return kin[0] ?? pickModel("flagship", chat) ?? chat[0]!;
 }
 
 async function sendMain(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -789,6 +784,9 @@ async function fetchWithAuth(url: string, init: RequestInit | undefined, remote:
 export function peerFetch(peer: Pick<Peer, "base" | "remote">, path: string, init?: RequestInit) {
   return fetchWithAuth(`${peer.base}${path}`, init, peer.remote);
 }
+
+/** `fetch` for one machine's full addresses, signed in the same way. */
+export const fetchFor = (peer: Pick<Peer, "remote">) => ((url: string, init?: RequestInit) => fetchWithAuth(url, init, peer.remote)) as typeof fetch;
 
 /** What other machines need to see this one, in plain words (null when it's fine). */
 export function visibilityProblem(s: DriveStatus | null | undefined): string | null {
