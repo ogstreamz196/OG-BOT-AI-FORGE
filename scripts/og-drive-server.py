@@ -2002,6 +2002,11 @@ def make_handler(cfg: dict, lan: bool = False):
                     p = planner()
                     self.reply(*(p.plan(self.body_json()) if p else (503, {"error": "The planner isn't on this computer yet"})))
                 return
+            if path == "/og/cloud" and self.command == "POST":
+                if self.allowed():
+                    c = None if forge_is_off() else cloud()
+                    self.reply(*(c.ask(self.body_json(400_000)) if c else (503, {"error": "Claude and ChatGPT aren't available here while the Forge is off"})))
+                return
             if path == "/og/work" or path.startswith("/og/work/"):
                 if self.allowed():
                     self.work_route(path)
@@ -2396,6 +2401,7 @@ def status_body() -> dict:
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
             "beast": state["tier"] == "ultra",
             "brain": part_view("og_brain"),    # who's in charge (docs/INTERFACE_CONTRACT.md)
+            "cloud": cloud_view(),             # Claude and ChatGPT on the owner's plans
             "worker": part_view("og_worker"),  # small jobs on the Intel
             "planner": planner_ready(),  # kit 1.9.32: Claude can plan Create ideas here (og_plan.py)
             "claude_usage": claude_usage(),  # kit 1.9.33: warn at 30% of the Claude plan left
@@ -3012,7 +3018,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "og_inbox.py", "og_brain.py", "og_worker.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "og_inbox.py", "og_brain.py", "og_worker.py", "og_cloud.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -3499,6 +3505,49 @@ def worker():
     if lan_me() != "intel":
         return None
     return kit_part("og_worker", lambda m: m.Worker(worker_ask, engine_thinking, worker_models, log=log))
+
+
+def cloud():
+    """Claude and ChatGPT on the owner's own plans (og_cloud.py; never anything that costs extra). It uses og_plan.py too."""
+    return kit_part("og_cloud", lambda m: m.Cloud(log=log)) if planner() else None
+
+
+def cloud_view() -> dict | None:
+    c = cloud()
+    return c.status() if c else None
+
+
+SIGN_IN_BATS = {"claude": "SIGN IN TO CLAUDE.bat", "chatgpt": "SIGN IN TO CHATGPT.bat"}
+
+
+def sign_in_files(desk: str, view: dict, text) -> list[str]:
+    """Put a one-click sign-in file on the desktop for each AI that isn't signed in with a plan here, and take ours away once it
+    is. Returns the names written now. Tested."""
+    new = []
+    for who, name in SIGN_IN_BATS.items():
+        path, v = os.path.join(desk, name), view.get(who) or {}
+        if v.get("ready"):
+            if os.path.exists(path):
+                os.remove(path)
+        elif not os.path.exists(path) and re.search("sign-in file", str(v.get("note"))):
+            with open(path, "w", encoding="ascii", newline="\r\n") as f:
+                f.write(text(who))
+            new.append(name)
+    return new
+
+
+def sign_in_loop() -> None:
+    """Every 5 minutes, on Windows: the sign-in files, until each AI is signed in on this PC."""
+    while True:
+        time.sleep(60)
+        try:
+            view = cloud_view()
+            if view and not forge_is_off():
+                for name in sign_in_files(desktop_dir(), view, kit_module("og_cloud").sign_in_bat):
+                    log(f"On this desktop: {name}. Run it once to use the plan you already have.")
+        except Exception as e:  # noqa: BLE001
+            log(f"Sign-in files: {type(e).__name__}")
+        time.sleep(240)
 
 
 def worker_loop() -> None:
@@ -5700,6 +5749,8 @@ def main() -> None:
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=brain_loop, daemon=True).start()
     threading.Thread(target=worker_loop, daemon=True).start()
+    if IS_WIN:
+        threading.Thread(target=sign_in_loop, daemon=True).start()
     threading.Thread(target=idle_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
