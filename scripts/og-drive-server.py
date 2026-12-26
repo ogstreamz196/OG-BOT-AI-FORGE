@@ -3449,6 +3449,8 @@ def inbox_send_video(q, job: dict, peer: dict, key: str) -> str:
 
 VIDEO_PULL_EVERY_S = 600
 _video_pull = {"at": 0.0}
+VIDEO_ANSWER_AGAIN_S = 24 * 3600  # GitHub refused the answer (the key may not write to issues): the next try
+_video_quiet: dict[int, float] = {}
 FORGE_REPO = "ogstreamz196/OG-BOT-AI-FORGE"
 
 
@@ -3475,6 +3477,8 @@ def video_pull(q, token: str | None, api=None, fetch=None) -> int:
         if not path:
             continue
         n = int(issue["number"])
+        if time.time() < _video_quiet.get(n, 0.0) and q.has_source(f"gh-{n}"):
+            continue  # it's queued already; only the answer on GitHub was refused
         ref = mod.video_ref(issue)
         get = fetch or (lambda p, _r=ref: fetch_bytes(f"https://raw.githubusercontent.com/{FORGE_REPO}/{_r}/{p}"))
         if q.has_source(f"gh-{n}"):
@@ -3494,7 +3498,8 @@ def video_pull(q, token: str | None, api=None, fetch=None) -> int:
             api("POST", f"/issues/{n}/comments", {"body": text})
             api("PATCH", f"/issues/{n}", {"state": "closed"})
         except Exception as e:  # noqa: BLE001
-            log(f"Video inbox: couldn't answer issue #{n} ({type(e).__name__})")
+            _video_quiet[n] = time.time() + VIDEO_ANSWER_AGAIN_S
+            log(f"Video inbox: GitHub didn't take the answer on issue #{n} ({getattr(e, 'code', type(e).__name__)}). The video itself isn't affected.")
     if added:
         log(f"Video inbox: {added} video job(s) from GitHub")
     return added
