@@ -1,7 +1,10 @@
 import os
 """Self-test for og-drive-server.py:  python test_og_drive_server.py"""
-import importlib.util, json, os, shutil, tempfile, unittest
+import importlib.util, json, os, shutil, sys, tempfile, unittest
 from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testkit  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("ogds", os.path.join(os.path.dirname(__file__), "og-drive-server.py"))
 ogds = importlib.util.module_from_spec(spec); spec.loader.exec_module(ogds)
@@ -643,7 +646,7 @@ class BeastTuneTests(unittest.TestCase):
         def put(size, *parts):
             p = os.path.join(d, *parts); os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "wb") as f:
-                f.truncate(size)
+                testkit.grow(f, size)
         put(9000, "pagefile.sys"); put(5000, "Program Files", "Big App", "deep", "a.bin"); put(100, "Program Files", "Small", "b")
         put(7000, "Users", "some person", "Documents", "secret plans", "x.doc"); put(3000, "Users", "other person", "y")
         put(4000, "Users", "some person", "AppData", "Local", "Temp", "z", "t")
@@ -1525,6 +1528,26 @@ class HomeLinkTests(unittest.TestCase):
         self.assertIsNone(ogds.parse_beacon(b'{"og":"forge","id":"../x","port":1}', "1.2.3.4", "pocket"))
         self.assertIsNone(ogds.parse_beacon(b'{"og":"other","id":"intel","port":1}', "1.2.3.4", "pocket"))
 
+    def test_hello_says_who_leads(self):
+        p = ogds.parse_beacon(ogds.beacon_body("pocket", [], "", {"gpu": True, "off": False, "leader": "pocket"}), "1.2.3.4", "intel")
+        self.assertEqual((p["gpu"], p["off"], p["leader"]), (True, False, "pocket"))
+        old = ogds.parse_beacon(ogds.beacon_body("pocket", []), "1.2.3.4", "intel")  # an older kit
+        self.assertEqual((old["gpu"], old["off"], old["leader"]), (None, None, None))
+        bad = ogds.parse_beacon(ogds.beacon_body("pocket", [], None, {"gpu": 1, "off": "no", "leader": "me"}), "1.2.3.4", "intel")
+        self.assertEqual((bad["gpu"], bad["off"], bad["leader"]), (None, None, None))
+
+    def test_card_here(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        with mock.patch.object(ogds, "find_exe", return_value="nvidia-smi"):
+            self.assertTrue(ogds.card_here(lambda *a, **k: NS(stdout="NVIDIA GeForce RTX 5080, 16303, 600.1\n")))
+            self.assertFalse(ogds.card_here(lambda *a, **k: NS(stdout="No devices were found\n")))
+            def slow(*a, **k):
+                raise TimeoutError
+            self.assertIsNone(ogds.card_here(slow))  # a busy card isn't an undocked one
+        with mock.patch.object(ogds, "find_exe", return_value=None):
+            self.assertFalse(ogds.card_here())
+
     def test_home_addresses(self):
         for ip in ("192.168.1.5", "10.0.0.2", "172.20.1.1"):
             self.assertTrue(ogds.private_ip(ip), ip)
@@ -2127,7 +2150,7 @@ class PrintDeskTests(unittest.TestCase):
         for sub, name, _url, size, _sha in ogp.MODELS:  # everything but the photo editor: that waits for its button
             p = os.path.join(self.desk.comfy, "models", sub, name); os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "wb") as f:
-                f.truncate(size)
+                testkit.grow(f, size)
         st = self.desk.status()
         self.assertTrue(st["models"]); self.assertFalse(st["edit"]); self.assertAlmostEqual(st["missing_gb"], 16.1, 1)
         self.assertFalse(self.desk.unfinished())

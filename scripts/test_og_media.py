@@ -10,6 +10,7 @@ import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import og_media as m  # noqa: E402
+import testkit  # noqa: E402
 
 
 class Comfy:
@@ -164,7 +165,7 @@ class Models(unittest.TestCase):
             tick(1)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "wb") as f:
-                f.truncate(size)
+                testkit.grow(f, size)
             self.got.append(os.path.basename(path))
         self.desk = m.MediaDesk(self.here, self.root, lambda *_: None, download=download, gate=lambda: self.why)
         os.makedirs(os.path.dirname(self.desk.python))

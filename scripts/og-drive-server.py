@@ -2002,6 +2002,10 @@ def make_handler(cfg: dict, lan: bool = False):
                     p = planner()
                     self.reply(*(p.plan(self.body_json()) if p else (503, {"error": "The planner isn't on this computer yet"})))
                 return
+            if path == "/og/work" or path.startswith("/og/work/"):
+                if self.allowed():
+                    self.work_route(path)
+                return
             if path == "/og/queue" or path.startswith("/og/queue/"):
                 if self.allowed():
                     self.queue_route(path)
@@ -2055,6 +2059,18 @@ def make_handler(cfg: dict, lan: bool = False):
             self.reply(404, {"error": "not found"})
 
         do_GET = do_POST = do_DELETE = route
+
+        def work_route(self, path: str):
+            """Small jobs on the Intel: POST /og/work, GET and DELETE /og/work/<id> (og_worker.py)."""
+            w, wid = worker(), path.rsplit("/", 1)[1] if path.count("/") == 3 else None
+            if w is None or forge_is_off():
+                self.reply(503, {"error": "Small jobs run on the Intel, with the Forge on"})
+            elif self.command == "POST" and wid is None:
+                self.reply(*w.add(self.body_json()))
+            elif self.command in ("GET", "DELETE") and wid:
+                self.reply(*(w.get(wid) if self.command == "GET" else w.cancel(wid)))
+            else:
+                self.reply(404, {"error": "not found"})
 
         def queue_route(self, path: str):
             """Job inbox (kit 1.9.31): GET /og/queue, POST /og/queue {kind, title, session, photos, make},
@@ -2379,6 +2395,8 @@ def status_body() -> dict:
             "comfy": {"state": comfy_state(), "error": comfy_last_error() if comfy_state() == "crashed" else ""},
             "apps": state.get("apps"),  # OG BOT's signal engine and copy bot (refreshed every minute)
             "beast": state["tier"] == "ultra",
+            "brain": part_view("og_brain"),    # who's in charge (docs/INTERFACE_CONTRACT.md)
+            "worker": part_view("og_worker"),  # small jobs on the Intel
             "planner": planner_ready(),  # kit 1.9.32: Claude can plan Create ideas here (og_plan.py)
             "claude_usage": claude_usage(),  # kit 1.9.33: warn at 30% of the Claude plan left
             "online": state["online"], "public_url": state["public_url"], "registered": state["registered"],
@@ -2994,7 +3012,7 @@ def update_models() -> None:
 
 # ── 5. the kit updates itself (from kit 1.8.0: no more re-running the setup) ─────
 KIT_RAW = "https://raw.githubusercontent.com/ogstreamz196/OG-BOT-AI-FORGE/main/scripts/"
-KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "og_inbox.py", "launch-hub.bat", "start_ollama.bat",
+KIT_FILES = ["og-drive-server.py", "og_self_repair.py", "og_print.py", "og_jobs.py", "og_clear.py", "og_queue.py", "og_plan.py", "og_media.py", "og_printtest.py", "og_inbox.py", "og_brain.py", "og_worker.py", "launch-hub.bat", "start_ollama.bat",
              "install-autostart.bat", "uninstall-autostart.bat", "drive-watcher.ps1", "get-comfy-models.bat"]
 KIT_CHECK_S = 30 * 60
 HEARTBEAT_S = 5 * 60
@@ -3362,6 +3380,136 @@ def inbox_ready(st: dict) -> str:
     if not isinstance(st, dict) or st.get("tier") != "ultra" or st.get("forge_off"):
         return ""
     return "ready" if (st.get("services") or {}).get("comfyui") else "start"
+
+
+# ── one brain across both PCs (docs/INTERFACE_CONTRACT.md, og_brain.py + og_worker.py) ──
+BRAIN_EVERY_S = 5
+WORKER_CPU_MAX = 60       # % of the whole processor: above this somebody else is working (the signal engine, the owner)
+WORKER_ENGINE_QUIET_S = 15  # after the signal engine's model last answered
+_parts: dict = {}
+_parts_lock = threading.Lock()
+_dock_now = threading.Event()  # the brain saw the card come or go: dock_loop looks at once
+
+
+def kit_part(name: str, make):
+    """One object from a kit file, made once and tried again every 5 minutes when it can't be had. None meanwhile."""
+    with _parts_lock:
+        p = _parts.setdefault(name, {"it": None, "retry": 0.0})
+        if p["it"] is None and time.time() >= p["retry"]:
+            try:
+                p["it"] = make(kit_module(name))
+            except Exception as e:  # noqa: BLE001
+                p["retry"] = time.time() + 300
+                log(f"{name} isn't available: {e}")
+        return p["it"]
+
+
+def brain():
+    return kit_part("og_brain", lambda m: m.Brain(lan_me(), log=log))
+
+
+def part_view(name: str) -> dict | None:
+    """A part's own view for /og/status, when it's running."""
+    it = (_parts.get(name) or {}).get("it")
+    return it.view() if it else None
+
+
+def card_here(run=subprocess.run) -> bool | None:
+    """Is the RTX 5080 docked right now? None when nvidia-smi didn't answer (busy card): keep what was known. Tested."""
+    smi = find_exe("nvidia-smi", r"C:\Windows\System32\nvidia-smi.exe")
+    if not smi:
+        return False
+    try:
+        r = run([smi, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=8, creationflags=0x08000000 if IS_WIN else 0)
+    except Exception:  # noqa: BLE001
+        return None
+    return choose_tier(parse_nvidia_smi(r.stdout or "")) == "ultra"
+
+
+def brain_step() -> dict | None:
+    """Who's in charge, from what's true now. Also called when a hello changes something."""
+    b = brain()
+    return b.update(state["tier"] == "ultra" if state.get("docked") is None else state["docked"], forge_is_off(), lan_live()) if b else None
+
+
+def brain_loop() -> None:
+    """Every 5 s. The dock is looked at here too, so an undock is noticed in seconds; not while the owner plays."""
+    while True:
+        try:
+            if lan_me() == "pocket" and not forge_is_off():
+                seen = card_here()
+                if seen is not None:
+                    state["docked"] = seen
+                    if seen != (state["tier"] == "ultra"):
+                        _dock_now.set()
+            brain_step()
+        except Exception as e:  # noqa: BLE001
+            log(f"One brain: {type(e).__name__}")
+        time.sleep(BRAIN_EVERY_S)
+
+
+def engine_thinking() -> bool:
+    """Should the Intel's small jobs wait? The signal engine always goes first."""
+    if forge_is_off():
+        return True
+    now = time.time()
+    if now - ollama_model_used(now, (engine_live() or {}).get("ai")) < WORKER_ENGINE_QUIET_S:
+        return True
+    a = _cpu_times()
+    time.sleep(0.5)
+    b = _cpu_times()
+    return bool(a and b and b[1] > a[1] and 100 * (1 - (b[0] - a[0]) / (b[1] - a[1])) > WORKER_CPU_MAX)
+
+
+def ollama_model_used(now: float, ai) -> float:
+    """When the signal engine's own model last answered, 0 when unknown."""
+    model = ai.get("model") if isinstance(ai, dict) else None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/ps", timeout=5) as r:
+            ends = [str(m.get("expires_at", "")) for m in json.load(r).get("models", []) if model and m.get("name") == model]
+        import datetime
+        at = datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", ends[0]).replace("Z", "+00:00")).timestamp() - 86400
+        return at if 0 <= now - at < 86400 else 0.0
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def worker_models() -> list[str]:
+    with urllib.request.urlopen(f"http://127.0.0.1:{OLLAMA_PORT}/api/tags", timeout=10) as r:
+        return [str(m.get("name")) for m in json.load(r).get("models", []) if m.get("name")]
+
+
+def worker_ask(model: str, messages: list, max_tokens: int, schema) -> str:
+    """One small answer. Half the processor and gone from memory after 5 minutes: the signal engine's model stays loaded."""
+    body = {"model": model, "messages": messages, "stream": False, "keep_alive": "5m",
+            "options": {"num_predict": max_tokens, "num_ctx": 8192, "num_thread": max(2, (os.cpu_count() or 8) // 2)}}
+    if model.startswith("qwen3"):
+        body["think"] = False
+    if schema:
+        body["format"] = schema
+    req = urllib.request.Request(f"http://127.0.0.1:{OLLAMA_PORT}/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return str((json.load(r).get("message") or {}).get("content") or "")
+
+
+def worker():
+    """The small jobs, on the Intel only (it never has the RTX 5080)."""
+    if lan_me() != "intel":
+        return None
+    return kit_part("og_worker", lambda m: m.Worker(worker_ask, engine_thinking, worker_models, log=log))
+
+
+def worker_loop() -> None:
+    while True:
+        try:
+            w = worker()
+            if w and w.view()["waiting"]:
+                w.tick()
+        except Exception as e:  # noqa: BLE001
+            log(f"Small jobs: {type(e).__name__}")
+        time.sleep(1 if lan_me() == "intel" else 60)
 
 
 def inbox_gpu() -> str | None:
@@ -4176,9 +4324,10 @@ def lan_check(key: str, header: str | None, method: str, path: str, body: bytes 
     return True
 
 
-def beacon_body(me: str, trusts: list[str], card: str | None = None) -> bytes:
+def beacon_body(me: str, trusts: list[str], card: str | None = None, more: dict | None = None) -> bytes:
+    """`more`: who's in charge as this machine sees it (og_brain.py: gpu, off, leader)."""
     return json.dumps({"og": "forge", "v": 1, "id": me, "port": LAN_PORT, "kit": VERSION,
-                       "trusts": sorted(trusts)[:8], "card": card}).encode()
+                       "trusts": sorted(trusts)[:8], "card": card, **(more or {})}).encode()
 
 
 def parse_beacon(data: bytes, ip: str, me: str) -> dict | None:
@@ -4194,7 +4343,9 @@ def parse_beacon(data: bytes, ip: str, me: str) -> dict | None:
         return None
     trusts = [t for t in (b.get("trusts") or []) if isinstance(t, str) and LAN_ID.fullmatch(t)][:8]
     card = b.get("card")
-    return {"id": pid, "ip": ip, "port": port, "kit": str(b.get("kit", ""))[:16], "trusts": trusts,
+    said = {k: b[k] if isinstance(b.get(k), bool) else None for k in ("gpu", "off")}  # None: an older kit
+    said["leader"] = b["leader"] if b.get("leader") in ("pocket", "intel") else None
+    return {**said, "id": pid, "ip": ip, "port": port, "kit": str(b.get("kit", ""))[:16], "trusts": trusts,
             "card": None if card is None else card if card in ("", *CARD_WHY) else CARD_WHY[2]}
 
 
@@ -4370,8 +4521,11 @@ def lan_beacon_loop(cfg: dict) -> None:
                         continue
                     p["at"] = time.time()
                     with _lan_lock:
-                        new = p["id"] not in lan_peers or lan_peers[p["id"]]["ip"] != ip
+                        old = lan_peers.get(p["id"]) or {}
+                        new = old.get("ip") != ip
                         lan_peers[p["id"]] = p
+                    if any(old.get(k) != p[k] for k in ("gpu", "off", "leader")):
+                        brain_step()  # the other PC was docked, undocked or put in game mode: don't wait for the next look
                     if new:
                         log(f"Home Wi-Fi: found {p['id']} at {ip}")
                         try:
@@ -4391,8 +4545,9 @@ def lan_beacon_loop(cfg: dict) -> None:
     while True:
         try:
             d = lan_load()
-            said = state.get("card")
-            body = beacon_body(lan_me(), list(d["trust"]), said)
+            b = brain()
+            said, told = state.get("card"), b.hello() if b else None
+            body = beacon_body(lan_me(), list(d["trust"]), said, told)
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             for ip in hello_targets(d["seen"]):
@@ -4405,8 +4560,9 @@ def lan_beacon_loop(cfg: dict) -> None:
             pass
         for _ in range(LAN_BEACON_S // 2):
             time.sleep(2)
-            if state.get("card") != said:
-                break  # a render started or ended: say so at once
+            if state.get("card") != said or (b and (b.hello() != told or any(
+                    p["leader"] and p["leader"] != b.hello()["leader"] for p in lan_live()))):
+                break  # a render started or ended, or who's in charge changed: say so at once
 
 
 _pushed: dict[str, float] = {}
@@ -4586,8 +4742,10 @@ def dock_loop(cfg: dict) -> None:
     """The RTX 5080 comes and goes with the Pocket 4's dock: re-check every minute so the studio
     shows the GPU live, and start ComfyUI as soon as it's docked."""
     while True:
-        time.sleep(60)
+        _dock_now.wait(60)
+        _dock_now.clear()
         if forge_is_off():
+            time.sleep(5)
             continue  # game mode: no hardware checks or restarts while you play
         try:
             hw = scan_hardware(quiet=True)
@@ -5540,6 +5698,8 @@ def main() -> None:
     threading.Thread(target=pocket_tidy, daemon=True).start()
     threading.Thread(target=online_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=dock_loop, args=(cfg,), daemon=True).start()
+    threading.Thread(target=brain_loop, daemon=True).start()
+    threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=idle_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=comfy_watch_loop, daemon=True).start()
     threading.Thread(target=comfy_keeper_loop, daemon=True).start()
