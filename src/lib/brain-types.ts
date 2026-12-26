@@ -15,6 +15,7 @@ export type WorkItem = { id: string; state: "waiting" | "working" | "done" | "fa
 
 export type CloudWho = "claude" | "chatgpt";
 export type CloudWhy = "plan" | "second_opinion" | "local_failed";
-export type CloudStatus = Record<CloudWho, { ready: boolean; spent_usd: number }> & { cap_usd: number };
-export type CloudAsk = { prompt: string; why: CloudWhy; system?: string; max_tokens?: number; schema?: unknown; signal?: AbortSignal };
-export type CloudAnswer = { text: string; model: string; usd: number; spent_usd: number };
+/** On the owner's own plans only: nothing here can cost extra. `low`: little of the plan's allowance is left. */
+export type CloudStatus = Record<CloudWho, { ready: boolean; low: boolean; note: string }>;
+export type CloudAsk = { prompt: string; why: CloudWhy; system?: string; schema?: unknown; signal?: AbortSignal };
+export type CloudAnswer = { text: string; who: CloudWho; ms: number };

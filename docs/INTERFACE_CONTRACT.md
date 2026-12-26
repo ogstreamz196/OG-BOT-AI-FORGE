@@ -11,7 +11,10 @@ claude and chatgpt." Types for the studio: `src/lib/brain-types.ts`. Change this
 - The OG SIGNAL ENGINE stays on the Intel, whoever leads. Nothing here stops, restarts, slows or reconfigures it.
 - A job runs once. Every start carries a `request` id; the GPU machine ignores one it has already started.
 - Local models first. Claude and ChatGPT only for: a big plan, a second opinion the owner asks for, or a local model that failed.
-- Paid use stops at the cap (US$1 a day each). If spend can't be counted, nothing is sent (fail closed).
+- **No extra cost, ever** (the owner, 2026-12-26: "i dont pay anything more then im currenty paying"). Claude and ChatGPT run only
+  through their own programs on the owner's PCs (Claude Code, Codex), signed in to the plans the owner already has. No API keys, no
+  credits, no pay-per-use service. Any API-key variable is removed before either program starts. When a plan's allowance is low or
+  used up, it's skipped and the local models carry on.
 - Never sent to a cloud AI: photos, files, trading data, keys, sign-ins, addresses of the PCs. Text a job needs, nothing else.
 - FORGE OFF (game mode) still means no AI work on that machine.
 - An older kit on the other PC must keep working: every new field is optional to the reader.
@@ -22,7 +25,7 @@ claude and chatgpt." Types for the studio: `src/lib/brain-types.ts`. Change this
 | A leader | `scripts/og_brain.py`, `scripts/test_og_brain.py` |
 | B job list | `scripts/og_queue.py`, `scripts/og_jobs.py`, `scripts/test_og_queue.py`, `scripts/test_og_shared_queue.py` |
 | C Intel worker | `scripts/og_worker.py`, `scripts/test_og_worker.py` |
-| D cloud | `hub/forge-ai/index.ts`, `docs/sql/forge_ai_spend.sql`, `src/lib/cloud-ai.ts`, `src/test/cloud-ai.test.ts`, `scripts/og_plan.py`, `scripts/test_og_plan.py` |
+| D cloud | `scripts/og_plan.py`, `scripts/test_og_plan.py`, `scripts/og_cloud.py`, `scripts/test_og_cloud.py`, `src/lib/cloud-ai.ts`, `src/test/cloud-ai.test.ts` |
 | E picker + screens | everything else under `src/` that it needs, plus `src/lib/brain.ts`, `src/test/brain.test.ts` |
 | Joining | `scripts/og-drive-server.py`, `scripts/kit-version.json`, `AGENTS.md`, `TODO.md`, this file |
 
@@ -73,16 +76,22 @@ class Worker:
 ```
 Kinds: `sort`, `title`, `prompt`, `alt`, `text`, `json`. States: waiting, working, done, failed, cancelled. Models up to 4B only.
 
-## D. Cloud
-Hub function `forge-ai` (same sign-in check, origins and style as `hub/forge-meshy`). Secrets: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`.
-- `POST {action:"status"}` -> `{claude:{ready,spent_usd}, chatgpt:{ready,spent_usd}, cap_usd}` (never says more about a key than ready true/false)
-- `POST {action:"ask", who:"claude"|"chatgpt", system?, prompt, max_tokens?, schema?, why:"plan"|"second_opinion"|"local_failed"}` -> `{text, model, usd, spent_usd}`
-- 402 `{error, capped:true}` at the cap; 503 when the key isn't in Secrets.
-`og_plan.py`: `find_setup` keeps the CoDUB file first, then a Claude Code installed on this PC with its own sign-in (path only; the
-sign-in file is never opened, only seen to exist). `sign_in_bat() -> str`: the one-click desktop file that installs Claude Code if it's missing and signs in.
-`src/lib/cloud-ai.ts`: `cloudStatus()`, `askCloud(who, opts)`, `cloudOn(who)`, `setCloudOn(who, on)` (on by default, kept in localStorage).
+## D. Claude and ChatGPT, on the owner's plans only
+`scripts/og_cloud.py`, run by the drive server on whichever PC is signed in:
+```python
+class Cloud:
+    def __init__(self, log=print, run=subprocess.run, clock=time.time, claude=None): ...   # claude: og_plan.find_setup
+    def status(self) -> dict     # {"claude": {"ready": bool, "low": bool, "note": str}, "chatgpt": {...}} ; cached, never slow -> /og/status `cloud`
+    def ask(self, body) -> tuple[int, dict]   # POST /og/cloud {who, prompt, system?, schema?, why} -> {text, who, ms}
+def sign_in_bat(who) -> str      # one-click desktop file: installs the official program if it's missing, opens its own sign-in
+```
+- Claude: `claude -p` without tools, one turn. ChatGPT: `codex exec`, read-only, nothing kept, in an empty folder.
+- Only a ChatGPT/Claude *plan* sign-in counts as ready. An API-key sign-in is never used. Sign-in files are never opened, only seen to exist,
+  or the program's own status command is asked.
+- 429 `{error, low:true}` when the plan's allowance is used up; 503 when that PC isn't signed in. One ask at a time per PC.
+`src/lib/cloud-ai.ts`: `cloudStatus(peers)`, `askCloud(who, opts)` (finds the signed-in PC), `cloudOn(who)`, `setCloudOn(who, on)` (on by default).
 
 ## E. Picker and screens
 `src/lib/brain.ts`: `brainOf(link)` (the leader's view, from whichever PC answers), `whoDoes(task, ctx) -> {where:"leader"|"worker"|"wait"|"claude"|"chatgpt", why}`,
 `askWorker(peer, body)`. Undocked, AI chat goes to the Intel; heavy media goes to its list (`/og/queue`) with "It starts when the RTX 5080 is docked".
-Settings -> Machines: who's in charge and why, jobs waiting, Claude and ChatGPT switches with today's spend. Existing look and components only.
+Settings -> Machines: who's in charge and why, jobs waiting, Claude and ChatGPT switches (ready, needs sign-in, or allowance low). Existing look and components only.
