@@ -11,6 +11,8 @@ import re
 import shutil
 import threading
 import time
+import urllib.error
+import uuid
 
 JOBS_MAX = 200
 VIEW_MAX = 120
@@ -21,6 +23,14 @@ JOB_STATES = ("running", "done", "failed", "stopped", "interrupted")
 # Over: only a new, separately identified attempt (a new print-desk check) opens a finished or failed job again, and
 # nothing opens a stopped one. "interrupted" is not over: the studio or the computer can still pick it back up (Forge #54).
 JOB_OVER = ("done", "failed", "stopped")
+# How a card or a machine that went away shows in a job's error, and how it shows even when nobody saw it leave.
+ENGINE_LOST = re.compile(r"image engine (stopped|kept stopping|got stuck)|took over 40 minutes|graphics driver|cuda|nvidia|refused|forcibly closed|connection|"
+                         r"Remote end closed|timed out|WinError 1\d{4}", re.I)
+CARD_LOST = re.compile(r"gpu is lost|no cuda gpus|device\W{0,3}(was |is |has been )?(lost|removed|disconnected)|not compiled with cuda", re.I)
+OUT_OF_MEMORY = re.compile(r"out of memory|OutOfMemory", re.I)  # says CUDA too, but it's the job's own
+RUN_LOST = "The image engine stopped before it was finished."
+CARD_WORD_S = 60     # an engine error may come this long before anyone sees that the card has gone
+NO_WORD_S = 86400    # a handed-over job nobody has heard of for this long
 JOB_SID = re.compile(r"[A-Za-z0-9-]{6,64}")
 PRINT_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 
@@ -45,17 +55,45 @@ def run_outcome(entry: dict | None, kind: str, error_text=lambda d: str(d.get("e
     return "done", files[:24], ""
 
 
+def outcome(j: dict | None, now: float | None = None) -> tuple[str, str]:
+    """How a job of the shared list ended, from its entry in the job history: ("done" | "failed" | "cut_off", error), or
+    ("", "") while it isn't over. "cut_off" is a machine or card that went away; a real render error is "failed". Unknown
+    is never "cut_off": a laptop out of the house may still be at it, and a second start would make it twice. Pure + tested."""
+    if not j or j.get("checking") and not j.get("print"):
+        return "", ""
+    state, err = j.get("state"), str(j.get("error") or "")
+    if state == "done" or j.get("kind") == "print" and j.get("print"):  # its colours may still be on the way
+        return "done", ""
+    if state == "stopped":
+        return "failed", "Stopped."
+    if state == "interrupted":  # a film carries on by itself (og_media.py), and a page may come back to what it leads
+        return ("", "") if j.get("led") or j.get("kind") == "video" else ("cut_off", err)
+    if state != "failed":
+        return "", ""
+    if OUT_OF_MEMORY.search(err):
+        return "failed", err
+    if CARD_LOST.search(err) or err == RUN_LOST and j.get("kind") != "video":  # ComfyUI went, the render said nothing wrong
+        return "cut_off", err
+    if ENGINE_LOST.search(err):
+        if j.get("away"):
+            return "cut_off", err
+        if (time.time() if now is None else now) * 1000 - float(j.get("updated") or 0) < CARD_WORD_S * 1000:
+            return "", ""
+    return "failed", err
+
+
 class JobBook:
     """The job history of this computer, plus copies of the other one's. It follows renders to their end by itself,
     so closing the studio or changing device loses nothing."""
 
     def __init__(self, folder: str, me, comfy, desk=lambda: None, clock=time.time, log=print,
-                 progress=lambda pid: {}, off=lambda: False, error_text=None):
+                 progress=lambda pid: {}, off=lambda: False, error_text=None, card=lambda: None):
         self.path, self.files_dir = os.path.join(folder, "jobs.json"), os.path.join(folder, "job-files")
         self.me, self.comfy, self.desk, self.clock = me, comfy, desk, clock
         self.log, self.progress, self.off = log, progress, off
         self.error_text = error_text or (lambda d: str(d.get("exception_message") or "ComfyUI reported an error"))
-        self.lock = threading.RLock()
+        self.card, self.docked, self.undocked_at = card, False, 0.0  # `card()`: is the RTX 5080 docked here
+        self.lock, self.starting = threading.RLock(), threading.Lock()
         self.sent: dict[str, dict] = {}
         self.jobs: dict[str, dict] = {}
         self.removed: list[str] = []
@@ -66,6 +104,9 @@ class JobBook:
             self.removed = list(d.get("removed") or [])
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        for j in self.jobs.values():
+            if j.get("state") == "running":  # this computer was restarted in the middle of it
+                j["away"] = True
 
     def save(self) -> None:
         with self.lock:
@@ -221,6 +262,42 @@ class JobBook:
             j["step"] = "Sent by the Intel PC"
             self.save()
 
+    def start_image(self, b: dict, post=None) -> tuple[int, dict]:
+        """A queued picture (og_queue.start_body), started once however often it's sent: its ComfyUI id comes from its job
+        history id, so one whose answer was lost is found again. `post(body)` -> ComfyUI's answer."""
+        sid, post = str(b.get("id") or ""), post or (lambda body: self.comfy("/prompt", body))
+        if not JOB_SID.fullmatch(sid) or not isinstance(b.get("graph"), dict) or not b["graph"]:
+            return 400, {"error": "send the picture's id and graph"}
+        tag = {"id": sid, "kind": "image", "title": str(b.get("title") or "Picture"), "total": 1, "chat": b.get("chat")}
+        pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "og-forge:" + sid))
+        posted = False
+        with self.starting:
+            with self.lock:
+                j = self.jobs.get(sid)
+                if j:
+                    return 200, {"id": sid, "state": j["state"], "repeat": True}
+            try:
+                q = self.comfy("/queue")
+                known = (self.comfy(f"/history/{pid}") or {}).get(pid) or any(
+                    r[1] == pid for k in ("queue_running", "queue_pending") for r in q.get(k) or [])
+                if not known:
+                    posted = True
+                    pid = str(post({"prompt": b["graph"], "prompt_id": pid, "client_id": "og-queue", "extra_data": {"og": tag}})["prompt_id"])
+            except urllib.error.HTTPError as e:  # it looked at the graph and said no
+                try:
+                    said = json.loads(e.read())
+                    first = next((x for n in (said.get("node_errors") or {}).values() for x in n.get("errors") or []), None) or said["error"]
+                    why = f"{first.get('message') or ''} {first.get('details') or ''}".strip()
+                except Exception:  # noqa: BLE001
+                    why = f"answer {e.code}"
+                return 400, {"error": f"ComfyUI refused it: {why}"[:300]}
+            except (OSError, KeyError, TypeError, ValueError) as e:
+                # No answer in time: it may well have it, so it's followed like any other, and cut off if it turns out it hasn't.
+                if not posted or not isinstance(getattr(e, "reason", e), TimeoutError):
+                    return 503, {"error": f"The image engine isn't ready ({type(e).__name__})"}
+            self.queued(tag, pid)
+        return 200, {"id": sid, "state": "running"}
+
     def checking(self, sid, jid: str, what: str) -> None:
         """A 3D model went to the print desk for this job (`what`: print or styled)."""
         with self.lock:
@@ -283,6 +360,7 @@ class JobBook:
     # following jobs to their end
     def tick(self) -> bool:
         """One look at everything that's running. True while there is something."""
+        self._watch_card()
         with self.lock:
             mine = [j for j in self.jobs.values() if j["machine"] == self.me() and
                     (j["state"] == "running" or j["checking"] or any(r["state"] == "running" for r in j["runs"].values()))]
@@ -294,6 +372,33 @@ class JobBook:
         if changed:
             self.save()
         return bool(mine)
+
+    def _watch_card(self) -> None:
+        """Mark the jobs the RTX 5080 left in the middle of, so `outcome` can tell that from a render error."""
+        here, now = self.card(), self.clock()
+        if here:
+            self.docked = True
+            return
+        if here is False and self.docked:
+            self.docked, self.undocked_at = False, now
+        if here is False and now - self.undocked_at <= CARD_WORD_S:
+            with self.lock:
+                hit = [j for j in self.jobs.values() if j["machine"] == self.me() and not j.get("away") and
+                       (j["state"] == "running" or j["state"] == "failed" and now * 1000 - j["updated"] <= CARD_WORD_S * 1000)]
+                for j in hit:
+                    j["away"], j["updated"] = True, max(self._ms(), j["updated"] + 1)
+                if hit:
+                    self.save()
+
+    def outcome(self, sid: str, sent_at: float | None = None) -> tuple[str, str]:
+        """`outcome` of a job here, or of the other computer's copy. `sid` is og_queue.follow_of(job)."""
+        with self.lock:
+            j = self.jobs.get(sid)
+            if j:
+                return outcome(j, self.clock())
+            if sid in self.removed:
+                return "failed", "It was taken off the Jobs list before its end was noted."
+        return ("failed", "Nothing was heard of it for a day.") if sent_at and self.clock() - sent_at > NO_WORD_S else ("", "")
 
     def _follow(self, j: dict) -> None:
         now, queue = self.clock(), None
@@ -321,7 +426,7 @@ class JobBook:
                 else:
                     r["lost"] = r.get("lost") or now
                     if now - r["lost"] > RUN_LOST_S:
-                        r.update(state="failed", error="The image engine stopped before it was finished.")
+                        r.update(state="failed", error=RUN_LOST)
         with self.lock:
             if j["checking"]:
                 self._follow_check(j)
