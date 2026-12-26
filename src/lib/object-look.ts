@@ -215,9 +215,22 @@ async function recall(chat: string, l: ObjectLook, signal: AbortSignal | null, f
   return out;
 }
 
-/** Ask the vision model on the graphics card. `images`: base64 JPEGs. */
-export async function lookAt(o: { ollamaUrl: string; images: string[]; sides: string[]; hint: string; signal?: AbortSignal; fetchFn?: typeof fetch }): Promise<ObjectLook> {
-  const fetchFn = o.fetchFn ?? fetch;
+/** The same call again every few seconds while a print or video has the card (423, kit 1.9.58). */
+function inLine(fetchFn: typeof fetch, signal: AbortSignal | null, onWait?: () => void, everyMs = 5000): typeof fetch {
+  return async (input, init) => {
+    for (;;) {
+      const r = await fetchFn(input, init);
+      if (r.status !== 423) return r;
+      onWait?.();
+      await new Promise((res) => setTimeout(res, everyMs));
+      if (signal?.aborted) throw new Error("Stopped");
+    }
+  };
+}
+
+/** Ask the vision model on the graphics card. `images`: base64 JPEGs. `onWait`: something else has the card, so it's waiting its turn. */
+export async function lookAt(o: { ollamaUrl: string; images: string[]; sides: string[]; hint: string; signal?: AbortSignal; fetchFn?: typeof fetch; onWait?: () => void; everyMs?: number }): Promise<ObjectLook> {
+  const fetchFn = inLine(o.fetchFn ?? fetch, o.signal ?? null, o.onWait, o.everyMs);
   const chat = `${o.ollamaUrl.replace(/\/$/, "")}/api/chat`;
   const r = await fetchFn(chat, {
     method: "POST",

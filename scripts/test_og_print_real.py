@@ -93,7 +93,7 @@ class Rules(unittest.TestCase):
                 open(os.path.join(d, n), "w").close()
             ran, specs = [], []
 
-            def comfy(jid, graph, label, stopped):
+            def comfy(jid, graph, label, stopped, stage="shape"):
                 ran.append((graph, label))
                 pic = {"images": [{"filename": "x.png", "subfolder": "", "type": "temp"}]}
                 return {"error": None, "history": {"outputs": {"save": pic, "mask0": pic, "mask1": pic}}}

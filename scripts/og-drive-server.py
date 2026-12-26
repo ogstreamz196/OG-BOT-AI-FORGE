@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.57"
+VERSION = "1.9.58"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -373,6 +373,8 @@ _progress_lock = threading.Lock()
 
 def comfy_error_text(d: dict) -> str:
     msg = str(d.get("exception_message") or "").strip()
+    if re.search(r"not enough memory|DefaultCPUAllocator|alloc_cpu", msg, re.I):
+        return "The Pocket 4 ran out of memory (RAM). Close other programs on it, then try again."
     if re.search(r"out of memory|OutOfMemory", msg, re.I):
         return "The GPU ran out of memory. Use the 8-bit Flux or Z-Image Turbo, a smaller size, or batch 1."
     if COMFY_SICK.search(msg):
@@ -781,6 +783,7 @@ def start_engines(tier: str) -> None:
     # No --highvram: it pins every model on the card, and Z-Image (12 GB) or Flux plus its text encoder
     # (8 GB) don't both fit in 16 GB, so the model streamed over the dock cable every step (very slow).
     # ComfyUI's default moves the encoder off the card once the prompt is read.
+    comfy_keep["stage"] = ""  # a fresh one holds no models yet (make_room)
     args = ["--listen", "127.0.0.1", "--port", str(COMFY_PORT), "--enable-cors-header", "*", *steady_args()]
     portable = os.path.join(ROOT, "ComfyUI_windows_portable")
     if os.path.exists(os.path.join(portable, "python_embeded", "python.exe")):
@@ -903,8 +906,8 @@ def comfy_working() -> bool:
         return False
 
 
-def free_comfy_vram() -> bool:
-    """ComfyUI is idle: ask it to drop its models so the chat model gets the whole GPU."""
+def free_comfy_vram(why: str = "chat") -> bool:
+    """ComfyUI is idle: ask it to drop its models so the chat model (or the next step) gets the whole GPU."""
     if not port_open(COMFY_PORT) or not comfy_idle():
         return False
     try:
@@ -913,10 +916,83 @@ def free_comfy_vram() -> bool:
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=15) as r:
             r.read()
-        log("Freed the RTX 5080 for chat (image models unloaded; the next render reloads them)")
+        log(f"Freed the RTX 5080 for {why} (image models unloaded; the next render reloads them)")
+        comfy_keep["stage"] = ""
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+# ── one big job at a time, with room to work (kit 1.9.58) ──
+# The owner, 2026-12-26: a print stopped on "DefaultCPUAllocator: not enough memory" ("fix the error ... use a queue system.
+# Also optimise [use] of my vram"). The Pocket has 24 GB of RAM: the chat model (13 GB), the photo editor (16 GB) and the shape models
+# don't fit in it together. So nothing else is loaded while a print or film runs, and each kind of step starts with the last one's models gone.
+def long_job() -> bool:
+    """A 3D print or a film has the card. Only looks at a print desk that's already loaded."""
+    desk = _print["desk"]
+    line = getattr(desk, "line", None)
+    return bool(state["tier"] == "ultra" and line and line.now is not None)
+
+
+def comfy_stats() -> dict:
+    """What ComfyUI says about itself: free memory in GB and whether it runs the steady way. {} when it doesn't answer."""
+    try:
+        d = comfy_call("/system_stats")
+        s, dev = d.get("system") or {}, (d.get("devices") or [{}])[0]
+        return {"ram_free_gb": round(float(s.get("ram_free") or 0) / 2**30, 1), "vram_free_gb": round(float(dev.get("vram_free") or 0) / 2**30, 1),
+                "steady_now": STEADY_FLAG in [str(a) for a in s.get("argv") or []]}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def drop_comfy_models(why: str) -> None:
+    """Have ComfyUI let go of everything and wait until it has: it does so a moment after answering."""
+    if not free_comfy_vram(why):
+        return
+    time.sleep(2)
+    before = -1.0
+    for _ in range(10):
+        s = comfy_stats()
+        free = s.get("ram_free_gb", 0.0) + s.get("vram_free_gb", 0.0)
+        if free <= before + 0.2:
+            return
+        before = free
+        time.sleep(1)
+
+
+def make_room(stage: str, empty: bool = False) -> None:
+    """Before each step of a print or film: the chat model goes, and so do the last kind of step's models. Steps of the same kind
+    keep theirs, so three tries at a shape load them once. `empty`: everything goes, after a step ran out of memory."""
+    if state["tier"] != "ultra" or forge_is_off():
+        return
+    held = comfy_keep.get("stage", "?")
+    before_engine(COMFY_PORT, "POST", "/prompt")
+    note_use(COMFY_PORT)
+    if comfy_stats().get("steady_now") and not steady_args() and comfy_idle():
+        if fix_comfy(time.time(), "memory"):  # the steady way keeps whole models in RAM: back to the normal, lighter way
+            held = ""
+    if empty or held not in ("", stage):
+        drop_comfy_models("the next step")
+    comfy_keep["stage"] = stage
+
+
+def chat_waits(body: bytes | None, now_busy: bool | None = None) -> tuple[int, dict] | None:
+    """The answer to an AI call that would load a big model beside a running print or film, or None to let it through.
+    503: the studio asks the other computer instead. 423: only this computer has the model that sees, so the studio waits. Tested."""
+    if not (long_job() if now_busy is None else now_busy):
+        return None
+    try:
+        d = json.loads(body or b"{}")
+        name = str(d.get("model") or "")
+    except (ValueError, AttributeError):
+        return None
+    size = FITS_LIKE_B.get(name) or model_size_b(name)
+    on_processor = (d.get("options") or {}).get("num_gpu") == 0
+    if not name or d.get("keep_alive") == 0 or name in SMOOTH or (size and size <= (8 if on_processor else SMOOTH_MAX_B)):
+        return None
+    if name in SEES:
+        return 423, {"error": "The RTX 5080 is making something else. This starts when it's finished."}
+    return 503, {"error": "The RTX 5080 is making a 3D print or a video, so the big chat models wait until it's finished. Pick a small model, or try again then."}
 
 
 # ── Models switch on and off: idle ones are unloaded to free RAM / VRAM ───────────
@@ -1043,6 +1119,8 @@ def prepare_engine(kind: str) -> dict:
             state["gpu_owner"] = "comfy"
         return {"ok": True, "for": "image"}
     if kind == "chat":
+        if long_job():
+            return {"ok": True, "for": "chat", "busy": True}  # a print or film keeps the card
         note_use(OLLAMA_PORT)
         if state["tier"] == "ultra" and free_comfy_vram():
             last_use["comfy_freed"] = True
@@ -1059,8 +1137,8 @@ def before_engine(port: int, method: str, target: str) -> None:
     action = gpu_handoff(state.get("gpu_owner"), port, method, target)
     if action == "free_ollama":
         free_ollama_vram()
-        state["gpu_owner"] = "comfy"
-    elif action == "free_comfy" and free_comfy_vram():
+        state["gpu_owner"], comfy_keep["stage"] = "comfy", "studio"
+    elif action == "free_comfy" and not long_job() and free_comfy_vram():
         state["gpu_owner"] = "ollama"
 
 
@@ -1121,9 +1199,11 @@ def comfy_installed() -> bool:
 # Kit 1.9.57 (the owner, 2026-12-26, two prints: "VBAR allocation failed"). ComfyUI's dynamic VRAM sets aside addresses on the
 # card for every model it loads. On Windows the driver can start refusing that, and from then on EVERY job fails until ComfyUI
 # is restarted (Comfy-Org/ComfyUI#16225, open). Its older way of loading models doesn't need it: `--disable-dynamic-vram`.
+# Kit 1.9.58: that older way keeps whole models in RAM, and a print then ran out of it. So a stuck engine gets a plain restart first,
+# and the steady way only when it gets stuck again within a day, for a day.
 COMFY_SICK = re.compile(r"VBAR allocation failed|Could not rese\w* Virtual Address|Fault failed: \d", re.I)
 STEADY_FLAG = "--disable-dynamic-vram"
-STEADY_S = 7 * 86400     # after a week a fresh start tries the faster way again; it switches back by itself if that fails
+STEADY_S = 86400         # after a day a fresh start goes the normal way again; it switches back by itself if that fails
 COMFY_FIXES_MAX = 3      # in an hour: then leave it alone and show the error
 _comfy_fix_lock = threading.Lock()
 
@@ -1147,12 +1227,28 @@ def steady_file() -> str:
     return os.path.join(HERE, "logs", "comfy-steady")
 
 
+def steady_note() -> tuple[str, float]:
+    """Why ComfyUI was last restarted ("stuck", "steady" or "normal") and when. A note from kit 1.9.57 (only a time) counts as none."""
+    try:
+        with open(steady_file(), encoding="utf-8") as f:
+            kind, at = f.read().split()
+        return kind, float(at)
+    except (OSError, ValueError):
+        return "", 0.0
+
+
+def next_start(why: str, note: tuple[str, float], now: float) -> str:
+    """How ComfyUI should start after a restart. Out of memory: the normal, lighter way. Stuck: a plain restart the first time,
+    the steady way when it was stuck less than a day ago too. Pure + tested."""
+    if why != "stuck":
+        return "normal"
+    return "steady" if note[0] in ("stuck", "steady") and now - note[1] < STEADY_S else "stuck"
+
+
 def steady_args() -> list[str]:
     """The extra start setting while the steady way is on, and only if this ComfyUI knows it (an unknown one stops it starting)."""
-    try:
-        if time.time() - os.path.getmtime(steady_file()) > STEADY_S:
-            return []
-    except OSError:
+    kind, at = steady_note()
+    if kind != "steady" or time.time() - at > STEADY_S:
         return []
     for base in (os.path.join(ROOT, "ComfyUI_windows_portable", "ComfyUI"), os.path.join(ROOT, "ComfyUI")):
         try:
@@ -1163,8 +1259,8 @@ def steady_args() -> list[str]:
     return []
 
 
-def fix_comfy(since: float | None = None, wait_s: float = 240) -> bool:
-    """Restart ComfyUI the steady way and wait until it answers. True when it's ready for the job again. `since`: when the
+def fix_comfy(since: float | None = None, why: str = "stuck", wait_s: float = 240) -> bool:
+    """Restart ComfyUI (next_start says how) and wait until it answers. True when it's ready for the job again. `since`: when the
     caller's job failed; a restart after that already fixed it. Never cuts off a render that's still going."""
     since = since or time.time()
     with _comfy_fix_lock:
@@ -1180,10 +1276,11 @@ def fix_comfy(since: float | None = None, wait_s: float = 240) -> bool:
                     return False
                 time.sleep(2)
             comfy_keep["fixes"].append(now)
-            log("ComfyUI lost its hold on the card's memory: restarting it the steady way")
+            how = next_start(why, steady_note(), now)
+            log(f"Restarting ComfyUI ({'it lost its hold on the card' if why == 'stuck' else 'to free its memory'}, {how})")
             os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
             with open(steady_file(), "w", encoding="utf-8") as f:
-                f.write(str(int(now)))
+                f.write(f"{how} {int(now)}")
             comfy_keep["started_at"] = time.time()            # the keeper leaves it alone while this runs
             stop_comfy()
             for _ in range(40):
@@ -1525,7 +1622,7 @@ def warm_up(wait_s: int = 90) -> None:
         model = pick_warm_model(installed, smooth=bool(state["hardware"].get("smooth")), beast=beast_on())
         if not model:
             return
-        if state["tier"] == "ultra" and comfy_working():
+        if state["tier"] == "ultra" and (comfy_working() or long_job()):
             return  # a render has the card (the server restarted during one): the next chat loads the model
         # Counts as use: with no use on record the idle check threw the model away again a minute after every start.
         note_use(OLLAMA_PORT)
@@ -2136,6 +2233,11 @@ def make_handler(cfg: dict, lan: bool = False):
                 if book and book.stopped(tag):
                     self.reply(409, {"error": {"message": "Stopped."}})  # from another device
                     return
+            if port == OLLAMA_PORT and self.command == "POST" and target.startswith(("/api/chat", "/api/generate", "/v1/")):
+                wait = chat_waits(body)
+                if wait:
+                    self.reply(*wait)
+                    return
             heard, working = b"", real_use(port, self.command, target)
             if working:
                 note_use(port)
@@ -2310,7 +2412,8 @@ def register(cfg: dict) -> None:
             "tunnel_log": [ln for ln in state.get("tunnel_log", []) if "ERR" in ln or "WRN" in ln or "exited" in ln][-8:],
             "storage": state.get("storage"), "card": state.get("card"), "card_note": state.get("card_note"),
             "clear_note": state.get("clear_note"), "reconnect": state.get("reconnect"), "beast_models": state.get("beast_pull"), "media": media_status(), "print_test": print_test_status(),
-            "engine": {"state": comfy_state(), "steady": bool(steady_args()), "fixes": len(comfy_keep.get("fixes", []))},  # kit 1.9.57
+            "engine": {"state": comfy_state(), "steady": bool(steady_args()), "fixes": len(comfy_keep.get("fixes", [])),  # kit 1.9.57
+                       **(comfy_stats() if state["tier"] == "ultra" else {}), "long_job": long_job()},
             # Whether this computer could still update itself with the repo private (true/false only, never the key).
             "update_key": bool(str(cfg.get("github_token") or "").strip()),
             "at": int(time.time())}
@@ -2989,7 +3092,7 @@ def print_desk(fetch=fetch_bytes):
         if _print["desk"] is None:
             try:
                 _print["desk"] = kit_module("og_print", fetch).PrintDesk(HERE, ROOT, log)
-                _print["desk"].fix_engine = fix_comfy
+                _print["desk"].fix_engine, _print["desk"].room = fix_comfy, make_room
             except Exception as e:  # noqa: BLE001
                 log(f"Print 3D isn't available: {e}")
         return _print["desk"]
@@ -3070,7 +3173,7 @@ def media_desk(fetch=fetch_bytes):
                 _media["it"] = mod.MediaDesk(
                     HERE, ROOT, log, download=kit_module("og_print", fetch).download, comfy=comfy,
                     gate=lambda: mod.media_ready(beast_on(), forge_is_off(), state["online"], comfy_working()),
-                    before=lambda: before_engine(COMFY_PORT, "POST", "/prompt"),
+                    before=make_room, line=getattr(print_desk(fetch), "line", None),  # prints and films share one line
                     queued=lambda tag, pid: with_book(lambda b: b.queued(tag, pid)),
                     tell=lambda job: with_book(lambda b: b.update(job)),
                     made=lambda sid, f: with_book(lambda b: b.add_file(sid, f)))

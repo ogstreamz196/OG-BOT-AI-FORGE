@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { BED, comfyCanPrint, comfyWaitVerdict, cutoutWorkflow, editPrompt, editWorkflow, EDITOR, fitShare, frameViews, maskBox, nodeFiles, outOfMemory, PIXAL, PRINTERS, shapeWorkflow, touchesEdge, waitForComfy } from "@/lib/print3d";
+import { BED, comfyCanPrint, comfyWaitVerdict, cutoutWorkflow, editPrompt, editWorkflow, EDITOR, fitShare, frameViews, looksWrong, maskBox, nodeFiles, outOfMemory, PIXAL, PRINTERS, shapeWorkflow, touchesEdge, waitForComfy } from "@/lib/print3d";
 
 const cls = (g: ReturnType<typeof shapeWorkflow>) => Object.values(g).map((n) => n.class_type);
 
@@ -64,6 +64,16 @@ describe("print 3D workflows", () => {
   it("knows a memory error, so it can retry at medium detail", () => {
     expect(outOfMemory("The GPU ran out of memory. Use the 8-bit Flux…")).toBe(true);
     expect(outOfMemory("A model file is missing")).toBe(false);
+    expect(outOfMemory("[enforce fail at alloc_cpu.cpp:117] data. DefaultCPUAllocator: not enough memory")).toBe(true);
+  });
+
+  it("never calls a model ready that doesn't look like its photos", () => {
+    const report = { ok: true, status: "ready" as const, reasons: [], notes: [] };
+    expect(looksWrong(report, 0.27)).toBe(true); // the mushroom
+    expect(looksWrong(report, 0.76)).toBe(false); // the corgi
+    expect(looksWrong(report, null)).toBe(false);
+    expect(looksWrong({ ...report, unlike: true }, null)).toBe(true);
+    expect(looksWrong({ ...report, ok: false, status: "blocked" }, 0.1)).toBe(false);
   });
 });
 

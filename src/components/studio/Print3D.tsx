@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { chatRef, defineTool, newChat, squash, unsquash, useChatState, type Kept, type LiveChat } from "@/lib/chats";
-import { CheckCircle2, ImagePlus, Loader2, OctagonX, X } from "lucide-react";
+import { CheckCircle2, ImagePlus, Loader2, OctagonX, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { prepareEngine, setGpuBusy, useDriveLink, type DriveLink, type Peer } from "@/lib/drive-link";
 import { cancelRender } from "@/lib/comfy-progress";
@@ -29,6 +29,8 @@ import {
   meshyModel,
   MESHY_CREDITS,
   nodeFiles,
+  looksWrong,
+  MATCH_LOW,
   outOfMemory,
   PRINTERS,
   makeModel,
@@ -378,7 +380,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
       return t.toDataURL("image/jpeg", 0.88).split(",")[1]!;
     };
     try {
-      const l = await lookAt({ ollamaUrl: `${base}/ollama`, images: used.map((v) => small(photos[v.id]!.canvas)), sides: used.map((v) => v.label), hint: [object?.name && again ? `It is a ${object.name}` : "", ask].filter(Boolean).join(". "), signal });
+      const l = await lookAt({ ollamaUrl: `${base}/ollama`, images: used.map((v) => small(photos[v.id]!.canvas)), sides: used.map((v) => v.label), hint: [object?.name && again ? `It is a ${object.name}` : "", ask].filter(Boolean).join(". "), signal, onWait: () => setStep("Waiting for the job before it to finish. Keep this open") });
       setObject(l);
       setObjectOf(photosKey);
       return l;
@@ -693,7 +695,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
       {elsewhere && !busy && (
         <div role="status" className="og-hairline flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card/60 p-3 text-sm text-foreground">
-          <span>A 3D print is already being made. {elsewhere.step}</span>
+          <span>A 3D print is already being made, and a new one waits in line behind it. {elsewhere.step}</span>
           <Btn variant="ghost" onClick={() => openTool("history")}>
             See it
           </Btn>
@@ -988,9 +990,9 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
 
       <div ref={resultRef} className="empty:hidden">
       {result && (
-        <Panel title={result.report.ok ? "Ready to print" : "Not printable yet"}>
+        <Panel title={!result.report.ok ? "Not printable yet" : looksWrong(result.report, result.match) ? "Check it before you print it" : "Ready to print"}>
           <div className="flex items-start gap-2 text-sm text-foreground">
-            {result.report.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /> : <OctagonX className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />}
+            {looksWrong(result.report, result.match) ? <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden /> : result.report.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /> : <OctagonX className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />}
             <p>
               {result.report.ok
                 ? `Closed solid, ${result.report.size_mm?.join(" × ")} mm (W × D × H), ${result.report.volume_cm3} cm³. The saved file was read back and passed.`
@@ -1000,7 +1002,7 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           {result.match !== null && (
             <p className="mt-2 text-sm text-foreground">
               Its outline matches your {result.views.length === 1 ? "photo" : `photos from ${result.views.length} sides`} {Math.round(result.match * 100)}%
-              {result.match < 0.8 ? ". That's low: check it closely, or add more sides and make it again." : "."}
+              {result.match < MATCH_LOW ? ". It doesn't look much like your photo, so look at it closely first. A sharper photo or more sides usually fixes it." : result.match < 0.8 ? ". That's low: check it closely, or add more sides and make it again." : "."}
             </p>
           )}
           {result.report.ok && !result.shape && <p className="mt-2 text-sm text-muted-foreground">The 3D view didn't load. {base ? "Check it again to see it and download it." : "Open this chat again to see it."}</p>}

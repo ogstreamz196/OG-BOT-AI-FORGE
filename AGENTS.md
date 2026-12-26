@@ -479,6 +479,19 @@ Dev Workbench `previewDoc`), and add it to any new export path.
   as its model passes. Tests: `QueuedPrintHistory` in `scripts/test_og_job_order.py`, `src/test/queue-plan.test.ts`.
 - **Stuck image engine (kit 1.9.57; the owner, 2026-12-26: "VBAR allocation failed")**: ComfyUI's dynamic VRAM can lose its hold on the
   card on Windows, and then every render fails until ComfyUI restarts (Comfy-Org/ComfyUI#16225). `fix_comfy` restarts it with
-  `--disable-dynamic-vram` (`logs/comfy-steady`, for a week) once no render is running; the keeper spots it in `comfyui.log`
+  `--disable-dynamic-vram` (`logs/comfy-steady`; since 1.9.58 only when stuck twice in a day) once no render is running; the keeper spots it in `comfyui.log`
   (`comfy_sick`), and Print 3D restarts it and runs the same step again (`_comfy_run`). At most 3 an hour. The kit also no longer updates
   itself in the middle of a render or a print (`kit_must_wait`).
+- **One big job at a time, and room to work (kit 1.9.58; the owner, 2026-12-26: "fix the error. If theres to much going on at once then use
+  a queue system. Also optimise [use] of my vram")**: a print stopped on "DefaultCPUAllocator: not enough memory" (RAM: the Pocket has 24 GB). Causes: prints
+  never unloaded the chat model, the photo editor's models stayed while the shape was built, and 1.9.57's steady way keeps whole models in RAM.
+  Now `CardLine` (og_print.py) gives the RTX 5080 to one print or film at a time, first come first served, "Waiting in line: N jobs before it",
+  stoppable, 10 waiting at most; checks and colours have their own line (`bench`) and never wait for it. `make_room(stage)` runs before every
+  ComfyUI step of a print or film: the chat model goes, and models are dropped when the kind of step changes (draw / shape / picture / clip), never
+  between steps of one kind. Out of memory: everything unloaded and the same step again, then ComfyUI restarted, then medium detail. ComfyUI crashing mid-step is
+  noticed after 90 s (`GONE`). A stuck engine gets a plain restart first; the steady way only when stuck twice within a day, for a day (`next_start`).
+  While a print or film runs, `chat_waits` answers 503 for big chat models (the studio uses the Intel) and 423 for the vision model, which
+  `lookAt` waits out (`onWait`). Never load a model on the Pocket for a new feature without going through these.
+- **Prints that don't look like the photo (kit 1.9.58; the owner said yes, 2026-12-26)**: a match under 55% (`MATCH_LOW`, in og_print.py and print3d.ts; good ones
+  measured 75-93%, a wrong one 27%) sets `report.unlike`. It stays viewable and downloadable, but the screen says "Check it before you print it", Job history shows
+  the warning and the inbox doesn't call it ready.

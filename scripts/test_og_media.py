@@ -211,5 +211,23 @@ class Models(unittest.TestCase):
         self.assertEqual(m.clips_left_note([600], 9), " · about 1 h 30 min left")
 
 
+class SharedLine(unittest.TestCase):
+    def test_a_film_waits_for_a_print_and_can_be_stopped_there(self):
+        """Kit 1.9.58: prints and films share one line for the RTX 5080."""
+        import og_print
+        line, said = og_print.CardLine(0.01), []
+        with tempfile.TemporaryDirectory() as d:
+            desk = m.MediaDesk(d, d, lambda *_: None, line=line,
+                               tell=lambda j: said.append(j["step"]) or {"state": "stopped" if len(said) > 2 else "running"})
+            film = {"id": "f", "title": "Film"}
+            with line.turn(line.join()):
+                with self.assertRaises(InterruptedError), desk._turn(film):
+                    self.fail("it started beside the print")
+            self.assertIn("1 job before it", said[0])
+            with desk._turn(film):
+                self.assertIsNotNone(line.now)
+            self.assertIsNone(line.now)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -1191,6 +1192,11 @@ def comfy_json(path: str, body: dict | None = None, timeout: float = 30):
     return json.loads(raw) if raw else {}
 
 
+def not_running(e: BaseException) -> bool:
+    """ComfyUI's door is shut (it crashed or is off), not just slow to answer. Pure + tested."""
+    return isinstance(e, ConnectionRefusedError) or isinstance(getattr(e, "reason", None), ConnectionRefusedError)
+
+
 def node_file(history: dict, node: str) -> dict | None:
     """The first file a ComfyUI node saved (like nodeFiles). Pure + tested."""
     for key in ("images", "3d", "meshes", "files"):
@@ -1211,7 +1217,19 @@ def comfy_error(history: dict) -> str:
 
 
 def out_of_memory(error: str) -> bool:
-    return bool(re.search(r"out of memory", error or "", re.I))
+    return bool(re.search(r"out of memory", error or "", re.I)) or ram_short(error)
+
+
+def ram_short(error: str) -> bool:
+    """The computer's own memory (RAM) ran out, not the card's (kit 1.9.58: "DefaultCPUAllocator: not enough memory")."""
+    return bool(re.search(r"not enough memory|DefaultCPUAllocator|alloc_cpu", error or "", re.I))
+
+
+def memory_words(error: str) -> str:
+    """A memory error in plain words; any other error as it is. Pure + tested."""
+    if ram_short(error):
+        return "The Pocket 4 ran out of memory (RAM), even after clearing it and trying again. Close other programs on it, then try again."
+    return "The card ran out of memory. Close other GPU apps on the laptop and try again." if out_of_memory(error) else error
 
 
 def engine_stuck(error: str) -> bool:
@@ -1220,7 +1238,65 @@ def engine_stuck(error: str) -> bool:
 
 
 STUCK = "The graphics driver wouldn't give the image engine any memory, even after a restart. Restart the Pocket 4, then try again."
+GONE = "The image engine stopped part-way. Try again in a few minutes."
+GONE_S = 90       # ComfyUI has been off, or hasn't known the job, for this long: it stopped
 MATCH_GOOD = 0.9  # this close to the photos: stop trying
+MATCH_LOW = 0.55  # under this it doesn't look like the photos (measured: good prints 0.75 to 0.93, a wrong one 0.27)
+LINE_MAX = 10     # prints waiting on this computer
+
+
+def unlike_note(rep: dict) -> str:
+    """The warning for a printable model that doesn't look like its photos, "" when it does. Pure + tested."""
+    match = rep.get("match")
+    if not rep.get("ok") or not isinstance(match, (int, float)) or match >= MATCH_LOW:
+        return ""
+    return (f"It can be printed, but it doesn't look much like your photo (only a {round(match * 100)}% match). Look at it closely "
+            "first. A sharper photo, or more sides of it, usually fixes this.")
+
+
+class CardLine:
+    """Big jobs take the RTX 5080 one at a time, first come first served (kit 1.9.58; the owner, 2026-12-26: "If theres to much
+    going on at once then use a queue system"). Prints and films share one line; a print's many steps never mix with another's."""
+
+    class Ticket:
+        pass
+
+    def __init__(self, look_s: float = 1.5):
+        self.cv, self.waiting, self.now, self.look_s = threading.Condition(), [], None, look_s
+
+    def join(self) -> "CardLine.Ticket":
+        t = self.Ticket()
+        with self.cv:
+            self.waiting.append(t)
+        return t
+
+    def leave(self, t) -> None:
+        with self.cv:
+            if t in self.waiting:
+                self.waiting.remove(t)
+            if self.now is t:
+                self.now = None
+            self.cv.notify_all()
+
+    @contextlib.contextmanager
+    def turn(self, t, stopped=lambda: False, say=lambda words: None):
+        """Wait for this ticket's turn, then hold the card until the work is over. Raises InterruptedError when stopped."""
+        try:
+            while True:
+                with self.cv:
+                    if self.now is None and self.waiting[0] is t:
+                        self.now = self.waiting.pop(0)
+                        break
+                    n = self.waiting.index(t) + (self.now is not None)
+                say(f"Waiting in line: {n} job{'' if n == 1 else 's'} before it")
+                if stopped():
+                    raise InterruptedError("Stopped.")
+                with self.cv:
+                    if self.now is not None or self.waiting[0] is not t:
+                        self.cv.wait(self.look_s)
+            yield
+        finally:
+            self.leave(t)
 
 
 def real_arg(sizes) -> list:
@@ -1251,8 +1327,9 @@ def print_settings(b: dict) -> tuple:
 
 
 class PrintDesk:
-    """Print Studio on this computer: one-time setup (downloads) and one print check at a time."""
-    fix_engine = None  # the drive server's: restarts a stuck ComfyUI, True when it's ready again
+    """Print Studio on this computer: one-time setup (downloads), and prints made one after the other."""
+    fix_engine = None  # the drive server's (since, why): restarts ComfyUI, True when it's ready again
+    room = None        # the drive server's (stage, empty): clears the memory for this step
 
     def __init__(self, here: str, root: str, log=print):
         self.here, self.root, self.log = here, root, log
@@ -1266,6 +1343,8 @@ class PrintDesk:
         self.setting_up = False
         self.progress: dict = {}
         self.poll_s = 1.5  # how often a make looks at ComfyUI
+        self.line = CardLine()   # the RTX 5080: prints and films, one at a time
+        self.bench = CardLine()  # checks and colours: no card needed, so they never wait for a print or a film
         # Request id (the Intel's queue job id) -> the print it started, so a hand-over sent again after its answer was
         # lost gets the same print instead of a second one (Forge #46). Kept on disk across restarts.
         self.requests_file = os.path.join(root, "logs", "print-requests.json")
@@ -1430,11 +1509,13 @@ class PrintDesk:
         if not os.path.exists(self.python):
             return 503, {"error": "Print Studio needs the computer with ComfyUI (beast mode)."}
         with self.lock:
-            if any(j["state"] == "running" for j in self.jobs.values()):
-                return 409, {"error": "Another model is being checked. Try again in a minute."}
+            if len(self.bench.waiting) >= LINE_MAX:
+                return 409, {"error": "Too many models are waiting already. Try again in a few minutes."}
             jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
             self.jobs[jid] = {"state": "running", "step": "Building it with your colours, texture and base"}
-        threading.Thread(target=self._style, args=(jid, old, b, str(rep.get("printer") or "fdm")), daemon=True).start()
+            t = self.bench.join()
+        threading.Thread(target=self._in_turn, args=(self.bench, t, jid, lambda: False, "Building it with your colours, texture and base",
+                                                     self._style, jid, old, b, str(rep.get("printer") or "fdm")), daemon=True).start()
         return 200, {"id": jid, "state": "running"}
 
     def _style(self, jid: str, old: str, b: dict, printer: str) -> None:
@@ -1487,11 +1568,13 @@ class PrintDesk:
             if not src or not src.lower().endswith(".glb") or not os.path.isfile(src):
                 return 404, {"error": "that model isn't in ComfyUI's output folder"}
         with self.lock:
-            if any(j["state"] == "running" for j in self.jobs.values()):
-                return 409, {"error": "Another model is being checked. Try again in a minute."}
+            if len(self.bench.waiting) >= LINE_MAX:
+                return 409, {"error": "Too many models are waiting already. Try again in a few minutes."}
             jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
             self.jobs[jid] = {"state": "running", "step": "Starting"}
-        threading.Thread(target=self._check, args=(jid, url, src, height, printer, read_sizes(b.get("real"))), daemon=True).start()
+            t = self.bench.join()
+        threading.Thread(target=self._in_turn, args=(self.bench, t, jid, stopped, "Starting",
+                                                     self._check, jid, url, src, height, printer, read_sizes(b.get("real"))), daemon=True).start()
         return 200, {"id": jid, "state": "running"}
 
     def start_make(self, m: dict, stopped=lambda: False, request: str = "") -> tuple[int, dict]:
@@ -1518,21 +1601,23 @@ class PrintDesk:
         if not os.path.exists(self.python):
             return 503, {"error": "Print Studio needs the computer with ComfyUI (beast mode)."}
         with self.lock:
-            if any(j["state"] == "running" for j in self.jobs.values()):
-                return 409, {"error": "Another model is being made or checked. Try again when it's finished."}
             seen = self._receipt(request) if request else None
             if seen:  # sent twice at once
                 return 200, seen
+            if len(self.line.waiting) >= LINE_MAX:
+                return 409, {"error": f"{LINE_MAX} jobs are waiting already. Try again when one is finished."}
             jid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
             self.jobs[jid] = {"state": "running", "step": "Starting on the Pocket 4"}
+            t = self.line.join()  # in the order they were asked for
             try:
                 if request:
                     self._remember(request, jid)
-                self._start_worker(threading.Thread(target=self._make, args=(jid, m, photos, shapes, height, printer, stopped),
-                                                    daemon=True))
+                self._start_worker(threading.Thread(target=self._in_turn, args=(
+                    self.line, t, jid, stopped, "Starting on the Pocket 4", self._make, jid, m, photos, shapes, height, printer, stopped), daemon=True))
             except (OSError, RuntimeError) as e:
                 # Fail closed (Forge #54): no receipt without work and no work without a receipt. The Intel tries again.
                 self.jobs.pop(jid, None)
+                self.line.leave(t)
                 if request:
                     self._forget(request)
                 self.log(f"Print desk: couldn't start the job ({e})")
@@ -1542,22 +1627,64 @@ class PrintDesk:
     def _start_worker(self, t: threading.Thread) -> None:
         t.start()
 
-    def _comfy_run(self, jid: str, graph: dict, label: str, stopped) -> dict:
-        """One ComfyUI job. A stuck engine is restarted and the job run once more (kit 1.9.57: "VBAR allocation failed")."""
-        made = self._comfy_go(jid, graph, label, stopped)
-        if not engine_stuck(made["error"]):
-            return made
-        self.jobs[jid]["step"] = "Restarting the image engine, then carrying on"
-        self.log("Print 3D: the image engine is stuck, restarting it")
-        if self.fix_engine and self.fix_engine(time.time()):
+    def _in_turn(self, line: CardLine, ticket, jid: str, stopped, step: str, work, *args) -> None:
+        """Wait in line, then do the work. The job says how many are before it, and can be stopped while it waits."""
+        def say(words: str) -> None:
+            self.jobs[jid]["step"] = words
+        try:
+            with line.turn(ticket, stopped, say):
+                say(step)
+                work(*args)
+        except InterruptedError as e:
+            self.jobs[jid] = {"state": "done", "report": {"ok": False, "status": "stopped", "reasons": [str(e)], "notes": []}}
+
+    def _room(self, stage: str, empty: bool = False) -> None:
+        """Clear the memory for this step. The step still runs when that fails."""
+        try:
+            if self.room:
+                self.room(stage, empty)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Print 3D: couldn't clear the memory first ({type(e).__name__})")
+
+    def _comfy_run(self, jid: str, graph: dict, label: str, stopped, stage: str = "shape") -> dict:
+        """One ComfyUI job, kept going through what can be fixed: out of memory = everything unloaded and the same step run
+        again, then ComfyUI restarted (kit 1.9.58); a stuck engine = restarted (kit 1.9.57: "VBAR allocation failed")."""
+        emptied, fixes = False, 0
+        self._room(stage)
+        while True:
+            made = self._comfy_go(jid, graph, label, stopped)
+            err = made["error"]
             if stopped():
                 raise InterruptedError("Stopped.")
-            made = self._comfy_go(jid, graph, label, stopped)
-        return {**made, "error": STUCK} if engine_stuck(made["error"]) else made
+            if out_of_memory(err) and not emptied:
+                emptied = True
+                self.jobs[jid]["step"] = "Making room in the memory, then carrying on"
+                self.log(f"Print 3D: out of memory, clearing it and running the step again: {err[:160]}")
+                self._room(stage, True)
+                continue
+            why = "stuck" if engine_stuck(err) else "memory" if ram_short(err) or err == GONE else ""
+            if not why or not self.fix_engine or fixes >= (2 if why == "stuck" else 1):
+                break
+            fixes += 1
+            self.jobs[jid]["step"] = "Restarting the image engine, then carrying on"
+            self.log(f"Print 3D: restarting the image engine ({why})")
+            if not self.fix_engine(time.time(), why):
+                break
+            if stopped():
+                raise InterruptedError("Stopped.")
+            self._room(stage)
+        if out_of_memory(err):
+            self._room(stage, True)  # a clean start for the smaller try
+        return {**made, "error": STUCK} if engine_stuck(err) else made
 
     def _comfy_go(self, jid: str, graph: dict, label: str, stopped) -> dict:
-        pid = comfy_json("/prompt", {"prompt": graph, "client_id": "og-print-make"})["prompt_id"]
-        t0 = time.time()
+        try:
+            pid = comfy_json("/prompt", {"prompt": graph, "client_id": "og-print-make"})["prompt_id"]
+        except OSError as e:
+            if not_running(e):  # the caller restarts it
+                return {"history": {}, "error": GONE}
+            raise
+        t0, seen = time.time(), time.time()
         while True:
             time.sleep(self.poll_s)
             if stopped():
@@ -1574,6 +1701,15 @@ class PrintDesk:
                 h = None
             if h and (h.get("status") or {}).get("completed") is not None or (h and h.get("outputs")):
                 return {"history": h, "error": comfy_error(h)}
+            try:
+                q = comfy_json("/queue")
+                if any(r[1] == pid for k in ("queue_running", "queue_pending") for r in q.get(k) or []):
+                    seen = time.time()
+            except Exception as e:  # noqa: BLE001
+                if not not_running(e):
+                    seen = time.time()  # too busy to answer is still working: never restart that
+            if time.time() - seen > GONE_S:  # it crashed or was restarted, and forgot this job
+                return {"history": {}, "error": GONE}
             if time.time() - t0 > 40 * 60:
                 raise TimeoutError("The image engine took over 40 minutes. Try again.")
 
@@ -1590,19 +1726,21 @@ class PrintDesk:
             if self.busy():
                 raise BlockingIOError("Another model is being made or checked.")
             self.jobs[jid] = {"state": "running", "step": "Starting"}
+            t = self.line.join()
+        halt = lambda: stopped(self.jobs[jid]["step"])  # noqa: E731
         try:
-            for i, d in enumerate(draw, 1):
-                self._draw(jid, d, 0, f"Drawing {d['label']} ({i} of {len(draw)})", lambda: stopped(self.jobs[jid]["step"]))
+            with self.line.turn(t, halt, lambda words: self.jobs[jid].update(step=words)):
+                for i, d in enumerate(draw, 1):
+                    self._draw(jid, d, 0, f"Drawing {d['label']} ({i} of {len(draw)})", halt)
         finally:
             self.jobs.pop(jid, None)
         return [os.path.join(self.comfy, "input", d["file"]) for d in draw]
 
     def _draw(self, jid: str, d: dict, go: int, label: str, stopped) -> None:
         """One side nobody photographed, drawn by the photo editor and put where the next steps read it."""
-        made = self._comfy_run(jid, d["graphs"][min(go, len(d["graphs"]) - 1)], label, stopped)
+        made = self._comfy_run(jid, d["graphs"][min(go, len(d["graphs"]) - 1)], label, stopped, "draw")
         if made["error"]:
-            raise RuntimeError("The card ran out of memory. Close other GPU apps on the laptop and try again."
-                               if out_of_memory(made["error"]) else made["error"])
+            raise RuntimeError(memory_words(made["error"]))
         f = node_file(made["history"], "save")
         path = f and self._comfy_path(f)
         if not path or not os.path.isfile(path):
@@ -1613,7 +1751,7 @@ class PrintDesk:
         """Cut the object out of every photo and drawn side, framed for the shape model."""
         cut = self._comfy_run(jid, m["cutout"], "Finding the object in your photos", stopped)
         if cut["error"]:
-            raise RuntimeError(cut["error"])
+            raise RuntimeError(memory_words(cut["error"]))
         items = []
         for i, p in enumerate(photos):
             f = node_file(cut["history"], f"mask{i}")
@@ -1665,12 +1803,11 @@ class PrintDesk:
                 label = f"Try {n} of {len(shapes)} · " if len(shapes) > 1 else ""
                 made = self._comfy_run(jid, pair[0], f"{label}Building the shape", stopped)
                 if made["error"] and out_of_memory(made["error"]) and len(pair) > 1:
-                    notes.append("The card ran out of memory at full detail, so this was made at medium detail.")
+                    notes.append("It ran out of memory at full detail, so this was made at medium detail.")
                     made = self._comfy_run(jid, pair[1], f"{label}Building the shape at medium detail", stopped)
                 if made["error"]:
                     if n == len(shapes) and best is None:
-                        raise RuntimeError("The card ran out of memory. Close other GPU apps on the laptop and try again."
-                                           if out_of_memory(made["error"]) else made["error"])
+                        raise RuntimeError(memory_words(made["error"]))
                     continue
                 f = node_file(made["history"], "save")
                 glb = f and self._comfy_path(f)
@@ -1693,6 +1830,10 @@ class PrintDesk:
             for name in os.listdir(best[0]):
                 shutil.copy2(os.path.join(best[0], name), os.path.join(out, name))
             rep = best[1]
+            warn = unlike_note(rep)
+            if warn:
+                rep["unlike"] = True  # still theirs to look at and download, but never called ready
+                notes.insert(0, warn)
             rep["notes"] = notes + list(rep.get("notes") or [])
             with open(os.path.join(out, "report.json"), "w", encoding="utf-8") as fh:
                 json.dump(rep, fh, indent=1)

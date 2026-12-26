@@ -87,4 +87,12 @@ describe("Print 3D works out what the object is first", () => {
     const fetchFn = (async () => new Response('{"error":"model not found"}', { status: 404 })) as typeof fetch;
     await expect(lookAt({ ollamaUrl: "http://x", images: ["a"], sides: ["Front"], hint: "", fetchFn })).rejects.toThrow("no-model");
   });
+
+  it("waits its turn while a print has the card", async () => {
+    let n = 0;
+    const waits: number[] = [];
+    const fetchFn = (async () => (++n < 3 ? new Response('{"error":"busy"}', { status: 423 }) : new Response('{"error":"model not found"}', { status: 404 }))) as typeof fetch;
+    await expect(lookAt({ ollamaUrl: "http://x", images: ["a"], sides: ["Front"], hint: "", fetchFn, everyMs: 1, onWait: () => waits.push(n) })).rejects.toThrow("no-model");
+    expect(waits).toEqual([1, 2]);
+  });
 });

@@ -173,9 +173,12 @@ class JobBook:
             before = (j["state"], j["print"], j["error"])
             j["led"], j["touched"] = True, self._ms()
             if isinstance(b.get("meta"), dict):
+                said = j["meta"].get("reply") if j["kind"] == "print" else None  # the check's own warning stays
                 j["meta"] = {k: v for k, v in b["meta"].items() if k in ("height_mm", "printer", "reply", "project", "chat")
                              and isinstance(v, (str, int, float)) and len(str(v)) <= 2000
                              or k == "thumb" and isinstance(v, str) and len(v) <= 6000 and v.startswith("data:image/jpeg;base64,")}
+                if said:
+                    j["meta"].setdefault("reply", said)
             if PRINT_ID.fullmatch(str(b.get("print") or "")):
                 j["print"] = b["print"]
             state = b.get("state") if b.get("state") in JOB_STATES else "running"
@@ -335,6 +338,8 @@ class JobBook:
         rep = (d or {}).get("report") or {}
         if rep.get("ok"):
             j[c["what"]] = c["id"]
+            if rep.get("unlike"):  # kit 1.9.58: printable, but nothing like the photos
+                j["meta"]["reply"] = str(next(iter(rep.get("notes") or []), ""))[:300]
         elif d:
             j["blocked"] = " ".join(str(x) for x in rep.get("reasons") or [])[:300]
         if c["what"] == "styled":  # the model itself was already done

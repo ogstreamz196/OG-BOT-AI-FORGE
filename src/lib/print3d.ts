@@ -203,7 +203,12 @@ export function frameViews(boxes: Box[], size = 1024, pad = 1.1): { scale: numbe
   });
 }
 
-export const outOfMemory = (error: string) => /ran out of memory|out of memory/i.test(error);
+export const outOfMemory = (error: string) => /ran out of memory|out of memory|not enough memory|DefaultCPUAllocator/i.test(error);
+
+/** Under this it doesn't look like the photos (MATCH_LOW in og_print.py; good prints measured 0.75 to 0.93, a wrong one 0.27). */
+export const MATCH_LOW = 0.55;
+/** Printable, but not like the photos: never call it ready. Pure + tested. */
+export const looksWrong = (report: PrintReport, match: number | null) => report.ok && (report.unlike === true || (match !== null && match < MATCH_LOW));
 
 /** What the print check reports (og_print.py). */
 export type PrintReport = {
@@ -219,6 +224,8 @@ export type PrintReport = {
   supports?: boolean;
   /** How well its outline fits the photos, 0 to 1. */
   match?: number;
+  /** Printable, but it doesn't look like the photos (kit 1.9.58). */
+  unlike?: boolean;
   printer?: PrinterId;
 };
 export type PrintJob = { id: string; state: "running" | "done"; step?: string; report?: PrintReport; error?: string };

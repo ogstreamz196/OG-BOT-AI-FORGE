@@ -1,6 +1,6 @@
 import os
 """Self-test for og-drive-server.py:  python test_og_drive_server.py"""
-import importlib.util, os, shutil, tempfile, unittest
+import importlib.util, json, os, shutil, tempfile, unittest
 from unittest import mock
 
 spec = importlib.util.spec_from_file_location("ogds", os.path.join(os.path.dirname(__file__), "og-drive-server.py"))
@@ -944,7 +944,7 @@ class ComfyKeeperTests(unittest.TestCase):
         self.assertFalse(ogds.comfy_log_sick("CUDA out of memory"))
         self.assertIn("restarting itself", ogds.comfy_error_text({"exception_message": "VBAR allocation failed\n"}))
 
-    def fix(self, d, open_=True, working=(False,), **keep):
+    def fix(self, d, open_=True, working=(False,), why="stuck", **keep):
         """fix_comfy with everything around it faked. Answers (what it said, what it did)."""
         mock, did, up, busy = unittest.mock, [], [open_], list(working)
         os.makedirs(os.path.join(d, "logs"), exist_ok=True)
@@ -962,12 +962,15 @@ class ComfyKeeperTests(unittest.TestCase):
                                  comfy_installed=lambda: True, forge_is_off=lambda: False, free_ollama_vram=lambda *a: [],
                                  comfy_keep={"started_at": 1, "restarts": [], **keep}), \
                 mock.patch.dict(ogds.state, tier="ultra"), mock.patch.object(ogds.time, "sleep", lambda s: None):
-            return ogds.fix_comfy(1000.0, wait_s=0.05), did
+            return ogds.fix_comfy(1000.0, why, wait_s=0.05), did
 
     def test_a_stuck_engine_restarts_the_steady_way(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(self.fix(d), (True, ["stop", ["--disable-dynamic-vram"]]))
+            self.assertEqual(self.fix(d), (True, ["stop", []]))                        # the first time: just a fresh start
+            self.assertEqual(self.fix(d), (True, ["stop", ["--disable-dynamic-vram"]]))  # stuck again the same day
+            self.assertEqual(self.fix(d, why="memory"), (True, ["stop", []]))           # out of RAM: back to the lighter way
+            self.assertEqual(self.fix(d), (True, ["stop", []]))
             self.assertEqual(self.fix(d, working=(True, True, False))[1][0], "stop")   # waits for a render, then restarts
             self.assertEqual(self.fix(d, working=(True,)), (False, []))                # never cuts one off
             self.assertEqual(self.fix(d, fixed_at=1001.0), (True, []))                 # someone already did it
@@ -977,8 +980,38 @@ class ComfyKeeperTests(unittest.TestCase):
                 with open(os.path.join(d, "ComfyUI", "comfy", "cli_args.py"), "w") as f:
                     f.write("")
                 self.assertEqual(ogds.steady_args(), [])                               # a ComfyUI that doesn't know the setting
-                os.utime(ogds.steady_file(), (1, 1))
-                self.assertEqual(ogds.steady_args(), [])
+                self.assertEqual(ogds.next_start("stuck", ("steady", now - 2 * 86400), now), "stuck")
+                with open(ogds.steady_file(), "w") as f:
+                    f.write(str(int(now)))
+                self.assertEqual(ogds.steady_note(), ("", 0.0))                         # kit 1.9.57's note is over
+
+    def test_room_is_made_between_kinds_of_steps(self):
+        mock, did, stats = unittest.mock, [], {}
+        with mock.patch.multiple(ogds, forge_is_off=lambda: False, free_ollama_vram=lambda *a: did.append("chat out"), comfy_stats=lambda: stats,
+                                 comfy_idle=lambda: True, steady_args=lambda: [], drop_comfy_models=lambda why: did.append("dropped"),
+                                 fix_comfy=lambda since, why: did.append(why), comfy_keep={"stage": ""}), mock.patch.dict(ogds.state, tier="ultra"):
+            for stage in ("draw", "draw", "shape", "shape"):
+                ogds.make_room(stage)
+            self.assertEqual(did, ["chat out"] * 3 + ["dropped", "chat out"])
+            did.clear()
+            ogds.make_room("shape", True)
+            self.assertEqual(did, ["chat out", "dropped"])
+            did.clear()
+            stats["steady_now"] = True
+            ogds.make_room("shape")
+            self.assertEqual(did, ["chat out", "memory"])                               # left in the RAM-hungry way by 1.9.57
+
+    def test_big_chat_models_wait_for_a_print(self):
+        ask = lambda **b: ogds.chat_waits(json.dumps(b).encode(), True)  # noqa: E731
+        self.assertEqual(ask(model="gpt-oss:20b")[0], 503)
+        self.assertEqual(ask(model="qwen2.5:14b")[0], 503)
+        self.assertEqual(ask(model="qwen3-vl:8b-instruct")[0], 423)                     # only here: the studio waits its turn
+        self.assertIsNone(ask(model="qwen2.5-coder:3b"))
+        self.assertIsNone(ask(model="phi4-mini"))
+        self.assertIsNone(ask(model="qwen2.5:7b", options={"num_gpu": 0}))
+        self.assertIsNone(ask(model="gpt-oss:20b", keep_alive=0))                       # unloading is always fine
+        self.assertIsNone(ogds.chat_waits(b'{"model":"gpt-oss:20b"}', False))
+        self.assertIn("(RAM)", ogds.comfy_error_text({"exception_message": "DefaultCPUAllocator: not enough memory"}))
 
     def test_the_keeper_gives_a_failed_job_time_to_read_why(self):
         mock, fixed, keep = unittest.mock, [], {"started_at": 1, "restarts": []}
@@ -1946,13 +1979,11 @@ class PrintDeskTests(unittest.TestCase):
             self.desk.poll_s = 0
             code, b = self.desk.start(self.make_body())
             self.assertEqual(code, 200)
-            self.assertEqual(self.desk.start(self.make_body())[0], 409)  # one at a time
             j = self.wait(b["id"])
         self.assertTrue(j["report"]["ok"], j)
         self.assertIn("edge", j["report"]["notes"])
         self.assertTrue(any("medium detail" in n for n in j["report"]["notes"]))
-        self.assertEqual(queued[1:3], [{"full": 0}, {"medium": 0}])  # fell back, then passed: no second try
-        self.assertEqual(len(queued), 3)
+        self.assertEqual(queued[1:], [{"full": 0}, {"full": 0}, {"medium": 0}])  # again with the memory cleared, then medium, then passed
         self.assertTrue(self.desk.file(b["id"], "preview.stl"))
 
     def test_make_stops_when_asked(self):

@@ -158,8 +158,9 @@ def clips_left_note(took: list[float], left: int) -> str:
 
 class MediaDesk:
     def __init__(self, here: str, root: str, log=print, *, download=None, gate=lambda: "go", comfy=None,
-                 before=lambda: None, queued=lambda tag, pid: None, tell=lambda job: None, made=lambda sid, f: None,
-                 clock=time.time):
+                 before=lambda stage: None, queued=lambda tag, pid: None, tell=lambda job: None, made=lambda sid, f: None,
+                 clock=time.time, line=None):
+        self.line = line  # the RTX 5080's line, shared with Print 3D (kit 1.9.58)
         self.here, self.log, self.download, self.gate, self.comfy_call = here, log, download, gate, comfy
         self.before, self.queued, self.tell, self.made, self.clock = before, queued, tell, made, clock
         self.portable = os.path.join(root, "ComfyUI_windows_portable")
@@ -377,7 +378,7 @@ class MediaDesk:
         while True:
             self._say(f, step)
             try:
-                self.before()
+                self.before("picture" if step.startswith("Picture") else "clip")
                 pid = self.comfy_call("/prompt", {"prompt": graph, "client_id": "og-film"})["prompt_id"]
             except urllib.error.HTTPError as e:
                 raise RuntimeError("ComfyUI refused it: " + refusal(e)) from None
@@ -421,11 +422,17 @@ class MediaDesk:
         except Exception:  # noqa: BLE001
             pass
 
+    def _turn(self, f: dict):
+        """One film at a time, and never beside a 3D print."""
+        if self.line is None:
+            return self.one_film
+        return self.line.turn(self.line.join(), say=lambda words: self._say(f, words))
+
     def _film(self, f: dict) -> None:
         n = len(f["scenes"])
         took: list[float] = []
         try:
-            with self.one_film:
+            with self._turn(f):
                 # All the pictures first, then all the clips: the card swaps its big models once, not once a scene.
                 for i, s in enumerate(f["scenes"], 1):
                     if s["picture"] and not s["picture_file"] and not s.get("error"):

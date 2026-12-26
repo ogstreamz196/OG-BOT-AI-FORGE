@@ -23,6 +23,8 @@ P1 = next, P2 = soon, P3 = polish.
 
 ## Open for any Claude (2026-12-25)
 
+- **Done (kit 1.9.58, 2026-12-26): job line, memory clearing and the "does not look like your photo" warning** (AGENTS.md "One big job at a time"). **[you]** make your car print again.
+
 - **Done (kit 1.9.50): Claude can queue Video jobs on the Forge** (`forge-video` issues → Intel job inbox → Pocket film desk; AGENTS.md "Video job inbox"). Needs the self-repair key saved on the Intel.
 - **[dev] P1 Car Forge challenge:** queued through the new inbox (issue labelled `forge-video`); score the results against Meshy + LTX in OG-BOT `shared/dot-claude` `docs/agent-share/2026-12-25-ogstreamz-car/07-forge-challenge/`. **[you]** keep the Intel on with Forge ON and dock the Pocket.
 

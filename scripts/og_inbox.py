@@ -15,7 +15,7 @@ import subprocess
 import time
 
 ASK_S = 30
-PRINT_KEEP = ("ok", "status", "size_mm", "volume_cm3", "thin_share", "thinnest_mm", "thickened", "joined", "loose_parts", "repaired",
+PRINT_KEEP = ("ok", "unlike", "status", "size_mm", "volume_cm3", "thin_share", "thinnest_mm", "thickened", "joined", "loose_parts", "repaired",
               "rebuilt", "supports", "match", "faces_in", "seconds", "reasons", "notes")
 
 
@@ -124,7 +124,7 @@ class Inbox:
         pic = self.picture(desk, pid)
         views = [os.path.join(desk.out, pid, f"view-{v}.png") for v in ("front", "back", "left", "right")]
         views = self.small(desk, [v for v in views if os.path.isfile(v)], 18_000)  # what the shape was built from
-        self.tell(jid, "done" if ok else "failed", "Ready to print" if ok else " ".join(str(x) for x in rep.get("reasons") or ["It didn't pass the print check"]),
+        self.tell(jid, "done" if ok else "failed", ("Made, but it doesn't look much like the photo" if rep.get("unlike") else "Ready to print") if ok else " ".join(str(x) for x in rep.get("reasons") or ["It didn't pass the print check"]),
                   {**result, **({"picture": pic} if pic else {}), **({"views": views} if views else {})})
 
     def pictures(self, jid: str, job: dict, body: dict, desk) -> None:
