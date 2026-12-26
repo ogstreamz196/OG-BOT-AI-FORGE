@@ -45,7 +45,9 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(listed["first"]["print_id"], "20261224-120000-abcdef")
         self.assertEqual(listed["second"]["position"], 1)
         self.assertNotIn("photos", listed["first"])  # the studio never gets the photos back
-        self.assertEqual(self.q._load(a["id"])["photos"], [])  # dropped once handed over
+        self.assertEqual(len(self.q._load(a["id"])["photos"]), 1)  # kept until it's finished (docs/INTERFACE_CONTRACT.md)
+        self.assertTrue(self.q.settle(a["id"], "done"))
+        self.assertEqual(self.q._load(a["id"])["photos"], [])
 
     def test_retries_then_gives_up(self):
         self.q.add(job())
