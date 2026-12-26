@@ -504,7 +504,7 @@ class MediaDesk:
         bad = len(f["scenes"]) - len(good)
         f["notes"] = [f"{bad} of {len(f['scenes'])} scenes didn't come out, so the others cover them."] if bad else []
         self._say(f, "Putting the clips and the song together")
-        out = {"filename": f"music_video_{f['id'][:8]}.mp4", "subfolder": "video", "type": "output"}
+        out = {"filename": f"music_video_{f['id']}.mp4", "subfolder": "video", "type": "output"}
         os.makedirs(os.path.join(self.comfy, "output", "video"), exist_ok=True)
         path = os.path.join(self.comfy, "output", "video", out["filename"])
         song = self._path(f["song"]) if f["song"] else None

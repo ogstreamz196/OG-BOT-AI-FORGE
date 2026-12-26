@@ -1092,7 +1092,7 @@ def download(url: str, path: str, size: int, sha: str, progress=lambda n: None, 
 # laptop to be processed"). The studio uploads the photos and sends the recipe; nothing more is asked of the phone.
 COMFY = "http://127.0.0.1:8188"
 MAKE_NAME = re.compile(r"^og-print-[0-9a-z]{4,16}-(front|right|back|left|top)(-cut)?\.png$")
-REQUEST_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")  # the Intel's queue job id (og_queue.JOB_ID)
+REQUEST_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}(-r\d{1,3})?")  # a start from the job list (og_queue.request_of)
 REQUESTS_KEPT = 200
 
 

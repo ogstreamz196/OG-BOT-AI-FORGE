@@ -313,7 +313,7 @@ class Pictures(Two):
         seen = []
         self.assertEqual(self.pocket.tick(lambda: "pocket", lambda j, w: seen.append(ogq.start_body(j)) or "x"), "sent")
         self.assertEqual(seen[0][0], "/og/queue/image")
-        self.assertEqual((seen[0][1]["id"], seen[0][1]["chat"]), ("q-" + jid, "chat-123456"))
+        self.assertEqual((seen[0][1]["id"], seen[0][1]["request"]), ("chat-123456", jid))  # its page waits for this id
 
     def test_what_each_answer_means(self):
         p, v = ({**ogq.clean_job(b)[0], "id": "20261226-120000-abcdef", "attempt": 2} for b in (print_job(), video_job()))

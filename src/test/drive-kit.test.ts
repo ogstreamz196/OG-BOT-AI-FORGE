@@ -10,7 +10,9 @@ describe("drive kit (plug in and go)", () => {
       "install-autostart.bat",
       "launch-hub.bat",
       "og-drive-server.py",
+      "og_brain.py",
       "og_clear.py",
+      "og_cloud.py",
       "og_inbox.py",
       "og_jobs.py",
       "og_media.py",
@@ -19,6 +21,7 @@ describe("drive kit (plug in and go)", () => {
       "og_printtest.py",
       "og_queue.py",
       "og_self_repair.py",
+      "og_worker.py",
       "start_ollama.bat",
       "uninstall-autostart.bat",
     ]);

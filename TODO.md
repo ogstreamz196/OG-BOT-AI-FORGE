@@ -9,6 +9,9 @@ P1 = next, P2 = soon, P3 = polish.
 ---
 
 ## In progress
+- **[you] One brain across both PCs (2026-12-26, kit 1.9.59)**: run "SIGN IN TO CLAUDE" and "SIGN IN TO CHATGPT" on the desktop once, check that paid extra usage is off in both
+  accounts, then undock and dock the RTX 5080 once to see it change hands.
+- **[dev] P3**: pictures that Build orders with no card docked could wait in the job list too (today they wait in the site).
 - **claude/pensive-brown-rwwwns (2026-12-25, for PRINTME3D)**: the one-time print test (`scripts/og_printtest.py`, kit 1.9.49) is out. It makes five example prints on the idle RTX 5080 and reports in `drive_endpoints.hardware.diag.print_test`. Next: read the results. Code is merged, so files are free to edit.
 
 

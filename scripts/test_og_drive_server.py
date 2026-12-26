@@ -41,8 +41,7 @@ class T(unittest.TestCase):
         self.assertIsNone(rc(io.BytesIO(b"zz\r\n"), 100))
         self.assertIsNone(rc(io.BytesIO(b"5\r\nhel"), 100))
         src = open(os.path.join(os.path.dirname(__file__), "og-drive-server.py"), encoding="utf-8").read()
-        self.assertIn('json.dumps({"make": job["make"]', src)  # the inbox sends the plan the way /og/print reads it
-        self.assertIn("q.add(self.body_json(BODY_MAX))", src)  # a queued job carries its photos: more than 2 MB
+        self.assertIn("b = self.body_json(BODY_MAX)\n                if lan and \"copy\" in b:", src)  # a queued job carries its photos: more than 2 MB
 
     def test_job_inbox_picks_a_docked_machine(self):
         """Kit 1.9.31: the Intel hands queued GPU jobs only to a docked machine with the Forge on."""
@@ -1536,6 +1535,26 @@ class HomeLinkTests(unittest.TestCase):
         bad = ogds.parse_beacon(ogds.beacon_body("pocket", [], None, {"gpu": 1, "off": "no", "leader": "me"}), "1.2.3.4", "intel")
         self.assertEqual((bad["gpu"], bad["off"], bad["leader"]), (None, None, None))
 
+    def test_who_hands_out_jobs(self):
+        from types import SimpleNamespace as NS
+        for me, leads, peers, want in (
+                ("pocket", True, [], True), ("pocket", False, [], False), ("intel", True, [], True),
+                ("intel", False, [{"id": "pocket", "leader": "pocket"}], False),
+                ("intel", False, [{"id": "pocket", "leader": None}], True)):  # an older kit on the Pocket
+            with mock.patch.object(ogds, "brain", return_value=NS(view=lambda _l=leads: {"leads": _l})), \
+                    mock.patch.object(ogds, "lan_me", return_value=me), mock.patch.object(ogds, "lan_live", return_value=peers):
+                self.assertEqual(ogds.hands_out_jobs(), want, (me, peers))
+
+    def test_sign_in_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            view = {"claude": {"ready": False, "note": "Run its sign-in file on the desktop once."}, "chatgpt": {"ready": False, "note": "Checking"}}
+            self.assertEqual(ogds.sign_in_files(d, view, lambda w: "echo " + w), ["SIGN IN TO CLAUDE.bat"])
+            self.assertEqual(ogds.sign_in_files(d, view, lambda w: "echo " + w), [])
+            view["claude"] = {"ready": True, "note": ""}
+            ogds.sign_in_files(d, view, str)
+            self.assertEqual(os.listdir(d), [])
+
     def test_card_here(self):
         from types import SimpleNamespace as NS
         from unittest import mock
@@ -2924,12 +2943,15 @@ class VideoInboxTests(unittest.TestCase):
             def req(peer, key, method, path, body=None, timeout=8, ctype=None, _s=status):
                 sent.append(path)
                 return C(), R(200 if path.startswith("/comfy") else _s)
-            with unittest.mock.patch.object(ogds, "lan_request", req):
+            with unittest.mock.patch.object(ogds, "lan_request", req), \
+                    unittest.mock.patch.object(ogds, "lan_peer", return_value={"id": "pocket"}), \
+                    unittest.mock.patch.object(ogds, "lan_me", return_value="intel"), \
+                    unittest.mock.patch.object(ogds, "lan_load", return_value={"key": "a", "trust": {"pocket": "k"}}):
                 if ok:
-                    self.assertEqual(ogds.inbox_send_video(self.mod, job, {}, "k"), "q-20261225-120000-abcdef")
+                    self.assertEqual(ogds.inbox_send(job, "pocket"), "q-20261225-120000-abcdef")
                 else:
                     with self.assertRaises(RuntimeError):
-                        ogds.inbox_send_video(self.mod, job, {}, "k")
+                        ogds.inbox_send(job, "pocket")
             self.assertEqual(sent, ["/comfy/upload/image", "/og/media/film"])
 
 

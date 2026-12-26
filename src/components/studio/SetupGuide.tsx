@@ -24,6 +24,9 @@ import jobInbox from "../../../scripts/og_queue.py?raw";
 import planner from "../../../scripts/og_plan.py?raw";
 import mediaDesk from "../../../scripts/og_media.py?raw";
 import privateInbox from "../../../scripts/og_inbox.py?raw";
+import brainPy from "../../../scripts/og_brain.py?raw";
+import workerPy from "../../../scripts/og_worker.py?raw";
+import cloudPy from "../../../scripts/og_cloud.py?raw";
 import printTest from "../../../scripts/og_printtest.py?raw";
 import clearUp from "../../../scripts/og_clear.py?raw";
 import { useEffect, useState, type ReactNode } from "react";
@@ -91,6 +94,21 @@ export const DRIVE_KIT: { name: string; content: string; what: string }[] = [
     name: "og_inbox.py",
     content: privateInbox,
     what: "Private inbox: makes the 3D prints and videos Claude sends for you while the RTX 5080 is docked, and reports back.",
+  },
+  {
+    name: "og_brain.py",
+    content: brainPy,
+    what: "Who's in charge: the Pocket 4 while the RTX 5080 is docked, the Intel the rest of the time.",
+  },
+  {
+    name: "og_worker.py",
+    content: workerPy,
+    what: "Small jobs on the Intel, one at a time, always after the signal engine.",
+  },
+  {
+    name: "og_cloud.py",
+    content: cloudPy,
+    what: "Claude and ChatGPT on the plans you already have. It never uses anything that costs extra.",
   },
   {
     name: "og_clear.py",

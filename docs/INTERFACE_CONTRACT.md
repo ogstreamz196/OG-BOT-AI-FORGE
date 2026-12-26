@@ -27,7 +27,7 @@ claude and chatgpt." Types for the studio: `src/lib/brain-types.ts`. Change this
 | C Intel worker | `scripts/og_worker.py`, `scripts/test_og_worker.py` |
 | D cloud | `scripts/og_plan.py`, `scripts/test_og_plan.py`, `scripts/og_cloud.py`, `scripts/test_og_cloud.py`, `src/lib/cloud-ai.ts`, `src/test/cloud-ai.test.ts` |
 | E picker + screens | everything else under `src/` that it needs, plus `src/lib/brain.ts`, `src/test/brain.test.ts` |
-| Joining | `scripts/og-drive-server.py`, `scripts/kit-version.json`, `AGENTS.md`, `TODO.md`, this file |
+| Joining | `scripts/og-drive-server.py`, `scripts/og_print.py`, `scripts/og_media.py`, `scripts/testkit.py`, `scripts/kit-version.json`, `AGENTS.md`, `TODO.md`, this file |
 
 Kit Python files: standard library only, Python 3.12, no import of `og-drive-server.py`; everything from outside (clock, log,
 network, Ollama) is passed in, so tests need no machine.

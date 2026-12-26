@@ -89,7 +89,9 @@ class QueueHandOver(unittest.TestCase):
         code, again = self.q.retry(a["id"])
         self.assertEqual((code, again["state"], again["position"]), (200, "waiting", 1))
         self.assertEqual(self.q.tick(lambda: "pocket", self.pocket.send), "sent")
-        self.assertEqual(self.q._load(a["id"])["photos"], [])  # dropped once handed over
+        self.assertEqual(len(self.q._load(a["id"])["photos"]), 1)  # kept until it's finished: an undock can cut it off
+        self.q.settle(a["id"], "done")
+        self.assertEqual(self.q._load(a["id"])["photos"], [])
 
     def test_only_a_failed_job_can_be_tried_again(self):
         a = self.q.add(print_job())[1]

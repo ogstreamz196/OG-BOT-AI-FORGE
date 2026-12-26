@@ -495,3 +495,12 @@ Dev Workbench `previewDoc`), and add it to any new export path.
 - **Prints that don't look like the photo (kit 1.9.58; the owner said yes, 2026-12-26)**: a match under 55% (`MATCH_LOW`, in og_print.py and print3d.ts; good ones
   measured 75-93%, a wrong one 27%) sets `report.unlike`. It stays viewable and downloadable, but the screen says "Check it before you print it", Job history shows
   the warning and the inbox doesn't call it ready.
+- **One brain across both PCs (kit 1.9.59; the owner, 2026-12-26: "make this laptop ... the main brains of beast mode when activated. intel becomes a slave worker
+  but continues signal engine. when gpu undocked, everything goes back to being intel in charge")**. The rules are in `docs/INTERFACE_CONTRACT.md`; change that first.
+  `og_brain.py`: the docked Pocket leads after 20 s (its hello says so, the Intel believes it); undocked, off, away or in game mode the Intel leads. This replaces the older
+  "this computer first" order for an undocked Pocket: `offloadOrder` puts the Intel first. The dock is looked at every 5 s (`brain_loop`).
+  `og_queue.py`: one job list, copied to both PCs (`share_queue`), handed out by the PC in charge (`queue_step`). A start has a `request` id, so it happens once; a job
+  cut off by undocking goes back in line. `og_worker.py`: small text jobs on the Intel (`/og/work`), never while the signal engine thinks.
+- **No extra cost, ever (the owner, 2026-12-26: "dont want any additional cost")**. `og_cloud.py` runs Claude Code and Codex signed in to the owner's own plans (`/og/cloud`).
+  Never add API keys, credits or pay-per-use services. Nothing is asked at 30% of the allowance or less, or when it can't be read. Kit tests that need big model files
+  use `testkit.grow`: a plain `truncate` writes every byte on Windows and filled the owner's disk with 40 GB.

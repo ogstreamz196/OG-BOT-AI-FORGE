@@ -39,7 +39,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-VERSION = "1.9.58"
+VERSION = "1.9.59"
 HERE = os.path.dirname(os.path.abspath(__file__))          # ...\OFFLINE AI\OG-BOT
 ROOT = os.path.dirname(HERE)                               # ...\OFFLINE AI
 PORT = 11500
@@ -2086,7 +2086,19 @@ def make_handler(cfg: dict, lan: bool = False):
             elif path == "/og/queue" and self.command == "GET":
                 self.reply(200, {"jobs": q.list()})
             elif path == "/og/queue" and self.command == "POST":
-                self.reply(*q.add(self.body_json(BODY_MAX)))
+                b = self.body_json(BODY_MAX)
+                if lan and "copy" in b:  # the other PC's news of the same list
+                    self.reply(200, {"copied": q.copy(b["copy"])})
+                else:
+                    self.reply(*q.add(b))
+            elif path == "/og/queue/image" and self.command == "POST":  # start a queued picture on this PC's card
+                book = job_book()
+                if forge_is_off() or state["tier"] != "ultra" or book is None:
+                    self.reply(503, {"error": "The RTX 5080 isn't ready on this computer"})
+                    return
+                before_engine(COMFY_PORT, "POST", "/prompt")
+                note_use(COMFY_PORT)
+                self.reply(*book.start_image(self.body_json(), lambda b: comfy_call("/prompt", b, 60)))
             elif self.command == "DELETE" and path.count("/") == 3:
                 self.reply(*q.cancel(path.rsplit("/", 1)[1]))
             elif self.command == "POST" and path.count("/") == 4 and path.endswith("/retry"):
@@ -3138,11 +3150,11 @@ def kit_module(name: str, fetch=fetch_bytes):
     return mod
 
 
-def comfy_call(path: str, body: dict | None = None):
+def comfy_call(path: str, body: dict | None = None, timeout: float = 5):
     req = urllib.request.Request(f"http://127.0.0.1:{COMFY_PORT}{path}", method="GET" if body is None else "POST",
                                  data=None if body is None else json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=5) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
 
@@ -3162,7 +3174,8 @@ def job_book(fetch=fetch_bytes):
             try:
                 _book["it"] = kit_module("og_jobs", fetch).JobBook(
                     os.path.join(HERE, "logs"), lan_me, comfy_call, desk=print_desk, log=log, progress=comfy_progress,
-                    off=forge_is_off, error_text=comfy_error_text)
+                    off=forge_is_off, error_text=comfy_error_text,
+                    card=lambda: state["tier"] == "ultra")
             except Exception as e:  # noqa: BLE001
                 _book["retry"] = time.time() + 300
                 log(f"The job history isn't available: {e}")
@@ -3374,7 +3387,7 @@ def job_queue(fetch=fetch_bytes):
     with _inbox_lock:
         if _inbox["it"] is None and time.time() >= _inbox["retry"]:
             try:
-                _inbox["it"] = kit_module("og_queue", fetch).JobQueue(os.path.join(HERE, "logs"), log=log)
+                _inbox["it"] = kit_module("og_queue", fetch).JobQueue(os.path.join(HERE, "logs"), log=log, me=lan_me())
             except Exception as e:  # noqa: BLE001
                 _inbox["retry"] = time.time() + 300
                 log(f"The job inbox isn't available: {e}")
@@ -3543,7 +3556,10 @@ def sign_in_loop() -> None:
         try:
             view = cloud_view()
             if view and not forge_is_off():
-                for name in sign_in_files(desktop_dir(), view, kit_module("og_cloud").sign_in_bat):
+                r = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+                                   capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+                desk = r.stdout.strip()
+                for name in sign_in_files(desk, view, kit_module("og_cloud").sign_in_bat) if os.path.isdir(desk) else []:
                     log(f"On this desktop: {name}. Run it once to use the plan you already have.")
         except Exception as e:  # noqa: BLE001
             log(f"Sign-in files: {type(e).__name__}")
@@ -3589,59 +3605,76 @@ def inbox_gpu() -> str | None:
 
 
 def inbox_send(job: dict, pid: str) -> str:
-    """Hand one waiting GPU job to the docked machine: its photos into ComfyUI, then the job itself (Print 3D to
-    /og/print, a queued video to the film desk, kit 1.9.49)."""
+    """Hand one waiting job to the machine with the RTX 5080, this one included: its photos into ComfyUI, then the job
+    itself (print, video or picture). `request` in the body makes sure each start happens once."""
     import base64
     q = kit_module("og_queue")
-    peer, key = lan_peer(pid), lan_load()["trust"].get(pid)
+    here = pid == lan_me()
+    # This machine takes its own jobs through its own signed door, so every kind has one way in.
+    peer = {"ip": "127.0.0.1", "port": LAN_PORT} if here else lan_peer(pid)
+    key = lan_load()["key"] if here else lan_load()["trust"].get(pid)
     if not peer or not key:
         raise RuntimeError(f"{pid} left the home Wi-Fi")
-    if job.get("kind") == "video":
-        return inbox_send_video(q, job, peer, key)
-    for p in job.get("photos") or []:
-        body, ctype = q.multipart(p["name"], base64.b64decode(p["png"]))
-        conn, r = lan_request(peer, key, "POST", "/comfy/upload/image", body, timeout=180, ctype=ctype)
-        said = r.read()
-        conn.close()
-        if r.status != 200:
-            raise RuntimeError(f"a photo didn't upload ({r.status})")
-    # `request`: the Pocket starts each queued job once, even when its answer was lost and it's sent again (Forge #46).
-    plan = json.dumps({"make": job["make"], "request": job["id"], "title": job.get("title") or "3D print",
-                       **({"session": job["session"]} if job.get("session") else {})}).encode()
-    conn, r = lan_request(peer, key, "POST", "/og/print", plan, timeout=120)
-    said = r.read()
-    conn.close()
-    try:
-        answer = json.loads(said or b"{}")
-    except ValueError:
-        answer = {}
-    if r.status != 200 or not answer.get("id"):
-        raise RuntimeError(str(answer.get("error") or f"the job wasn't taken ({r.status})"))
-    return str(answer["id"])
-
-
-def inbox_send_video(q, job: dict, peer: dict, key: str) -> str:
-    """A queued video: its pictures into ComfyUI, then the film itself. 409 (that film already started) counts as taken,
-    so a hand-over sent again after a lost answer never makes it twice."""
-    import base64
     for p in job.get("photos") or []:
         body, ctype = q.multipart(p["name"], base64.b64decode(p["png"]))
         conn, r = lan_request(peer, key, "POST", "/comfy/upload/image", body, timeout=180, ctype=ctype)
         r.read()
         conn.close()
         if r.status != 200:
-            raise RuntimeError(f"a picture didn't upload ({r.status})")
-    film = q.film_body(job)
-    conn, r = lan_request(peer, key, "POST", "/og/media/film", json.dumps(film).encode(), timeout=120)
+            raise RuntimeError(f"a photo didn't upload ({r.status})")
+    path, body = q.start_body(job)
+    conn, r = lan_request(peer, key, "POST", path, json.dumps(body).encode(), timeout=120)
     said = r.read()
     conn.close()
-    if r.status in (200, 409):
-        return film["id"]
     try:
         answer = json.loads(said or b"{}")
     except ValueError:
         answer = {}
-    raise RuntimeError(str(answer.get("error") or f"the video wasn't taken ({r.status})"))
+    return q.read_answer(job, r.status, answer)
+
+
+def card_for_jobs() -> str | None:
+    """Where the next waiting job goes: this PC when the RTX 5080 is docked here, else the docked one on the home Wi-Fi."""
+    if state["tier"] == "ultra" and not forge_is_off():
+        if port_open(COMFY_PORT):
+            return lan_me()
+        threading.Thread(target=comfy_keeper_tick, daemon=True).start()
+        return None
+    return inbox_gpu()
+
+
+def hands_out_jobs() -> bool:
+    """The PC in charge hands out the jobs. A Pocket on an older kit has no shared list, so the Intel still does it for that one."""
+    b = brain()
+    if b is None or lan_me() == "intel" and any(p["id"] == "pocket" and p["leader"] is None for p in lan_live()):
+        return lan_me() == "intel"
+    return b.view()["leads"]
+
+
+def share_queue(q) -> None:
+    """Give the other PC what changed in the job list (docs/INTERFACE_CONTRACT.md, part B)."""
+    trust = lan_load()["trust"]
+    for p in lan_live():
+        items = q.news(p["id"]) if p["leader"] and trust.get(p["id"]) else []  # no `leader`: an older kit, without this list
+        if items:
+            conn, r = lan_request(p, trust[p["id"]], "POST", "/og/queue", json.dumps({"copy": items}).encode(), timeout=180)
+            r.read()
+            conn.close()
+            if r.status == 200:
+                q.told(p["id"], items)
+
+
+def queue_step(q) -> None:
+    """The PC in charge: note which jobs ended (one cut off by undocking goes back in line), then hand out the next."""
+    book = job_book()
+    if book is None:
+        return
+    for j in q.running():
+        out, err = book.outcome(j["follow"], j.get("sent_at"))
+        if out:
+            q.settle(j["id"], out, err, request=j["request"])
+    follow_of = kit_module("og_queue").follow_of
+    q.tick(card_for_jobs, inbox_send, known=lambda j: book.outcome(follow_of(j)))
 
 
 VIDEO_PULL_EVERY_S = 600
@@ -3703,10 +3736,10 @@ def video_pull(q, token: str | None, api=None, fetch=None) -> int:
 
 
 def inbox_loop() -> None:
-    """Every 20 s: hand the oldest waiting GPU job to the RTX 5080 once it's ready. Only asks around while jobs wait.
+    """Every 6 s: keep the job list the same on both PCs; the one in charge hands the next job to the RTX 5080 once it's ready.
     On the Intel, every 10 minutes: the owner's `forge-video` GitHub issues join the queue (kit 1.9.50)."""
     while True:
-        time.sleep(20)
+        time.sleep(6)
         try:
             if (machine_id(state["hardware"]) == "intel" and not forge_is_off()
                     and time.time() - _video_pull["at"] >= VIDEO_PULL_EVERY_S):
@@ -3715,9 +3748,11 @@ def inbox_loop() -> None:
                 q = job_queue() if token else None
                 if q:
                     video_pull(q, token)
-            q = _inbox["it"] or (job_queue() if os.path.isdir(os.path.join(HERE, "logs", "queue")) else None)
+            q = job_queue()
+            if q and hands_out_jobs():
+                queue_step(q)
             if q:
-                q.tick(inbox_gpu, inbox_send)
+                share_queue(q)
         except Exception as e:  # noqa: BLE001
             log(f"Job inbox: {e}")
 

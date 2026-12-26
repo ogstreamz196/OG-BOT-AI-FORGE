@@ -211,7 +211,7 @@ def follow_of(job: dict) -> str:
     """The id this start has in the job history (og_jobs.py). A new start gets its own entry, because a finished one never
     opens again (Forge #54). Pure + tested."""
     session, n = str(job.get("session") or ""), int(job.get("attempt") or 0)
-    if job.get("kind") != "print" or not SESSION.fullmatch(session):
+    if job.get("kind") not in ("print", "image") or not SESSION.fullmatch(session):
         return "q-" + request_of(job)
     return f"{session[:56]}-r{n}" if n else session
 
@@ -221,9 +221,7 @@ def start_body(job: dict) -> tuple:
     if job["kind"] == "video":
         return "/og/media/film", film_body(job)
     if job["kind"] == "image":
-        chat = str(job.get("session") or "")
-        return "/og/queue/image", {"id": follow_of(job), "request": request_of(job), "title": job["title"], "graph": job["graph"],
-                                   **({"chat": chat} if SESSION.fullmatch(chat) else {})}
+        return "/og/queue/image", {"id": follow_of(job), "request": request_of(job), "title": job["title"], "graph": job["graph"]}
     return "/og/print", {"make": job["make"], "request": request_of(job), "title": job.get("title") or "3D print",
                          "session": follow_of(job)}
 
