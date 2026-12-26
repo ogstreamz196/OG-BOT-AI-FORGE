@@ -25,12 +25,15 @@ import { cn } from "@/lib/utils";
 import { usage } from "@/lib/usage";
 import { creationUrl, gallery, useGallery } from "@/lib/gallery";
 import { CreationDownload, CreationImage } from "./CreationImage";
-import { MACHINE_LABEL, machineOf, prepareEngine, setGpuBusy, shareTarget, useDriveLink, type DriveStatus } from "@/lib/drive-link";
+import { fetchFor, isGpuBusy, MACHINE_LABEL, machineOf, prepareEngine, setGpuBusy, shareTarget, useDriveLink, type DriveStatus } from "@/lib/drive-link";
 import { workspace } from "@/lib/workspace";
 import { wrapBlock } from "@/lib/web-blocks";
 import { connectors } from "@/lib/connectors";
 import { models } from "@/lib/models";
 import { quickChat } from "@/lib/local-ai";
+import { smallJob, WAITS, whoDoes } from "@/lib/brain";
+import { imageQueueBody, sendToQueue } from "@/lib/print3d";
+import { QueueList, useJobQueue } from "./QueueList";
 import {
   STYLE_PRESETS,
   ASPECTS,
@@ -154,7 +157,9 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
     if (pic) void tiny(pic).then((t) => chat.set("thumb", t)).catch(() => {});
   };
   // A picture that finished after the studio was closed: the computer has it, so it joins this chat.
-  const ended = useJobs().find((j) => j.id === job?.id && j.state !== "running");
+  const allJobs = useJobs();
+  const cardBusy = isGpuBusy() || allJobs.some((j) => j.state === "running" && j.machine === "pocket" && j.kind !== "build");
+  const ended = allJobs.find((j) => j.id === job?.id && j.state !== "running");
   useEffect(() => {
     if (!ended || !job || abortRef.current) return;
     setJob(null);
@@ -332,7 +337,8 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
     setErr(null);
     try {
       const model = models.activeTag() ?? "llama3.2:3b";
-      const text = await quickChat(ollamaUrl, model, enhanceInstruction(prompt, styleId));
+      const ask = enhanceInstruction(prompt, styleId);
+      const text = await smallJob(drive, cardBusy, { kind: "prompt", prompt: ask, max_tokens: 400 }, () => quickChat(ollamaUrl, model, ask));
       const cleaned = cleanEnhanced(text);
       if (cleaned) setPrompt(cleaned);
     } catch (e) {
@@ -433,6 +439,31 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
     void generate(buildOpts(useSeed));
   };
 
+  // No card: the picture can wait in the job list, and joins this chat when it's made.
+  const queue = useJobQueue();
+  const [queueBusy, setQueueBusy] = useState(false);
+  const waits = comfyOk === false && whoDoes("media", { docked: beast }).where === "wait" && queue.home !== null;
+  const queueIt = async () => {
+    if (!queue.home || queueBusy) return;
+    setQueueBusy(true);
+    setErr(null);
+    try {
+      const useSeed = lockSeed ? seed : randomSeed();
+      if (!lockSeed) setSeed(useSeed);
+      const opts = buildOpts(useSeed);
+      // Nothing chosen in this chat yet: the RTX 5080's best engine (Z-Image Turbo, its files are the workflow's defaults).
+      if (arch === "sdxl" ? !checkpoint : arch === "flux" && !flux) Object.assign(opts, { arch: "zimage", weightDtype: "default", steps: 8, cfg: 1, sampler: "res_multistep", scheduler: "simple" } satisfies Partial<GenOpts>);
+      const session = newJobId();
+      queue.add(await sendToQueue(queue.home.base, imageQueueBody({ title: prompt, graph: txt2imgWorkflow(opts), session }), fetchFor(queue.home)));
+      setJob({ id: session, opts });
+      setStatus(`It's in the job list. ${WAITS}. You can close this.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "It couldn't be put in the job list.");
+    } finally {
+      setQueueBusy(false);
+    }
+  };
+
   // A clear request from Create ("make me a picture of…") starts by itself, once, as soon as the best engine is picked.
   const [go, setGo] = useChatState(chat, "go", false);
   const runRef = useRef(run);
@@ -444,8 +475,8 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
     if (comfyOk && best && !pickedByHand.current && engineId !== best.id) return;
     setGo(false);
     if (comfyOk && best) setTimeout(() => runRef.current(), 0);
-    else setErr(comfyOk ? "Not started: no picture model is installed yet." : "Not started: the image engine is off. Your idea is filled in, so press Generate once it's on.");
-  }, [go, setGo, setErr, chat, comfyOk, scanning, busy, scannedAt, plan, engineId]);
+    else setErr(comfyOk ? "Not started: no picture model is installed yet." : waits ? `Not started: the RTX 5080 isn't docked. Put it in the job list and it's made as soon as it is.` : "Not started: the image engine is off. Your idea is filled in, so press Generate once it's on.");
+  }, [go, waits, setGo, setErr, chat, comfyOk, scanning, busy, scannedAt, plan, engineId]);
 
   const vary = (shot: Creation) => {
     if (!shot.opts) return;
@@ -930,6 +961,14 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
                   <RefreshCw className="h-3 w-3 animate-spin" /> Checking again every 10 seconds.
                 </p>
               )}
+              {waits && (
+                <>
+                  <Btn onClick={() => void queueIt()} disabled={queueBusy || !prompt.trim()} className="min-h-11 w-full">
+                    {queueBusy ? "Putting it in the job list…" : "Put it in the job list"}
+                  </Btn>
+                  <p>{WAITS}. You can close this.</p>
+                </>
+              )}
               <div className="flex gap-2">
                 <Btn variant="ghost" onClick={() => void connect()}>
                   <RefreshCw className="mr-1 inline h-3 w-3" /> Retry
@@ -940,6 +979,7 @@ function ImageDesk({ chat }: { chat: LiveChat }) {
               </div>
             </div>
           )}
+          <QueueList queue={queue} jobs={queue.jobs.filter((j) => j.kind === "image")} onError={setErr} />
           {status && !busy && <div className="font-mono text-[11px] text-primary">{status}</div>}
           {err && <div className="font-mono text-[11px] text-destructive">{err}</div>}
         </div>

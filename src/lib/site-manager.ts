@@ -2,15 +2,17 @@
  * The manager behind Build (the owner, 2026-12-25: "it needs to think like a website developer but manager role so it
  * distributes task to other models in the forge ... then give the media back so the site can continue building").
  *
- * One request becomes a brief: what the page needs, the writing tasks in order, and the pictures or clip to make. Claude
- * writes the brief at most once per chat, for a whole site; otherwise a local model does. The local models do all the work:
+ * One request becomes a brief: what the page needs, the writing tasks in order, and the pictures or clip to make. Claude (or
+ * ChatGPT) writes the brief at most once per chat, for a whole site; otherwise a local model does. The local models do all the work:
  * the coding model writes, ComfyUI on the RTX 5080 makes the pictures through its own queue, and each one goes into the
  * site as it's finished.
  */
-import type { Peer } from "./drive-link";
-import { thinkingFor } from "./local-ai";
-import { plannerPeer, plansOn } from "./planner";
-import { brokenPictures, freeName, MAX_SLOTS, type Files, type Shape, type Slot } from "./site-media";
+import { cloudSafe, CLOUD_NAME, type CloudRoute } from "./brain";
+import type { CloudWho } from "./brain-types";
+import { fetchFor, MACHINE_LABEL, type Peer } from "./drive-link";
+import { editPrompt, parseModelEdit, thinkingFor, type ModelEdit } from "./local-ai";
+import { canPlan, plannerPeer, plansOn, type AskCloud } from "./planner";
+import { brokenPictures, codeOnly, freeName, MAX_SLOTS, type Files, type Shape, type Slot } from "./site-media";
 import { BLANK } from "./workspace";
 
 export type Brief = { about: string; approach: string; tasks: string[]; pictures: Slot[] };
@@ -200,7 +202,7 @@ const knowsSites = (v: string) => {
 export function claudePeer(peers: Peer[] | undefined, big: boolean): Peer | null {
   if (!big || !plansOn()) return null;
   const p = plannerPeer(peers);
-  return p && knowsSites(p.status.version) && !p.status.claude_usage?.warn ? p : null;
+  return p && knowsSites(p.status.version) && canPlan(p) ? p : null;
 }
 
 export async function claudeBrief(o: { base: string; text: string; files: Files; seen?: string | undefined; signal: AbortSignal; fetchFn?: typeof fetch }): Promise<Brief | null> {
@@ -208,10 +210,48 @@ export async function claudeBrief(o: { base: string; text: string; files: Files;
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.any([o.signal, AbortSignal.timeout(150_000)]),
-    body: JSON.stringify({ idea: briefAsk(o.text, o.files, o.seen), site: MANAGER }),
+    body: JSON.stringify({ idea: cloudSafe().hide(briefAsk(o.text, o.files, o.seen)), site: MANAGER }),
   });
   const d = (await r.json().catch(() => ({}))) as { site?: unknown };
   return r.ok && d.site ? readBrief(d.site, o.files, o.text) : null;
+}
+
+const BRIEF_SHAPE = `Answer with ONE JSON object and nothing else:
+{"about": "", "approach": "", "tasks": ["1 to 3"], "pictures": [{"name": "", "kind": "picture" or "video", "shows": "", "alt": "", "shape": "wide" or "square" or "tall", "where": ""}]}`;
+
+/** The brief from the first cloud plan in `routes` that manages it, and who that was. `missed`: who was asked but couldn't. Never throws. */
+export async function cloudBrief(o: { routes: CloudRoute[]; peer: Peer | null; text: string; files: Files; seen?: string | undefined; signal: AbortSignal; ask: AskCloud; onTry?: (who: CloudWho) => void }): Promise<{ brief: Brief | null; by: string; missed: CloudWho[] }> {
+  const missed: CloudWho[] = [];
+  for (const r of o.routes) {
+    if (o.signal.aborted) break;
+    o.onTry?.(r.who);
+    const name = CLOUD_NAME[r.who];
+    try {
+      let brief: Brief | null;
+      if (r.via === "plan" && o.peer) brief = await claudeBrief({ base: o.peer.base, text: o.text, files: o.files, seen: o.seen, signal: o.signal, fetchFn: fetchFor(o.peer) });
+      else {
+        const safe = cloudSafe();
+        const a = await o.ask(r.who, { why: "plan", system: `${MANAGER}\n\n${BRIEF_SHAPE}`, prompt: safe.hide(briefAsk(o.text, o.files, o.seen)), signal: o.signal });
+        brief = readBrief(safe.show(a.text), o.files, o.text);
+      }
+      if (brief) return { brief, by: r.via === "plan" && o.peer ? `${name} on the ${MACHINE_LABEL[o.peer.id]}` : name, missed };
+    } catch {
+      // the next one tries
+    }
+    missed.push(r.who);
+  }
+  return { brief: null, by: "", missed };
+}
+
+/** One writing task by Claude or ChatGPT, after the local model failed it twice. Only the code goes: no pictures, addresses or keys. */
+export async function cloudEdit(o: { who: CloudWho; request: string; files: Files; context?: string; system: string; signal: AbortSignal; ask: AskCloud }): Promise<ModelEdit> {
+  const safe = cloudSafe();
+  const code = Object.fromEntries(Object.entries(codeOnly(o.files)).map(([n, c]) => [n, safe.hide(c)]));
+  const a = await o.ask(o.who, { why: "local_failed", system: safe.hide(o.system), prompt: editPrompt(safe.hide(o.request), code, o.context && safe.hide(o.context)), signal: o.signal });
+  const edit = parseModelEdit(a.text);
+  const files = Object.fromEntries(Object.entries(edit?.files ?? {}).filter(([n]) => ["index.html", "styles.css", "app.js"].includes(n)).map(([n, c]) => [n, safe.show(c)]));
+  if (!edit || !Object.keys(files).length) throw new Error(`${CLOUD_NAME[o.who]}'s answer couldn't be used`);
+  return { files, message: edit.message };
 }
 
 /** Pictures that were ordered but that the writer left off the page, as something to fix. Null when all are there. Pure + tested. */

@@ -53,6 +53,11 @@ describe("quick jobs to the Intel over home Wi-Fi", () => {
     expect(quickShareUrl(`${base}/ollama/api/pull`, "qwen3:4b", link, false)).toBeNull();
   });
 
+  it("never sends the Intel's work to the Pocket, which is only the fallback", () => {
+    const onIntel = { ...link, helper: { ...link.helper, id: "pocket" as const, base: `${base}/lan/pocket` } };
+    expect(quickShareUrl(chat, "qwen3:4b", onIntel, true)).toBeNull();
+  });
+
   it("reads model sizes", () => {
     expect(paramsB("qwen2.5:1.5b")).toBe(1.5);
     expect(paramsB("phi4-mini")).toBeNull();

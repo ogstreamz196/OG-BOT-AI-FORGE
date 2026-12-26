@@ -137,6 +137,27 @@ export function overAutoCap(tag: string, cap = autoCap): boolean {
   return n !== null && n > cap;
 }
 
+/** The machine in use only runs small models smoothly (the Intel PC). */
+export const smallMachine = () => autoCap < MAX_PARAMS_B;
+export const autoCapNow = () => autoCap;
+
+const tagged = (t: string) => (t.includes(":") ? t : `${t}:latest`);
+/**
+ * The model to ask a machine for when it may not have `model`: the same one if it's there, else the biggest one of the same
+ * family it runs smoothly (qwen2.5:14b → qwen2.5:7b, or 3b on the Intel), else its best coder or general model; null when it
+ * has none. Pure + tested.
+ */
+export function swapModel(model: string, installed: string[], cap = autoCap): string | null {
+  const chat = installed.filter((m) => !/embed/i.test(m));
+  const hit = chat.find((m) => tagged(m) === tagged(model));
+  if (hit) return hit;
+  const fit = chat.filter((m) => !overLimit(m) && !overAutoCap(m, cap));
+  const from = fit.length ? fit : chat;
+  const family = model.split(":")[0]!;
+  const kin = from.filter((m) => m.split(":")[0] === family).sort((a, b) => (sizeB(b) ?? 0) - (sizeB(a) ?? 0));
+  return kin[0] ?? pickModel(/coder|gpt-oss/i.test(model) ? "code" : "flagship", from) ?? from[0] ?? null;
+}
+
 export function pickModel(kind: TaskKind, all: string[]): string | null {
   const fit = all.filter((m) => !overLimit(m) && !overAutoCap(m));
   // Nothing small enough installed yet (smooth models still downloading): use what there is.

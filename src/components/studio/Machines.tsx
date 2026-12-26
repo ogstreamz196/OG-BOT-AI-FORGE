@@ -2,6 +2,11 @@ import { Cpu, Laptop, Monitor } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { Btn } from "./ui";
+import { useJobQueue } from "./QueueList";
+import { brainOf, CLOUD_NAME, cloudCtx, WAITS, workerPeer, type CloudCtx } from "@/lib/brain";
+import type { CloudWho, WorkerView, WorkKind } from "@/lib/brain-types";
+import { setCloudOn } from "@/lib/cloud-ai";
+import { plannerPeer } from "@/lib/planner";
 import kitVersionJson from "../../../scripts/kit-version.json?raw";
 import {
   ago,
@@ -176,6 +181,90 @@ export function MachineList() {
         </li>
       )}
     </ul>
+  );
+}
+
+const DOING: Record<WorkKind, string> = { sort: "sorting a request", title: "writing a title", prompt: "writing a picture prompt", alt: "describing a picture", text: "a short text", json: "sorting out details" };
+
+/** What the Intel is doing for the PC in charge. Pure + tested. */
+export function workerLine(w: WorkerView | null | undefined): string {
+  if (!w) return "Not taking small jobs yet. It starts by itself after its next update.";
+  const more = [w.waiting ? `${w.waiting} waiting` : "", w.done_today ? `${w.done_today} done today` : ""].filter(Boolean).join(", ");
+  return `${w.doing ? `Now ${DOING[w.doing as WorkKind] ?? "a small job"}` : "Ready for small jobs"}${more ? ` (${more})` : ""}.`;
+}
+
+/** Whether Claude or ChatGPT can be asked, in plain words. Pure + tested. */
+export function cloudLine(who: CloudWho, ctx: CloudCtx | null): string {
+  if (!ctx) return "Checking…";
+  const s = ctx.status?.[who];
+  if (s?.low || (who === "claude" && ctx.low)) return "Allowance low: your own models carry on until it resets.";
+  if (s?.ready || (who === "claude" && ctx.planner)) return "Ready.";
+  return "Needs sign-in: use the one-click file on that PC's desktop.";
+}
+
+/** Who is in charge, what waits, what the Intel helps with, and the owner's Claude and ChatGPT plans. */
+export function BrainPanel() {
+  const d = useDriveLink();
+  const brain = brainOf(d);
+  const { jobs } = useJobQueue();
+  const planner = plannerPeer(d.peers);
+  const [cloud, setCloud] = useState<CloudCtx | null>(null);
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    let live = true;
+    if (d.peers) void cloudCtx(d.peers, planner !== null).then((c) => live && setCloud(c));
+    return () => void (live = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.peers]);
+  if (!brain) return null;
+  const intel = d.peers?.find((p) => p.id === "intel");
+  const waiting = jobs.filter((j) => j.state === "waiting").length;
+  const facts: [string, string][] = [
+    ["In charge", `${MACHINE_LABEL[brain.leader]}. ${brain.why}`],
+    ["Jobs waiting", waiting ? `${waiting}. ${brain.mode === "beast" ? "They're made one at a time" : waiting === 1 ? WAITS : "They start when the RTX 5080 is docked"}.` : "None."],
+    ...(brain.leader === "pocket" && intel ? [["Intel PC helps with", workerLine(workerPeer(d)?.status.worker)] as [string, string]] : []),
+  ];
+  return (
+    <div className="space-y-3 rounded-xl border border-border/70 bg-background/20 p-3 text-xs">
+      <p className="font-semibold uppercase tracking-wider text-foreground/90">Who does what</p>
+      <dl className="space-y-1.5">
+        {facts.map(([k, v]) => (
+          <div key={k} className="min-w-0 rounded-lg border border-border bg-card px-3 py-2">
+            <dt className="font-semibold text-foreground">{k}</dt>
+            <dd className="mt-0.5 break-words leading-relaxed text-muted-foreground">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <ul className="space-y-1.5" aria-label="Claude and ChatGPT">
+        {(["claude", "chatgpt"] as const).map((who) => {
+          const on = cloud?.on?.(who) ?? true;
+          return (
+            <li key={who}>
+              <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="h-5 w-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  checked={on}
+                  disabled={!cloud}
+                  onChange={(e) => {
+                    setCloudOn(who, e.target.checked);
+                    redraw((n) => n + 1);
+                  }}
+                />
+                <span className="min-w-0 leading-relaxed">
+                  <span className="block font-semibold text-foreground">{CLOUD_NAME[who]}</span>
+                  <span className="block break-words text-muted-foreground">{on ? cloudLine(who, cloud) : "Off. It's never asked."}</span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="leading-relaxed text-muted-foreground">
+        They help with big plans and with a job your own models failed twice. Uses your existing plan. No extra cost.
+      </p>
+    </div>
   );
 }
 

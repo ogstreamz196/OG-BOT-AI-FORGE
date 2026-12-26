@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { chatRef, defineTool, newChat, squash, unsquash, useChatState, type Kept, type LiveChat } from "@/lib/chats";
 import { CheckCircle2, ImagePlus, Loader2, OctagonX, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { prepareEngine, setGpuBusy, useDriveLink, type DriveLink, type Peer } from "@/lib/drive-link";
+import { fetchFor, MACHINE_LABEL, prepareEngine, setGpuBusy, useDriveLink, type DriveLink, type Peer } from "@/lib/drive-link";
 import { cancelRender } from "@/lib/comfy-progress";
 import { queueComfy, randomSeed, viewUrl } from "@/lib/image-gen";
 import { supabase } from "@/lib/supabase";
@@ -14,11 +14,6 @@ import {
   waitForComfy,
   queueBody,
   sendToQueue,
-  listQueue,
-  cancelQueued,
-  retryQueued,
-  queueLine,
-  type QueuedJob,
   cutoutWorkflow,
   editPrompt,
   editWorkflow,
@@ -54,6 +49,7 @@ import { compareOutline, readShape, readStl, type PhotoView, type Quarter, type 
 import { beastVerified } from "./BeastMode";
 import { ChatFrame } from "./ChatFrame";
 import type { SavedLook } from "./PrintStyle";
+import { QueueList, useJobQueue } from "./QueueList";
 import { Btn, inputCls, Panel } from "./ui";
 
 const PrintStyle = lazy(() => import("./PrintStyle").then((m) => ({ default: m.PrintStyle })));
@@ -295,23 +291,12 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
   const [object, setObject] = useChatState<ObjectLook | null>(chat, "object", null);
   const [objectOf, setObjectOf] = useChatState(chat, "objectOf", "");
   const [askMeshy, setAskMeshy] = useState(false);
-  /** The always-on Intel PC keeps jobs for the RTX 5080 while it's away (kit 1.9.31). */
-  const intel = peers.find((p) => p.id === "intel" && !p.status.forge_off)?.base ?? null;
-  const [queued, setQueued] = useState<QueuedJob[]>([]);
+  /** The PC in charge (the Intel, undocked) keeps jobs for the RTX 5080 while it's away (kit 1.9.31). */
+  const queue = useJobQueue();
+  const home = queue.home;
   const [queueBusy, setQueueBusy] = useState(false);
-  useEffect(() => {
-    if (!intel) return;
-    let live = true;
-    const look = () => void listQueue(intel).then((j) => live && setQueued(j.filter((x) => x.kind === "print").slice(0, 8)));
-    look();
-    const t = setInterval(look, 15_000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [intel]);
   const queueIt = async () => {
-    if (!intel) return;
+    if (!home) return;
     setQueueBusy(true);
     setError(null);
     try {
@@ -323,8 +308,8 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
           return { id: v.id, label: v.label, png: url.slice(url.indexOf(",") + 1) };
         }),
       );
-      const job = await sendToQueue(intel, queueBody({ title: printTitle, stamp, session: newJobId(), keep: sameObject(used.map((v) => v.id), known), photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known), car: isCar(known), drawn: drawnPlan({ look: known, used: used.map((v) => v.id), stamp, tries, height_mm: mm, printer: kitPrinter, seed: randomSeed }) }));
-      setQueued((q) => [job, ...q.filter((x) => x.id !== job.id)]);
+      const job = await sendToQueue(home.base, queueBody({ title: printTitle, stamp, session: newJobId(), keep: sameObject(used.map((v) => v.id), known), photos: shots, tries, height_mm: mm, printer: kitPrinter, real: sizesFor(known), car: isCar(known), drawn: drawnPlan({ look: known, used: used.map((v) => v.id), stamp, tries, height_mm: mm, printer: kitPrinter, seed: randomSeed }) }), fetchFor(home));
+      queue.add(job);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -930,44 +915,19 @@ function PrintDesk({ chat }: { chat: LiveChat }) {
               <Btn variant="ghost" disabled={!photos.front || !sizeOk || !ready} onClick={() => void makeOnGpu()}>
                 Make it on my GPU (testing)
               </Btn>
-              {!beast && intel && (
+              {!beast && home && (
                 <Btn disabled={!photos.front || !sizeOk || queueBusy} onClick={() => void queueIt()}>
-                  {queueBusy ? "Sending to the Intel PC…" : "Queue it on the Intel PC"}
+                  {queueBusy ? `Sending to the ${MACHINE_LABEL[home.id]}…` : `Queue it on the ${MACHINE_LABEL[home.id]}`}
                 </Btn>
               )}
               {!photos.front && <span className="text-xs text-muted-foreground">Add the front photo to start.</span>}
             </>
           )}
         </div>
-        {!beast && intel && (
-          <p className="mt-2 text-xs text-muted-foreground">The Intel PC keeps it and sends it to the Pocket 4 as soon as the RTX 5080 is docked. You can close this.</p>
+        {!beast && home && (
+          <p className="mt-2 text-xs text-muted-foreground">The {MACHINE_LABEL[home.id]} keeps it and starts it as soon as the RTX 5080 is docked. You can close this.</p>
         )}
-        {queued.length > 0 && (
-          <ul aria-label="Jobs on the Intel PC" className="mt-3 flex flex-col gap-2">
-            {queued.map((j) => (
-              <li key={j.id} className="og-hairline flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card/60 p-2 text-sm">
-                <span className="text-foreground">
-                  {j.title}: <span className={j.state === "failed" ? "text-destructive" : "text-muted-foreground"}>{queueLine(j)}</span>
-                </span>
-                {j.state === "waiting" && (
-                  <Btn variant="ghost" onClick={() => intel && void cancelQueued(intel, j.id).then(() => setQueued((q) => q.map((x) => (x.id === j.id ? { ...x, state: "cancelled" } : x)))).catch((e: Error) => setError(e.message))}>
-                    Cancel
-                  </Btn>
-                )}
-                {j.state === "failed" && (
-                  <Btn variant="ghost" onClick={() => intel && void retryQueued(intel, j.id).then((d) => setQueued((q) => q.map((x) => (x.id === j.id ? { ...x, ...d } : x)))).catch((e: Error) => setError(e.message))}>
-                    Try again
-                  </Btn>
-                )}
-                {j.state === "sent" && j.print_id && (
-                  <Btn variant="ghost" onClick={() => setWant({ id: j.print_id! })}>
-                    Open
-                  </Btn>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        <QueueList queue={queue} onError={setError} onOpen={(id) => setWant({ id })} />
         {askMeshy && !busy && (
           <div className="og-hairline mt-3 rounded-xl bg-card/60 p-3">
             <p className="text-sm text-foreground">

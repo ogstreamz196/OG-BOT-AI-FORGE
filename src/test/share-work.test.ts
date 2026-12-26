@@ -43,6 +43,9 @@ describe("no machine is relied on", () => {
     expect(swapModel("dolphin3", ["dolphin3:latest"])).toBe("dolphin3:latest");
     expect(swapModel("mistral-nemo:12b", ["llama3.2:3b", "nomic-embed-text"])).toBe("llama3.2:3b"); // never an embeddings model
     expect(swapModel("qwen2.5:14b", ["nomic-embed-text"])).toBeNull();
+    // On the Intel (4B at most): the small one of the family, and a coder for a coder.
+    expect(swapModel("qwen2.5:14b", intel, 4)).toBe("qwen2.5:3b");
+    expect(swapModel("gpt-oss:20b", ["qwen2.5-coder:7b", "qwen2.5-coder:3b", "qwen3:4b"], 4)).toBe("qwen2.5-coder:3b");
   });
 
   it("writes the song with the answering computer's own model when the chosen one isn't there", async () => {
